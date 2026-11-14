@@ -11,6 +11,7 @@ import re
 import time
 import unicodedata
 
+from app.agents.research_prompts import system_prompt
 from app.agents.research_writer import write_report
 from app.llm.scheduler import LLM_SCHEDULER, ResearchDeadline, ResearchFinished, call_with_backoff
 from app.llm.scheduler import ResearchHalted as _Halted
@@ -71,41 +72,47 @@ def library_locator(text, quote):
 
 def validate_card(card, page):
     """Keep only verbatim, ordered evidence and numbers printed in its quote."""
+    return check_card(card, page)[0]
+
+
+def check_card(card, page):
+    """(card, None) when valid, else (None, reason); reasons feed run diagnostics."""
     if not isinstance(card, dict) or not isinstance(card.get("quote"), str) or not isinstance(card.get("claim"), str):
-        return None
+        return None, "malformed"
     quote = card["quote"].strip()
     if len(quote) > 300:
         if " " not in quote[:301]:
-            return None
+            return None, "quote_too_long"
         quote = quote[:301].rsplit(" ", 1)[0]
     normal_quote, normal_page = _normalise(quote), _normalise(page)
     if not normal_quote:
-        return None
+        return None, "empty_quote"
     if "..." in normal_quote:
         parts = [p.strip() for p in normal_quote.split("...") if len(p.strip()) >= 20]
         if not parts:
-            return None
+            return None, "quote_not_on_page"
         offset = 0
         for part in parts:
             position = normal_page.find(part, offset)
             if position < 0:
-                return None
+                return None, "quote_not_on_page"
             offset = position + len(part)
     elif normal_quote not in normal_page:
-        return None
+        return None, "quote_not_on_page"
     values = set().union(*(_numeric_values(m.group()) for m in NUMBER.finditer(quote)))
     numbers = [{key: str(n.get(key, ""))[:200] for key in ("value", "unit", "what", "as_of")}
                for n in (card.get("numbers") or []) if isinstance(n, dict) and
                _numeric_values(n.get("value", "")) & values][:20]
     stance, confidence = card.get("stance", "neutral"), card.get("confidence", "low")
     if stance not in {"supports", "contradicts", "neutral"} or confidence not in {"high", "medium", "low"}:
-        return None
+        return None, "bad_label"
     claim = card["claim"][:2000]
-    # A claim may not state a figure its quote does not print; fall back to the quote.
+    # A claim may not state a figure its quote does not print; fall back to the
+    # quote itself (the report renders it as a quotation).
     if any(_numeric_values(m.group()) and not _numeric_values(m.group()) & values for m in NUMBER.finditer(claim)):
         claim = quote
     return dict(claim=claim, quote=quote, numbers=numbers,
-                locator=str(card.get("locator") or "")[:500], stance=stance, confidence=confidence)
+                locator=str(card.get("locator") or "")[:500], stance=stance, confidence=confidence), None
 
 
 def neutralise_wrapper(text):
@@ -272,9 +279,12 @@ class _Runner:
 
     async def llm(self, role, data, schema, *, lead=False):
         model = self.settings.research_lead_model if lead else self.settings.research_worker_model
+        # Scope decides the language; every later step writes in it.
+        language = None if role == "scope" else self.run().get("language")
+        system = system_prompt(role, schema, untrusted_rule=UNTRUSTED_RULE, language=language)
         response = await self.model_call(lambda: self.deps.client.chat(model=model, temperature=0, num_predict=3000,
             response_format={"type": "json_object"}, messages=[
-                {"role": "system", "content": f"RESEARCH_{role.upper()}\nYou are Aya. {UNTRUSTED_RULE}\nReturn JSON only: {schema}"},
+                {"role": "system", "content": system},
                 {"role": "user", "content": data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)}]), lead=lead)
         raw = response.message.strip()
         if raw.startswith("```"):
@@ -485,13 +495,15 @@ class _Runner:
                 self.step_error(subq, exc)
                 continue
             added = rejected = 0
+            reasons = defaultdict(int)
             for raw in cards:
                 try:
-                    card = validate_card(raw, window)
+                    card, reason = check_card(raw, window)
                 except (TypeError, ValueError):
-                    card = None
+                    card, reason = None, "malformed"
                 if card is None:
                     rejected += 1
+                    reasons[reason] += 1
                 else:
                     if source["kind"] == "library":
                         card["locator"] = library_locator(page, card["quote"])
@@ -499,7 +511,8 @@ class _Runner:
             self.store.add_usage(self.task_id, cards_rejected=rejected)
             state.setdefault("extracted", []).append(key)
             self.store.checkpoint(subq["id"], state=state)
-            await self.emit(dict(type="cards", subq_id=subq["id"], added=added, rejected=rejected))
+            await self.emit(dict(type="cards", subq_id=subq["id"], added=added, rejected=rejected,
+                                 reasons=dict(reasons)))
 
     async def worker(self, subq, round):
         self.check()

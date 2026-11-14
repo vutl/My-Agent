@@ -874,3 +874,11 @@ def test_pdf_title_is_the_largest_horizontal_text():
     page.insert_text((72, 100), "A Very Good Paper Title", fontsize=20)
     page.insert_text((72, 140), "Body text of the first page.", fontsize=10)
     assert web._largest_text_line(document[0]) == "A Very Good Paper Title"
+
+
+def test_codex_search_asks_for_sources_and_cleans_snippets():
+    from app.tools.search_providers import clean_snippet
+
+    raw = ("- **2025 — Whisper LoRA study**: evaluates on IEMOCAP ([arxiv.org](https://arxiv.org/abs/1?utm_source=openai))\n"
+           "Bạn muốn mình giữ nguyên mốc thời gian, hay đổi thành 2024–2025?")
+    assert clean_snippet(raw) == "2025 — Whisper LoRA study: evaluates on IEMOCAP"

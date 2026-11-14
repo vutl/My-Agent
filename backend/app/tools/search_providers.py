@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any, Protocol
@@ -184,7 +185,12 @@ class Provider:
         if self.name == "codex":
             url = f"{self.base.rstrip('/')}/responses"
             headers = {"Authorization": f"Bearer {self.key}"}
-            prompt = query + (f"\nSearch language: {lang}." if lang else "") + (f"\nOnly sources published since {since}." if since else "")
+            # A search request, not a chat: the model must list sources, not answer or ask back.
+            prompt = ("Search the web for the query below and list the most relevant sources, best first. For each "
+                      "source write one line: what the page itself states that is relevant to the query, citing it. "
+                      "No introduction, no conclusion, no questions to the user, no advice.\n"
+                      f"Query: {query}" + (f"\nSearch language: {lang}." if lang else "")
+                      + (f"\nOnly sources published since {since}." if since else ""))
             payload = {"model": model or setting(self.settings, "search_model", self.settings.router_model),
                        "input": prompt, "tools": [{"type": "web_search"}]}
         elif self.name == "tavily":
@@ -257,6 +263,22 @@ class Provider:
         return hits
 
 
+_MARKDOWN_CITATION = re.compile(r"\(?\[([^\]]{0,200})\]\((https?://[^)\s]+)\)\)?")
+_MARKDOWN_EMPHASIS = re.compile(r"\*\*|__|`")
+
+
+def clean_snippet(text: str) -> str:
+    """Hosted-search prose → snippet: drop inline citation links, markdown
+    emphasis and lines that address the user instead of describing a page."""
+    lines = []
+    for line in text.splitlines():
+        line = _MARKDOWN_EMPHASIS.sub("", _MARKDOWN_CITATION.sub("", line)).strip(" -•\t")
+        if not line or line.rstrip().endswith("?"):
+            continue
+        lines.append(" ".join(line.split()))
+    return "\n".join(lines)
+
+
 def parse_codex(data: dict[str, Any]) -> list[SearchHit]:
     hits: dict[str, SearchHit] = {}
     summaries = []
@@ -287,7 +309,7 @@ def parse_codex(data: dict[str, Any]) -> list[SearchHit]:
                 boundary = text.rfind(". ", 0, anchor)
                 left = max(boundary + 2 if boundary >= 0 else 0, text.rfind("\n", 0, anchor) + 1)
                 right = text.find(". ", anchor if marker else max(anchor, end - 1))
-                span = text[left:right + 1 if right >= 0 else len(text)]
+                span = clean_snippet(text[left:right + 1 if right >= 0 else len(text)])
                 hits[key] = SearchHit(str(citation.get("title") or url), url, span[:600], "codex")
     result = list(hits.values())
     if summaries:

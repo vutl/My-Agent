@@ -606,8 +606,8 @@ def test_hosted_search_obeys_chat_priority_concurrency_accounting_and_backoff(en
                 body = json.loads(request.content)
                 assert request.url.path == "/v1/responses"
                 assert body["model"] == env.settings.research_worker_model
-                if body["input"].startswith("query 0") and sum(
-                    json.loads(r.content)["input"].startswith("query 0") for r in requests) <= quota_failures:
+                if "Query: query 0\n" in body["input"] + "\n" and sum(
+                    "Query: query 0\n" in json.loads(r.content)["input"] + "\n" for r in requests) <= quota_failures:
                     return httpx.Response(429, text="private-quota-details")
                 return httpx.Response(200, json={"output": [{"type": "message", "content": [
                     {"type": "output_text", "text": QUOTE, "annotations": [
@@ -1275,3 +1275,51 @@ def test_interim_report_headings_follow_the_run_language(env):
     report = asyncio.run(write_report(tid, env.store, env.deps))
     assert "## Giả định" in report and "## Nguồn" in report and "truy cập" in report
     assert "Assumptions" not in report and "accessed" not in report
+
+
+def test_every_role_gets_instructions_and_the_report_language(env):
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    systems = {x["messages"][0]["content"].splitlines()[0]: x["messages"][0]["content"] for x in env.client.seen}
+    for role in ("SCOPE", "PLAN", "QUERIES", "TRIAGE", "EXTRACT", "REFLECT"):
+        system = systems["RESEARCH_" + role]
+        assert len(system) > 400 and "Return JSON only" in system, role
+    assert "character for character" in systems["RESEARCH_EXTRACT"]
+    assert "never statements about tools" in systems["RESEARCH_PLAN"]
+    # Scope decides the language; later steps are told to write in it.
+    assert "Report language" not in systems["RESEARCH_SCOPE"]
+    assert "Report language: en" in systems["RESEARCH_EXTRACT"]
+
+
+def test_rejected_cards_report_their_reason(env):
+    page = "The model reached 71.2 percent accuracy on the test set in this evaluation."
+    good = dict(claim="It reached 71.2 percent", quote="reached 71.2 percent accuracy on the test set",
+                stance="supports", confidence="high")
+    assert runner.check_card(good, page)[1] is None
+    assert runner.check_card({**good, "quote": "achieved 71.2% accuracy"}, page) == (None, "quote_not_on_page")
+    assert runner.check_card({**good, "stance": "maybe"}, page) == (None, "bad_label")
+    assert runner.check_card("not a card", page) == (None, "malformed")
+    env.client.overrides["extract"] = dict(cards=[dict(claim="x", quote="paraphrased words not on the page",
+                                                        stance="neutral", confidence="low")])
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    events = [e["payload"] for e in env.tasks.events(tid) if e["payload"].get("type") == "cards"]
+    assert events and all(e["reasons"] == {"quote_not_on_page": 1} for e in events)
+
+
+def test_report_cites_only_used_sources_and_quotes_fallback_claims(env):
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    store = env.store
+    run = store.get(tid)
+    # A read source that produced no card must not be listed.
+    unused = store.source(tid, dict(url="https://unused.example/page", title="Unrelated page"))
+    store.mark_source(unused["id"], text=PAGE, title="Unrelated page", kind="web", published=None, links=())
+    card = store.cards(tid)[0]
+    from app.db.sqlite import connect
+    with connect(store.db_path) as connection:
+        connection.execute("UPDATE research_cards SET claim=quote WHERE id=?", (card["id"],))
+    report = asyncio.run(write_report(tid, store, env.deps))
+    assert report.startswith("# " + run["question"])
+    assert "Unrelated page" not in report
+    assert f"“{card['quote']}”" in report

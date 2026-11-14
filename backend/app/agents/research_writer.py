@@ -18,27 +18,40 @@ def _plain(value):
     return re.sub(r"\[([WS]\d+)\]", "", str(value))
 
 
+def _claim(card):
+    """A claim that fell back to its quote is shown as the source's own words."""
+    if card["claim"].strip() == card["quote"].strip():
+        return "“" + _plain(card["quote"]).strip() + "”"
+    return _plain(card["claim"])
+
+
 async def write_report(run_id, store, deps) -> str:
     run = store.get(run_id)
     brief = run["brief"]
     text = LABELS["vi" if str(run.get("language") or "vi").casefold().startswith("vi") else "en"]
-    lines = ["# " + _plain(brief.get("objective") or run["question"])]
+    # The user's question is the title; the objective is its restatement.
+    lines = ["# " + _plain(run["question"])]
+    if brief.get("objective") and _plain(brief["objective"]).strip() != _plain(run["question"]).strip():
+        lines += ["", _plain(brief["objective"])]
     if brief.get("assumptions"):
         lines += ["", "## " + text["assumptions"], *[f"- {_plain(x)}" for x in brief["assumptions"]]]
     sources = {s["id"]: s for s in store.sources(run_id) if s["status"] == "read" and s["label"]}
+    cited = set()
     for subq in store.subquestions(run_id):
         lines += ["", "## " + _plain(subq["text"])]
         cards = [c for c in store.cards(run_id, subq["id"]) if c["source_id"] in sources]
-        lines += [f"- {_plain(c['claim'])} [{sources[c['source_id']]['label']}]" for c in cards] or [text["none"]]
+        cited.update(c["source_id"] for c in cards)
+        lines += [f"- {_claim(c)} [{sources[c['source_id']]['label']}]" for c in cards] or [text["none"]]
     if brief.get("further_directions"):
         lines += ["", "## " + text["further"], *[f"- {_plain(x)}" for x in brief["further_directions"]]]
+    # Only sources the report cites; pages read without usable evidence are not sources.
     grouped = defaultdict(list)
-    for source in sources.values():
-        grouped[source["kind"]].append(source)
+    for source_id in cited:
+        grouped[sources[source_id]["kind"]].append(sources[source_id])
     if grouped:
         lines += ["", "## " + text["sources"]]
     for kind, items in sorted(grouped.items()):
         lines += ["", "### " + text.get(kind, kind)]
-        for source in items:
+        for source in sorted(items, key=lambda s: (s["label"][:1], int(s["label"][1:] or 0))):
             lines.append(f"- [{source['label']}] {_plain(source['title'])} — {_plain(source['url'])} ({text['accessed']} {source['fetched_at'][:10]})")
     return "\n".join(lines)
