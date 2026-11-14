@@ -29,12 +29,13 @@ def execution_options(store, task_id):
 
 class TaskWorker:
     def __init__(self, store, deps_factory, *, deliverers=None, hub=TASK_EVENTS,
-                 clock=lambda: datetime.now(UTC), renew_interval=20.0):
+                 clock=lambda: datetime.now(UTC), renew_interval=20.0, data_dir=None):
         self.store, self.deps_factory = store, deps_factory
         self.deliverers, self.hub = deliverers or [], hub
         self.clock, self.renew_interval = clock, renew_interval
         self.executing = {}
         self.notifications = ReminderStore(store.db_path)
+        self.data_dir = data_dir
 
     def record_notification(self, task, text, kind, suffix):
         return self.notifications.notify(kind=kind, title="Aya", body=text, ref_id=task.id,
@@ -60,7 +61,7 @@ class TaskWorker:
         if task.kind == "research" and task.status == "done":
             # Recover a crash between saving the terminal report and the stage event.
             from app.services.research import ResearchStore
-            research = ResearchStore(self.store.db_path)
+            research = ResearchStore(self.store.db_path, self.data_dir)
             run = research.get(task.id)
             if run and run["stage"] != "done":
                 research.update(task.id, stage="done", stage_detail=None)
@@ -175,6 +176,8 @@ class TaskWorker:
             self.hub.publish(claimed.id, "task.updated", {})
 
     async def tick(self):
+        from app.services.research import ResearchStore
+        ResearchStore(self.store.db_path, self.data_dir).sweep_terminal(exclude=tuple(self.executing))
         self.store.expire_approvals(self.clock())
         # Recover a crash between the terminal transition and delivery. Stable
         # message/notification IDs make local persistence idempotent.
@@ -197,7 +200,7 @@ class TaskWorker:
 
 async def task_worker(settings, stop, *, interval=2.0, deliverers=None):
     worker = TaskWorker(TaskStore(settings.sqlite_db_path),
-                        lambda cid: task_deps_from_settings(settings, cid), deliverers=deliverers)
+                        lambda cid: task_deps_from_settings(settings, cid), deliverers=deliverers, data_dir=settings.data_dir)
     async with TASK_WORKER_WAKEUP.subscribe() as wakeup:
         try:
             while not stop.is_set():

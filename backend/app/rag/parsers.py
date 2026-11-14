@@ -609,7 +609,7 @@ def _parse_pdf_with_docling(
     for table in getattr(document, "tables", []) or []:
         page_number = _docling_page_number(table)
         markdown, row_count, column_count = _docling_table_markdown(table, document)
-        if not markdown or not markdown.strip():
+        if enable_pdf_ocr and (not markdown or not markdown.strip()):
             markdown, row_count = _ocr_scanned_table_region(path, table) or (markdown, row_count)
         caption = _docling_caption(table, document=document) or (
             _next_caption(table_captions_by_page, table_caption_offsets, page_number)
@@ -703,7 +703,10 @@ def _fill_caption_tables_from_page_text(path: Path, tables: list[ParsedTable]) -
                     continue
                 lines = [line.strip() for line in document[table.page_number - 1].get_text("text").splitlines()]
                 probe = " ".join(str(table.caption).split())[:40]
-                index = next((i for i, line in enumerate(lines) if probe[:25] and line.startswith(probe[:25])), None)
+                index = next((i for i, line in enumerate(lines) if probe[:25] and (
+                    line.startswith(probe[:25]) or
+                    _caption_re("table").match(line) and probe.startswith(line[:40])
+                )), None)
                 if index is None:
                     filled.append(table)
                     continue
@@ -1272,9 +1275,9 @@ def _docling_pages(document, fallback_pages: list[ParsedPage]) -> list[ParsedPag
     doc_pages = getattr(document, "pages", None)
     fallback_by_page = {page.page_number: page for page in fallback_pages}
     if isinstance(doc_pages, dict):
-        for page_no in sorted(doc_pages):
+        for page_no in sorted(set(doc_pages) | set(fallback_by_page)):
             page_text = ""
-            export_method = getattr(doc_pages[page_no], "export_to_text", None)
+            export_method = getattr(doc_pages.get(page_no), "export_to_text", None)
             if export_method is not None:
                 try:
                     page_text = export_method()

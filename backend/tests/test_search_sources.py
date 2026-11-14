@@ -882,3 +882,44 @@ def test_codex_search_asks_for_sources_and_cleans_snippets():
     raw = ("- **2025 — Whisper LoRA study**: evaluates on IEMOCAP ([arxiv.org](https://arxiv.org/abs/1?utm_source=openai))\n"
            "Bạn muốn mình giữ nguyên mốc thời gian, hay đổi thành 2024–2025?")
     assert clean_snippet(raw) == "2025 — Whisper LoRA study: evaluates on IEMOCAP"
+
+
+def test_research_pdf_download_skips_thread_parser_and_keeps_size_checks(context, tmp_path, monkeypatch):
+    body = make_pdf()
+    checked = []
+    monkeypatch.setattr(web, "_check_public_url", checked.append)
+    def no_thread_parser(*args, **kwargs):
+        pytest.fail("Research parsing must be supervised by the research worker")
+    monkeypatch.setattr(web, "_extract_pdf", no_thread_parser)
+    mock_http(monkeypatch, lambda request: httpx.Response(200, content=body, headers={"content-type": "application/pdf"}))
+    target = tmp_path / "download.pdf"
+    document = asyncio.run(web.fetch_document("https://example.org/paper.pdf", context=context, research_pdf_path=target))
+    assert document.saved_pdf == target and target.read_bytes() == body
+    assert document.coverage["reason"] == "pending_parse" and not document.coverage["complete"]
+    assert checked == ["https://example.org/paper.pdf"]
+    target.unlink()
+    monkeypatch.setattr(web, "_MAX_PDF_BYTES", 10)
+    with pytest.raises(web.PdfTooLargeError):
+        asyncio.run(web.fetch_document("https://example.org/paper.pdf", context=context, research_pdf_path=target))
+    assert not target.exists()
+
+
+def test_highwire_meta_url_is_metadata_and_redirect_is_rechecked(context, monkeypatch):
+    checked = []
+    def check(url):
+        checked.append(url)
+        if "127.0.0.1" in url:
+            raise web.UnsafeUrlError("private")
+    monkeypatch.setattr(web, "_check_public_url", check)
+    def response(request):
+        if request.url.path == "/paper.pdf":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1/private.pdf"})
+        return httpx.Response(200, text='<html><meta name="citation_pdf_url" content="/paper.pdf"><body>' +
+            'Abstract and References. ' * 40 + '</body></html>', headers={"content-type": "text/html"})
+    mock_http(monkeypatch, response)
+    document = asyncio.run(web.fetch_document("https://example.org/article", context=context))
+    assert document.pdf_links == ("https://example.org/paper.pdf",)
+    assert document.content_status == "abstract_only" and checked == ["https://example.org/article"]
+    with pytest.raises(web.UnsafeUrlError):
+        asyncio.run(web.fetch_document(document.pdf_links[0], context=context))
+    assert checked[-1] == "http://127.0.0.1/private.pdf"

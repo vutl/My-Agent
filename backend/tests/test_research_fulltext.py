@@ -1,0 +1,701 @@
+"""Offline adversarial acquisition, provenance, process and retention regressions."""
+import asyncio
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sys
+
+import httpx
+import pytest
+
+from app.agents import research_runner as runner
+from app.agents.research_writer import write_report
+from app.db.sqlite import connect, init_db
+from app.services.research import ResearchStore
+from app.services.research_evidence import card_provenance, quote_matches
+from app.services.research_fulltext_store import FIGURE_DEFAULTS
+from app.services.research_pdf_worker import parse_pdf
+from app.services.research_process import run_pdf_operation
+from app.services.research_workspace import owned_path, workspace_lease
+from app.tools.scholarly import scholarly_identity, scholarly_pdf_links
+from app.tools.web import FetchedDocument, UnsafeUrlError
+from test_research_runner import env, start
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    def blocked(*args, **kwargs):
+        raise AssertionError("No provider or network calls in fulltext tests")
+    monkeypatch.setattr(httpx.Client, "send", blocked)
+    monkeypatch.setattr(httpx.AsyncClient, "send", blocked)
+
+
+@contextmanager
+def owned_runner(env, task_id):
+    instance = runner._Runner(task_id, env.deps, asyncio.Queue())
+    with workspace_lease(instance.store.root, task_id) as descriptor:
+        assert descriptor is not None
+        instance.owner_fd = descriptor
+        yield instance
+
+
+@pytest.mark.parametrize("url,pdf,identity", [
+    ("https://arxiv.org/abs/2401.12345v2", "https://arxiv.org/pdf/2401.12345v2", "arxiv:2401.12345v2"),
+    ("https://arxiv.org/abs/cs/9901001v3", "https://arxiv.org/pdf/cs/9901001v3", "arxiv:cs/9901001v3"),
+    ("https://openreview.net/forum?id=AbCd", "https://openreview.net/pdf?id=AbCd", "openreview:AbCd"),
+    ("https://aclanthology.org/2025.example-main.8/", "https://aclanthology.org/2025.example-main.8.pdf", "acl:/2025.example-main.8"),
+])
+def test_pure_scholarly_links_and_identities(url, pdf, identity):
+    assert pdf in scholarly_pdf_links(url)
+    assert scholarly_identity(url) == scholarly_identity(pdf) == identity
+
+
+def test_highwire_and_pmc_html_selection_is_pure():
+    assert scholarly_pdf_links("https://publisher.example/article", '<meta content="/files/paper.pdf" name="citation_pdf_url">') == (
+        "https://publisher.example/files/paper.pdf",)
+    url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC123456/"
+    assert scholarly_pdf_links(url, '<a href="pdf/journal-paper.pdf">PDF</a>') == (url + "pdf/journal-paper.pdf",)
+    assert scholarly_pdf_links("https://unknown.example/paywall", "References " * 1000) == ()
+    assert scholarly_identity("https://not-arxiv.org/abs/2401.12345") is None
+
+
+def test_dedupe_preserves_explicit_versions_and_original_urls(env):
+    tid = start(env)
+    store = env.store
+    urls = ("https://arxiv.org/abs/2401.12345v1", "https://arxiv.org/pdf/2401.12345v1.pdf")
+    first, second = [store.source(tid, dict(url=u)) for u in urls]
+    assert first["id"] == second["id"]
+    versioned = store.source(tid, dict(url="https://arxiv.org/abs/2401.12345v2"))
+    latest = store.source(tid, dict(url="https://arxiv.org/abs/2401.12345"))
+    assert len({first["id"], versioned["id"], latest["id"]}) == 3
+    with pytest.raises(ValueError, match="versions"):
+        store.reconcile_source(first["id"], versioned["url"])
+    store.reconcile_source(latest["id"], "https://arxiv.org/pdf/2401.12345v2")
+    assert len(store.sources(tid)) == 2
+    with connect(store.db_path) as connection:
+        aliases = {r[0] for r in connection.execute("SELECT url FROM research_source_urls WHERE task_id=?", (tid,))}
+    assert set(urls) <= aliases
+
+
+def test_failed_private_pdf_candidate_and_long_landing_remain_abstract(env, monkeypatch):
+    tid = start(env)
+    calls = []
+    async def scripted(url, **kwargs):
+        calls.append(url)
+        if url.startswith("http://127."):
+            raise UnsafeUrlError("private")
+        return FetchedDocument(url, url, "Landing", "Abstract and References. " * 200,
+            "web", pdf_links=("http://127.0.0.1/private.pdf",))
+    monkeypatch.setattr(runner, "fetch_document", scripted)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url="https://journal.example/article", kind="paper")))
+    assert calls == ["https://journal.example/article", "http://127.0.0.1/private.pdf"]
+    assert source["content_status"] == "abstract_only" and source["status"] == "read" and source["chars"] > 3000
+
+
+def parsed_fixture(folder, partial=False):
+    image = folder / "figure.png"
+    image.write_bytes(b"retained-image")
+    return dict(pages=[dict(page_number=1, text="The architecture routes input through a shared encoder. " * 5),
+                       dict(page_number=56, text="Late native evaluation measured 73 percent under condition B. " * 4)],
+        tables=[dict(page_number=56, caption="Table 9: Late evaluation", markdown="Condition B | 73 percent")],
+        figures=[dict(page_number=1, caption="Figure 2: Shared encoder architecture", image_path=str(image),
+            bbox=None, extraction_method="pymupdf_caption_crop", metadata={"quality_status": "accepted"})],
+        coverage=dict(complete=not partial, pages_parsed=56, pages_total=56,
+                      reason="native_only_sparse_pages" if partial else "native_all_pages"))
+
+
+def install_pdf(env, monkeypatch, partial=False, fail_parse=False):
+    calls = []
+    async def fetch(url, **kwargs):
+        calls.append(("fetch", url))
+        if url.endswith(".pdf"):
+            kwargs["research_pdf_path"].write_bytes(b"%PDF-offline-content")
+            return FetchedDocument(url, url, "Study", "", "pdf", saved_pdf=kwargs["research_pdf_path"])
+        return FetchedDocument(url, url, "Landing", "Only abstract evidence. " * 30, "web",
+            pdf_links=("https://publisher.example/paper.pdf",))
+    async def operation(request, **kwargs):
+        calls.append((request["operation"], request))
+        kwargs["check"]()
+        if request["operation"] == "parse":
+            if fail_parse:
+                raise RuntimeError("parse failed")
+            return parsed_fixture(Path(request["folder"]), partial)
+        return dict(description="The diagram shows a shared encoder with branching outputs.",
+                    metadata=dict(quality_status="accepted", vision_model=env.settings.vision_model))
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    monkeypatch.setattr(runner, "run_pdf_operation", operation)
+    return calls
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_late_native_pages_and_tables_survive_exhausted_vision(env, monkeypatch, partial):
+    tid = start(env)
+    env.store.update(tid, budget={**env.store.get(tid)["budget"], "figure_calls": 0})
+    calls = install_pdf(env, monkeypatch, partial)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url="https://publisher.example/landing", kind="paper")))
+    spans = env.store.spans(source)
+    assert any(s["page"] == 56 and "73 percent" in s["text"] for s in spans)
+    assert any(s["origin"] == "native_table" and s["page"] == 56 for s in spans)
+    assert not any(c[0] == "describe" for c in calls)
+    assert source["content_status"] == ("partial" if partial else "full_text")
+    assert source["coverage"]["pages_total"] == 56
+    assert all(s["origin"].startswith("native_") for s in spans)
+    assert len(env.store.sources(tid)) == 1
+    assert env.store.source(tid, dict(url="https://publisher.example/paper.pdf"))["id"] == source["id"]
+
+
+def test_failed_pdf_keeps_abstract_evidence(env, monkeypatch):
+    tid = start(env)
+    install_pdf(env, monkeypatch, fail_parse=True)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url="https://publisher.example/landing", kind="paper")))
+    assert source["status"] == "read" and source["content_status"] == "abstract_only"
+    assert not source["coverage"]["complete"] and "Only abstract" in env.store.text(source)
+
+
+def span(text, origin="native_page", page=1, asset_id=None):
+    return dict(text=text, origin=origin, page=page, asset_id=asset_id, source_id="source", locator=f"Page {page}")
+
+
+@pytest.mark.parametrize("origin", ["native_page", "native_table", "native_caption"])
+def test_native_numeric_cards_keep_precise_provenance(origin):
+    text = "Condition B measured 73 percent."
+    provenance, reason = card_provenance(dict(claim=text, quote=text, numbers=[dict(value="73")]),
+                                       [span(text, origin=origin, page=56)])
+    assert reason is None and provenance[0]["origin"] == origin and provenance[0]["page"] == 56
+
+
+@pytest.mark.parametrize("background", ["References: volume 92, pages 7-12", "Page 92", "Condition A measured 92 percent"])
+def test_vision_cannot_borrow_numbers_from_other_context(background):
+    quote = "Condition B scored 92 percent accuracy."
+    provenance, reason = card_provenance(dict(quote=quote, claim=quote, numbers=[dict(value="92")]),
+        [span(background), span(quote, origin="vision", asset_id="plot")])
+    assert provenance is None and reason == "vision_numeric_requires_native_support"
+
+
+def test_qualitative_vision_card_survives():
+    text = "The diagram routes each branch into a shared encoder."
+    provenance, reason = card_provenance(dict(claim=text, quote=text, numbers=[]), [span(text, "vision", asset_id="architecture")])
+    assert reason is None and provenance[0]["origin"] == "vision"
+
+
+def test_ordered_ellipsis_uses_every_fragment_and_one_origin():
+    a, b = "A long opening observation", "a detailed closing observation"
+    quote = a + " … " + b
+    assert quote_matches(quote, a + " omitted material " + b)
+    assert not quote_matches(quote, b + " reversed " + a)
+    assert not quote_matches(a + " ... missing ... " + b, a + " " + b)
+    assert card_provenance(dict(claim="Qualitative", quote=quote),
+        [span(a), span(b, "vision", asset_id="figure")])[1] == "mixed_or_missing_origin"
+
+
+@pytest.mark.parametrize("duplicates", ["pages", "assets", "within_page"])
+def test_duplicate_quote_is_ambiguous(duplicates):
+    text = "The observed pipeline includes a shared encoder."
+    spans = ([span(text), span(text, page=2)] if duplicates == "pages" else
+             [span(text, "vision", asset_id="a"), span(text, "vision", asset_id="b")] if duplicates == "assets" else
+             [span(text + " " + text)])
+    assert card_provenance(dict(claim=text, quote=text), spans)[1] == "ambiguous_quote"
+
+
+def test_caption_and_native_page_share_precise_asset():
+    text = "Native caption measured 73 percent."
+    provenance, reason = card_provenance(dict(claim=text, quote=text),
+        [span(text), span(text, "native_caption", asset_id="caption")])
+    assert reason is None and provenance[0]["asset_id"] == "caption" and provenance[0]["origin"] == "native_caption"
+
+
+def make_asset(env, tid, source=None, number=0):
+    source = source or env.store.source(tid, dict(url="https://evidence.example/paper"))
+    folder = env.store.source_folder(source)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"figure-{number}.png"
+    path.write_bytes(f"pixels {number}".encode())
+    figure = dict(page_number=number + 1, caption=f"Figure {number + 1}: Architecture", image_path=str(path),
+                  metadata=dict(quality_status="accepted"))
+    return env.store.add_asset(source, "revision-content-hash", figure)
+
+
+@pytest.mark.parametrize("limit", ["figure_papers", "figure_calls_per_paper", "figure_calls"])
+def test_atomic_dispatch_limits_and_unknown_results_across_resumes(env, limit):
+    tid = start(env)
+    env.store.update(tid, budget={**env.store.get(tid)["budget"], limit: 1})
+    first = make_asset(env, tid)
+    assert env.store.reserve_asset(tid, first["id"], env.settings.vision_model)
+    for _ in range(3):
+        init_db(env.settings.sqlite_db_path)
+        resumed = ResearchStore(env.settings.sqlite_db_path, env.settings.data_dir)
+        assert not resumed.reserve_asset(tid, first["id"], env.settings.vision_model)
+    source = (env.store.source(tid, dict(url="https://other.example/paper")) if limit == "figure_papers"
+              else env.store.get_source(first["source_id"]))
+    second = make_asset(env, tid, source, 1)
+    assert not resumed.reserve_asset(tid, second["id"], env.settings.vision_model)
+
+
+def test_completed_descriptions_reused_after_interruption(env, monkeypatch):
+    tid = start(env)
+    calls = install_pdf(env, monkeypatch)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url="https://publisher.example/landing", kind="paper")))
+    assert env.store.assets(tid)[0]["state"] == "complete"
+    env.store.content_metadata(source["id"], content_status=source["content_status"], acquisition="parsed_pdf",
+        coverage=source["coverage"], processing="native_complete")
+    before = list(calls)
+    init_db(env.settings.sqlite_db_path)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(source))
+    assert calls == before and env.store.assets(tid)[0]["description"]
+    assert len([s for s in env.store.spans(source) if s["origin"] == "vision"]) == 1
+
+
+def test_old_budget_defaults_and_additive_migration(env):
+    tid = start(env)
+    with connect(env.store.db_path) as connection:
+        connection.execute("UPDATE research_runs SET budget_json=? WHERE task_id=?", (json.dumps({"pages": 5}), tid))
+        connection.execute("ALTER TABLE research_cards DROP COLUMN provenance_json")
+        connection.execute("ALTER TABLE research_sources DROP COLUMN coverage_json")
+    init_db(env.store.db_path)
+    init_db(env.store.db_path)
+    assert all(env.store.get(tid)["budget"][key] == value for key, value in FIGURE_DEFAULTS.items())
+
+
+def test_report_images_warnings_cleanup_and_api_shape(env):
+    tid = start(env)
+    env.store.replace_subquestions(tid, [dict(text="A useful evidence question")])
+    source = env.store.mark_source(env.store.source(tid, dict(url="https://evidence.example/paper"))["id"],
+                                   text="The shared encoder has branching outputs. " * 10)
+    env.store.content_metadata(source["id"], content_status="partial", acquisition="parsed_pdf",
+        coverage=dict(complete=False, pages_total=80, pages_parsed=80))
+    cited, unused = make_asset(env, tid, source), make_asset(env, tid, source, 1)
+    quote = "The shared encoder has branching outputs."
+    env.store.add_card(tid, env.store.subquestions(tid)[0]["id"], source["id"], 1,
+        dict(claim=quote, quote=quote, stance="supports", confidence="high",
+             provenance=[dict(origin="vision", source_id=source["id"], page=1, asset_id=cited["id"])]))
+    report = asyncio.run(write_report(tid, env.store, env.deps))
+    image_url = f"/research/{tid}/assets/{cited['id']}"
+    assert image_url in report and unused["id"] not in report
+    assert "Phạm vi đọc chưa đầy đủ" in report and "80/80" in report
+    assert env.api.get(image_url).content == b"pixels 0"
+    payload = env.api.get(f"/research/{tid}/sources").json()[0]
+    assert payload["content_status"] == "partial" and payload["coverage"]["pages_total"] == 80
+    assert not any("path" in key for key in payload)
+    exports = env.settings.data_dir / "exports"
+    exports.mkdir()
+    (exports / "report.md").write_text(report)
+    env.tasks.save_report(tid, dict(text=report, sources=[]), "done")
+    with workspace_lease(env.store.root, tid) as fd:
+        assert fd is not None and env.store.finalise(tid)
+        assert env.store.finalise(tid)
+    assert not env.store.scratch(tid).exists()
+    assert (exports / "report.md").read_text() == report
+    assert env.api.get(image_url).content == b"pixels 0"
+    assert all(not a["image_path"] for a in env.store.assets(tid))
+    assert env.store.cards(tid)[0]["quote"] == quote
+
+
+def test_abstract_only_warning_visible(env):
+    tid = start(env)
+    env.store.update(tid, language="en")
+    env.store.replace_subquestions(tid, [dict(text="Question about abstract evidence")])
+    source = env.store.mark_source(env.store.source(tid, dict(url="https://paywall.example/paper", kind="paper"))["id"],
+                                   text="The abstract reports a qualitative observation. " * 10)
+    env.store.add_card(tid, env.store.subquestions(tid)[0]["id"], source["id"], 1,
+        dict(claim="Qualitative observation", quote="The abstract reports a qualitative observation.", stance="neutral", confidence="low"))
+    report = asyncio.run(write_report(tid, env.store, env.deps))
+    assert "Abstract/landing page only" in report and "Interim report" in report
+
+
+def test_promotion_crash_replays_journal_and_terminal_sweep(env, monkeypatch):
+    tid = start(env)
+    asset = make_asset(env, tid)
+    original = os.replace
+    def crash_after_replace(*args):
+        original(*args)
+        raise RuntimeError("crash after filesystem promotion")
+    monkeypatch.setattr(os, "replace", crash_after_replace)
+    with pytest.raises(RuntimeError):
+        env.store.promote_asset(tid, asset["id"])
+    pending = env.store.assets(tid)[0]
+    assert pending["promotion_state"] == "pending" and Path(pending["retained_path"]).is_file()
+    monkeypatch.setattr(os, "replace", original)
+    env.tasks.save_report(tid, dict(text=f"![Figure](/research/{tid}/assets/{asset['id']})", sources=[]), "done")
+    env.store.sweep_terminal()
+    assert env.store.assets(tid)[0]["promotion_state"] == "complete"
+    assert Path(pending["retained_path"]).is_file() and not env.store.scratch(tid).exists()
+
+
+@pytest.mark.parametrize("status", ["paused", "waiting_user", "cancelled", "failed", "done"])
+def test_terminal_sweep_respects_writer_lease_and_waiting_checkpoints(env, status):
+    tid = start(env)
+    asset = make_asset(env, tid)
+    env.tasks.transition(tid, status)
+    with workspace_lease(env.store.root, tid):
+        env.store.sweep_terminal()
+        assert Path(asset["image_path"]).is_file()
+    env.store.sweep_terminal()
+    assert env.store.scratch(tid).exists() == (status in {"paused", "waiting_user"})
+
+
+@pytest.mark.parametrize("invalid", ["..", "../library", "/absolute", "", "a/b", "a\\b"])
+def test_owned_paths_reject_invalid_task_ids(tmp_path, invalid):
+    with pytest.raises(ValueError):
+        owned_path(tmp_path, invalid)
+
+
+def test_symlink_path_rejected_without_creating_symlinks(tmp_path, monkeypatch):
+    original = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path.name == "escaped" or original(path))
+    with pytest.raises(ValueError, match="symlink"):
+        owned_path(tmp_path, "escaped", "figure.png")
+
+
+def test_real_parser_preserves_all_native_pages_and_late_tables(tmp_path, monkeypatch):
+    import fitz
+    from app.rag import parsers
+    monkeypatch.setattr(parsers, "_parse_pdf_with_docling", lambda **kwargs: None)
+    path = tmp_path / "long.pdf"
+    with fitz.open() as document:
+        for page_number in range(1, 57):
+            page = document.new_page()
+            text = f"Native methodology on physical page {page_number} provides detailed independent evidence."
+            if page_number == 56:
+                text += "\nTable 9: Late results\nCondition B 73\nCondition C 81"
+            page.insert_text((50, 50), text)
+        document.save(path)
+    result = parse_pdf(path, tmp_path)
+    assert result["coverage"]["pages_parsed"] == result["coverage"]["pages_total"] == 56
+    assert "Condition B 73" in result["pages"][55]["text"]
+    assert any(t["page_number"] == 56 and "73" in (t["markdown"] or "") for t in result["tables"])
+
+
+@pytest.mark.parametrize("stop", ["cancel", "lease"])
+def test_blocked_process_joined_before_scratch_removal(tmp_path, monkeypatch, stop):
+    import app.services.research_process as process_module
+    real_spawn = asyncio.create_subprocess_exec
+    children = []
+    started = asyncio.Event()
+    script = '''import json,sys,time,os
+from pathlib import Path
+request=json.load(sys.stdin)
+folder=Path(request["folder"])
+(folder/"started").write_text(str(os.getpid()))
+time.sleep(0.6)
+folder.mkdir(parents=True,exist_ok=True)
+(folder/"late-writer").write_text("unsafe")
+'''
+    async def spawn(*args, **kwargs):
+        child = await real_spawn(sys.executable, "-c", script, **kwargs)
+        children.append(child)
+        started.set()
+        return child
+    monkeypatch.setattr(process_module.asyncio, "create_subprocess_exec", spawn)
+    async def exercise():
+        valid = True
+        def check():
+            if not valid:
+                raise runner._Halted
+        folder = tmp_path / "scratch"
+        folder.mkdir()
+        with workspace_lease(tmp_path / "owners", "task") as fd:
+            job = asyncio.create_task(run_pdf_operation(dict(operation="parse", folder=str(folder), pdf="unused"), owner_fd=fd, check=check))
+            await asyncio.wait_for(started.wait(), 5)
+            while not (folder / "started").exists():
+                await asyncio.sleep(0.01)
+            if stop == "cancel":
+                job.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await job
+            else:
+                valid = False
+                with pytest.raises(runner._Halted):
+                    await job
+            assert children[0].returncode is not None
+            import shutil
+            shutil.rmtree(folder)
+            await asyncio.sleep(0.7)
+            assert not folder.exists()
+    asyncio.run(exercise())
+
+
+def test_native_ranking_reaches_late_pages_without_spending_budget_on_earlier_pages():
+    spans = [span(f"Generic background section on page {page}.", page=page) for page in range(1, 81)]
+    spans[72] = span("Target measurement condition accuracy improves on the late experiment.", page=73)
+    spans.append(span("Target measurement condition accuracy: 73 percent.", "native_table", page=79))
+    windows = runner.evidence_windows(spans, "Target measurement condition accuracy")
+    assert len(windows) <= 6
+    assert any(index == 72 for index, _ in windows)
+    assert any(index == 80 for index, _ in windows)
+
+
+def test_ellipsis_with_two_possible_endings_is_ambiguous():
+    quote = "The opening observation ... the closing observation"
+    text = "The opening observation omitted the closing observation and the closing observation"
+    assert len(quote_matches(quote, text)) == 2
+    assert runner.check_card(dict(claim="Observation", quote=quote), text)[1] == "ambiguous_quote"
+
+
+def test_wrong_explicit_revision_from_html_is_not_adopted(env, monkeypatch):
+    tid = start(env)
+    async def fetch(url, **kwargs):
+        if "/pdf/" in url:
+            kwargs["research_pdf_path"].write_bytes(b"%PDF-wrong-revision")
+            return FetchedDocument(url, "https://arxiv.org/pdf/2401.12345v2", "Other revision", "", "pdf",
+                                   saved_pdf=kwargs["research_pdf_path"])
+        return FetchedDocument(url, url, "Requested revision", "Abstract from requested revision. " * 30, "web",
+                               pdf_links=("https://arxiv.org/pdf/2401.12345v2",))
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url="https://arxiv.org/abs/2401.12345v1", kind="paper")))
+    assert source["content_status"] == "abstract_only" and source["url"].endswith("v1")
+    assert not env.store.assets(tid)
+
+
+def test_quota_keeps_reservation_and_does_not_switch_or_dispatch_more_figures(env, monkeypatch):
+    tid = start(env)
+    source = env.store.source(tid, dict(url="https://evidence.example/paper"))
+    assets = [make_asset(env, tid, source, number) for number in range(3)]
+    figures = {a["id"]: dict(page_number=a["page"], caption=a["caption"], image_path=a["image_path"],
+        metadata=a["metadata"], extraction_method="pymupdf_caption_crop") for a in assets}
+    calls = []
+    async def exhausted(request, **kwargs):
+        calls.append(request)
+        raise runner.ResearchProcessError("VisionSummaryError", quota_exhausted=True)
+    monkeypatch.setattr(runner, "run_pdf_operation", exhausted)
+    with owned_runner(env, tid) as instance:
+        asyncio.run(instance.describe_assets(source, figures, [], env.store.source_folder(source) / "download.pdf"))
+        asyncio.run(instance.describe_assets(source, figures, [], env.store.source_folder(source) / "download.pdf"))
+    assert len(calls) == 1 and calls[0]["vision"]["vision_model"] == env.settings.vision_model
+    assert env.store.get(tid)["brief"]["vision_quota_exhausted"]
+    assert sum(a["state"] == "reserved" for a in env.store.assets(tid)) == 1
+
+
+def test_reservation_is_atomic_for_concurrent_dispatchers(env):
+    from concurrent.futures import ThreadPoolExecutor
+    tid = start(env)
+    asset = make_asset(env, tid)
+    with ThreadPoolExecutor(6) as executor:
+        results = list(executor.map(lambda _: env.store.reserve_asset(tid, asset["id"], env.settings.vision_model), range(12)))
+    assert sum(results) == 1
+
+
+def test_research_cleanup_leaves_library_rows_indexes_and_exports_unchanged(env, monkeypatch):
+    tid = start(env)
+    roots = [env.settings.data_dir / name for name in ("library-artifacts", "library-index", "exports")]
+    for root in roots:
+        root.mkdir()
+        (root / "preserve.txt").write_text("user-owned material")
+    def library_rows():
+        with connect(env.store.db_path) as connection:
+            tables = [r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                      if r[0].startswith("document") or r[0] in {"chunks", "collections"}]
+            return {name: [tuple(r) for r in connection.execute(f'SELECT * FROM "{name}"')] for name in tables}
+    before = library_rows()
+    install_pdf(env, monkeypatch)
+    with owned_runner(env, tid) as instance:
+        asyncio.run(instance.read(dict(url="https://publisher.example/landing", kind="paper")))
+    env.tasks.transition(tid, "cancelled")
+    env.store.sweep_terminal()
+    assert library_rows() == before
+    assert all((root / "preserve.txt").read_text() == "user-owned material" for root in roots)
+    assert not env.store.scratch(tid).exists()
+
+
+def test_actual_canonical_parser_subprocess_keeps_native_coverage_beyond_page_caps(tmp_path):
+    import fitz
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    pdf = folder / "download.pdf"
+    # The canonical parser's documented resource policy uses native fallback on
+    # long reports. No Docling model download or provider is involved.
+    with fitz.open() as document:
+        for number in range(121):
+            document.new_page().insert_text((40, 50),
+                f"Native physical page {number + 1} contains detailed methodology and independent observations.")
+        document.save(pdf)
+    async def exercise():
+        with workspace_lease(tmp_path / "owners", "task") as fd:
+            return await run_pdf_operation(dict(operation="parse", folder=str(folder), pdf=str(pdf)), owner_fd=fd, check=lambda: None)
+    result = asyncio.run(exercise())
+    assert result["coverage"]["pages_parsed"] == result["coverage"]["pages_total"] == 121
+    assert "page 121" in result["pages"][-1]["text"]
+    assert result["coverage"]["complete"]
+
+
+def test_docling_subset_cannot_drop_native_late_pages():
+    from types import SimpleNamespace
+    from app.rag.parsers import ParsedPage, _docling_pages
+    native = [ParsedPage(number, f"Native detailed page {number} with independent methodology.") for number in range(1, 81)]
+    document = SimpleNamespace(pages={1: SimpleNamespace(export_to_text=lambda: "Docling page")})
+    pages = _docling_pages(document, native)
+    assert len(pages) == 80 and pages[-1].page_number == 80
+    assert pages[-1].text == native[-1].text
+
+
+@pytest.mark.parametrize("qualitative", [False, True])
+def test_extraction_persists_vision_origin_and_rejects_generated_scores(env, qualitative):
+    tid = start(env)
+    env.store.replace_subquestions(tid, [dict(text="Evidence on the depicted measurement")])
+    source = env.store.mark_source(env.store.source(tid, dict(url="https://figure.example/paper"))["id"],
+        text="Native references volume 92. " * 20)
+    quote = ("The diagram routes input through a shared encoder." if qualitative else
+             "Condition B achieved 92 percent accuracy.")
+    env.store.save_spans(source, [span("References volume 92, page 92.", page=9), span(quote, "vision", asset_id="visual")])
+    source = env.store.get_source(source["id"])
+    env.client.overrides["extract"] = dict(cards=[dict(claim=quote, quote=quote, numbers=[])])
+    async def extract():
+        instance = runner._Runner(tid, env.deps, asyncio.Queue())
+        await instance.extract(env.store.subquestions(tid)[0], source, {}, 1)
+    asyncio.run(extract())
+    cards = env.store.cards(tid)
+    assert len(cards) == int(qualitative)
+    if cards:
+        assert cards[0]["provenance"][0]["origin"] == "vision"
+    else:
+        assert env.store.get(tid)["usage"]["cards_rejected"] >= 1
+
+
+def test_parser_synthetic_caption_is_not_native_evidence(env, monkeypatch):
+    tid = start(env)
+    install_pdf(env, monkeypatch)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url="https://publisher.example/landing", kind="paper")))
+    # The scripted caption is absent from the native page. It is useful asset
+    # metadata, but cannot be cited as original PDF text.
+    assert not any(s["origin"] == "native_caption" for s in env.store.spans(source))
+
+
+def test_parent_death_watchdog_stops_owned_writer_group(tmp_path):
+    read_fd, write_fd = os.pipe()
+    marker = tmp_path / "started"
+    script = '''import os,sys,threading,time
+from pathlib import Path
+from app.services.research_pdf_worker import _watch_parent
+threading.Thread(target=_watch_parent,args=(int(sys.argv[1]),),daemon=True).start()
+Path(sys.argv[2]).write_text("ready")
+time.sleep(10)
+'''
+    async def exercise():
+        child = await asyncio.create_subprocess_exec(sys.executable, "-c", script, str(read_fd), str(marker),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            pass_fds=(read_fd,), start_new_session=True)
+        try:
+            async with asyncio.timeout(5):
+                while not marker.exists():
+                    await asyncio.sleep(0.01)
+            os.close(write_fd)
+            await asyncio.wait_for(child.wait(), 5)
+            assert child.returncode == -9
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+    try:
+        asyncio.run(exercise())
+    finally:
+        os.close(read_fd)
+        try:
+            os.close(write_fd)
+        except OSError:
+            pass
+
+
+def test_converging_landing_and_pdf_do_not_replace_active_parser_input(env, monkeypatch):
+    tid = start(env)
+    started, release, second_download = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    pdf_fetches, parses = [], []
+    async def fetch(url, **kwargs):
+        if url.endswith(".pdf"):
+            body = b"%PDF-first" if not pdf_fetches else b"%PDF-second"
+            pdf_fetches.append(url)
+            kwargs["research_pdf_path"].write_bytes(body)
+            if len(pdf_fetches) == 2:
+                second_download.set()
+            return FetchedDocument(url, url, "Paper", "", "pdf", saved_pdf=kwargs["research_pdf_path"])
+        return FetchedDocument(url, url, "Landing", "Only abstract. " * 30, "web",
+            pdf_links=("https://publisher.example/paper.pdf",))
+    async def operation(request, **kwargs):
+        if request["operation"] == "parse":
+            parses.append(request)
+            started.set()
+            await release.wait()
+            return parsed_fixture(Path(request["folder"]))
+        return dict(description="", metadata=dict(quality_status="accepted"))
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    monkeypatch.setattr(runner, "run_pdf_operation", operation)
+    async def exercise(instance):
+        first = asyncio.create_task(instance.read(dict(url="https://publisher.example/paper.pdf", kind="pdf")))
+        await asyncio.wait_for(started.wait(), 5)
+        second = asyncio.create_task(instance.read(dict(url="https://journal.example/landing", kind="paper")))
+        await asyncio.wait_for(second_download.wait(), 5)
+        await asyncio.sleep(0)
+        assert Path(parses[0]["pdf"]).read_bytes() == b"%PDF-first"
+        release.set()
+        a, b = await asyncio.gather(first, second)
+        assert a["id"] == b["id"] and len(parses) == 1
+    with owned_runner(env, tid) as instance:
+        asyncio.run(exercise(instance))
+    assert len(env.store.sources(tid)) == 1
+
+
+def test_cancel_api_does_not_clean_until_real_parser_is_joined(env, monkeypatch):
+    from app.api.tasks import cancel_task
+    import app.services.research_process as process_module
+    real_spawn = asyncio.create_subprocess_exec
+    children = []
+    parsed = asyncio.Event()
+    async def fetch(url, **kwargs):
+        kwargs["research_pdf_path"].write_bytes(b"%PDF-test")
+        return FetchedDocument(url, url, "Study", "", "pdf", saved_pdf=kwargs["research_pdf_path"])
+    async def search(*args, **kwargs):
+        return [dict(url="https://evidence.example/paper.pdf", kind="pdf")], ["scripted"], ""
+    script = '''import json,sys,time
+from pathlib import Path
+request=json.load(sys.stdin)
+time.sleep(0.6)
+folder=Path(request["folder"])
+folder.mkdir(parents=True,exist_ok=True)
+(folder/"late-writer").write_text("unsafe")
+'''
+    async def spawn(*args, **kwargs):
+        child = await real_spawn(sys.executable, "-c", script, **kwargs)
+        children.append(child)
+        parsed.set()
+        return child
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    monkeypatch.setattr(runner, "search_hits", search)
+    monkeypatch.setattr(process_module.asyncio, "create_subprocess_exec", spawn)
+    tid = start(env, auto_approve=True)
+    async def exercise():
+        async def consume():
+            return [event async for event in runner.execute_research(tid, env.deps)]
+        job = asyncio.create_task(consume())
+        await asyncio.wait_for(parsed.wait(), 5)
+        cancel_task(tid, env.tasks)
+        assert env.store.scratch(tid).exists()
+        await asyncio.wait_for(job, 5)
+        assert children[0].returncode is not None
+        assert not env.store.scratch(tid).exists()
+        await asyncio.sleep(0.7)
+        assert not env.store.scratch(tid).exists()
+    asyncio.run(exercise())
+
+
+def test_reserved_ownership_directory_is_not_a_task_id(tmp_path):
+    with pytest.raises(ValueError, match="task ID"):
+        with workspace_lease(tmp_path, "_owners"):
+            pytest.fail("reserved ownership directory must not be a task scratch root")
+    assert not (tmp_path / "_owners").exists()
+
+
+def test_explicit_store_delete_cannot_race_active_writer(env):
+    tid = start(env)
+    asset = make_asset(env, tid)
+    with workspace_lease(env.store.root, tid):
+        with pytest.raises(RuntimeError, match="writers are active"):
+            env.store.delete(tid)
+        assert env.store.get(tid) and Path(asset["image_path"]).is_file()
+    env.store.delete(tid)
+    assert env.store.get(tid) is None and not Path(asset["image_path"]).exists()

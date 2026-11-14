@@ -675,7 +675,8 @@ def test_failed_extraction_window_keeps_later_windows(env):
     tid = start(env, auto_approve=True)
     env.store.replace_subquestions(tid, QUESTIONS[:1])
     source = env.store.source(tid, dict(url="https://long.example", title="Long study"))
-    source = env.store.mark_source(source["id"], text=PAGE * 40)
+    source = env.store.mark_source(source["id"], text=(
+        "General methodology and independent observations. " * 300 + QUOTE + " Supporting context. " * 1000))
     attempts = []
     def extract(data):
         attempts.append(data)
@@ -761,7 +762,8 @@ def test_library_academic_and_one_hop(env, monkeypatch):
     assert env.calls["fetch"].count("https://paper.example/file.pdf") == 1
     assert env.calls["fetch"].count("https://reference.example/original") == 1
     assert "https://never.example/second-hop" not in env.calls["fetch"] and not env.calls["search"]
-    assert all("page 7" in env.store.text(s) for s in env.store.sources(tid) if s["kind"] == "library")
+    assert all("page 7" in c["locator"] for c in env.store.cards(tid) if c["label"].startswith("S"))
+    assert all(not s["text_path"] for s in env.store.sources(tid))
     library_ids = {s["id"] for s in env.store.sources(tid) if s["kind"] == "library"}
     assert all(c["locator"] == "Document: doc; page 7" for c in env.store.cards(tid) if c["source_id"] in library_ids)
 
@@ -955,8 +957,10 @@ def test_subquestions_merge_distinct_library_pages(env):
     asyncio.run(collect(env, tid))
     sources = env.store.sources(tid)
     assert len(sources) == 1 and sources[0]["label"] == "S1"
-    text = env.store.text(sources[0])
-    assert all(text.count(quote) == 1 for quote in quotes.values())
+    # Terminal research retains the deduplicated evidence, not full passages.
+    assert sources[0]["text_path"] is None
+    assert not env.store.text(sources[0])
+    assert {c["quote"] for c in env.store.cards(tid)} == set(quotes.values())
     cards = env.store.cards(tid)
     assert len(cards) == 3 and {c["locator"] for c in cards} == {f"Document: doc; page {i}" for i in quotes}
     assert len({c["subq_id"] for c in cards}) == 3

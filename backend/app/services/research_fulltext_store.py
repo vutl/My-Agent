@@ -1,0 +1,210 @@
+"""Additive full-text checkpoints, charged dispatches and recoverable image retention."""
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+
+from app.db.sqlite import connect
+from app.services.research_workspace import owned_path, remove_scratch, task_path, workspace_lease
+
+FIGURE_DEFAULTS = dict(figure_papers=3, figure_calls_per_paper=4, figure_calls=8)
+FULLTEXT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS research_assets (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES research_runs(task_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL, page INTEGER, caption TEXT, image_path TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}', description TEXT,
+    state TEXT NOT NULL DEFAULT 'pending', retained_path TEXT,
+    promotion_state TEXT NOT NULL DEFAULT 'none', image_hash TEXT
+);
+CREATE TABLE IF NOT EXISTS research_dispatches (
+    asset_id TEXT PRIMARY KEY REFERENCES research_assets(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL REFERENCES research_runs(task_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE,
+    model TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'reserved'
+);
+CREATE TABLE IF NOT EXISTS research_source_urls (
+    task_id TEXT NOT NULL REFERENCES research_runs(task_id) ON DELETE CASCADE,
+    url TEXT NOT NULL, source_id TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE,
+    PRIMARY KEY(task_id,url)
+);
+"""
+
+
+def migrate_fulltext(connection):
+    from app.db.sqlite import _add_missing_columns
+    connection.executescript(FULLTEXT_SCHEMA)
+    _add_missing_columns(connection, "research_sources", {
+        "content_status": "TEXT NOT NULL DEFAULT 'abstract_only'",
+        "acquisition": "TEXT NOT NULL DEFAULT 'unverified_html'",
+        "coverage_json": "TEXT NOT NULL DEFAULT '{}'",
+        "processing": "TEXT NOT NULL DEFAULT 'pending'", "revision": "TEXT", "spans_path": "TEXT", "pdf_url": "TEXT",
+    })
+    _add_missing_columns(connection, "research_cards", {"provenance_json": "TEXT NOT NULL DEFAULT '[]'"})
+
+
+class FulltextStoreMixin:
+    def scratch(self, task_id):
+        if self.get(task_id) is None:
+            raise ValueError("unknown research task")
+        return task_path(self.root, task_id)
+
+    def source_folder(self, source):
+        return owned_path(self.scratch(source["task_id"]), source["id"])
+
+    def content_metadata(self, source_id, *, content_status, acquisition, coverage=None, processing="complete", revision=None):
+        if content_status not in {"abstract_only", "partial", "full_text", "excerpt"}:
+            raise ValueError("invalid content status")
+        with connect(self.db_path) as connection:
+            connection.execute("UPDATE research_sources SET content_status=?,acquisition=?,coverage_json=?,processing=?,"
+                "revision=COALESCE(?,revision) WHERE id=?", (content_status, acquisition, json.dumps(coverage or {}),
+                processing, revision, source_id))
+
+    def save_spans(self, source, spans):
+        folder = self.source_folder(source)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = owned_path(folder, "spans.json")
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(spans, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+        with connect(self.db_path) as connection:
+            connection.execute("UPDATE research_sources SET spans_path=? WHERE id=?", (str(path), source["id"]))
+
+    def spans(self, source):
+        if not source.get("spans_path"):
+            return []
+        path = owned_path(self.source_folder(source), "spans.json")
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+    def add_asset(self, source, revision, figure):
+        from app.services.research import _decode
+        path = figure.get("image_path")
+        image_hash = None
+        if path:
+            path = Path(path)
+            folder = self.source_folder(source)
+            path.relative_to(folder)
+            # Validate every component, including parser-selected filenames.
+            path = owned_path(folder, *path.relative_to(folder).parts)
+            if not path.is_file():
+                path = None
+            else:
+                image_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+        identity = json.dumps([source["id"], revision, figure.get("page_number"), figure.get("bbox"),
+                               figure.get("caption"), image_hash], sort_keys=True)
+        asset_id = hashlib.sha256(identity.encode()).hexdigest()
+        with connect(self.db_path) as connection:
+            connection.execute("INSERT OR IGNORE INTO research_assets "
+                "(id,task_id,source_id,revision,page,caption,image_path,metadata_json,image_hash) VALUES (?,?,?,?,?,?,?,?,?)",
+                (asset_id, source["task_id"], source["id"], revision, figure.get("page_number"), figure.get("caption"),
+                 str(path) if path else None, json.dumps(figure.get("metadata") or {}), image_hash))
+            return _decode(connection.execute("SELECT * FROM research_assets WHERE id=?", (asset_id,)).fetchone())
+
+    def assets(self, task_id, source_id=None):
+        from app.services.research import _decode
+        with connect(self.db_path) as connection:
+            return [_decode(row) for row in connection.execute("SELECT * FROM research_assets WHERE task_id=?" +
+                (" AND source_id=?" if source_id else "") + " ORDER BY id",
+                (task_id, source_id) if source_id else (task_id,))]
+
+    def reserve_asset(self, task_id, asset_id, model):
+        """Consume before dispatch. Unknown outcomes are charged forever for this asset."""
+        with connect(self.db_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            run = connection.execute("SELECT depth,budget_json FROM research_runs WHERE task_id=?", (task_id,)).fetchone()
+            budget = {**FIGURE_DEFAULTS, **json.loads(run["budget_json"])}
+            asset = connection.execute("SELECT * FROM research_assets WHERE task_id=? AND id=?", (task_id, asset_id)).fetchone()
+            if not asset or connection.execute("SELECT 1 FROM research_dispatches WHERE asset_id=?", (asset_id,)).fetchone():
+                return False
+            rows = connection.execute("SELECT source_id FROM research_dispatches WHERE task_id=?", (task_id,)).fetchall()
+            papers = {r[0] for r in rows}
+            if (len(rows) >= budget["figure_calls"] or
+                    sum(r[0] == asset["source_id"] for r in rows) >= budget["figure_calls_per_paper"] or
+                    asset["source_id"] not in papers and len(papers) >= budget["figure_papers"]):
+                return False
+            connection.execute("INSERT INTO research_dispatches(asset_id,task_id,source_id,model) VALUES (?,?,?,?)",
+                               (asset_id, task_id, asset["source_id"], model))
+            connection.execute("UPDATE research_assets SET state='reserved' WHERE id=?", (asset_id,))
+            return True
+
+    def complete_asset(self, asset_id, description, metadata):
+        with connect(self.db_path) as connection:
+            connection.execute("UPDATE research_assets SET state='complete',description=?,metadata_json=? WHERE id=?",
+                               (description, json.dumps(metadata), asset_id))
+            connection.execute("UPDATE research_dispatches SET state='complete' WHERE asset_id=?", (asset_id,))
+
+    def promote_asset(self, task_id, asset_id):
+        """Journal destination before the atomic copy; replay either side of a crash."""
+        asset = next(a for a in self.assets(task_id) if a["id"] == asset_id)
+        if not asset["image_path"] or not asset["image_hash"]:
+            return None
+        folder = owned_path(self.root.parent, "research_kept", task_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        suffix = Path(asset["image_path"]).suffix.lower()
+        if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+            return None
+        target = owned_path(folder, asset_id + suffix)
+        with connect(self.db_path) as connection:
+            connection.execute("UPDATE research_assets SET promotion_state='pending',retained_path=? WHERE id=?",
+                               (str(target), asset_id))
+        if not target.exists() or hashlib.sha256(target.read_bytes()).hexdigest() != asset["image_hash"]:
+            source = self.get_source(asset["source_id"])
+            source_folder = self.source_folder(source)
+            original = Path(asset["image_path"])
+            original = owned_path(source_folder, *original.relative_to(source_folder).parts)
+            temporary = owned_path(folder, asset_id + ".tmp")
+            shutil.copyfile(original, temporary)
+            if hashlib.sha256(temporary.read_bytes()).hexdigest() != asset["image_hash"]:
+                temporary.unlink()
+                raise ValueError("research image changed")
+            os.replace(temporary, target)
+        with connect(self.db_path) as connection:
+            connection.execute("UPDATE research_assets SET promotion_state='complete' WHERE id=?", (asset_id,))
+        return target
+
+    def finalise(self, task_id):
+        """Caller holds the writer lease; only terminal runs may discard scratch."""
+        from app.services.tasks import TaskStore
+        task = TaskStore(self.db_path).get(task_id)
+        if not task or task.status not in {"done", "failed", "cancelled"}:
+            return False
+        # The deterministic interim writer selects all cards; failed/cancelled
+        # runs have no report selection. Keep only images the saved report links.
+        reports = [e["payload"] for e in TaskStore(self.db_path).events(task_id, limit=None)
+                   if e["kind"] == "answer" and "ask_seq" not in e["payload"]]
+        text = reports[-1].get("text", "") if reports else ""
+        selected = set(re.findall(r"!\[[^\]]*\]\(/research/" + re.escape(task_id) + r"/assets/([a-f0-9]{64})\)", text))
+        for asset in self.assets(task_id):
+            if asset["id"] in selected and asset["promotion_state"] == "pending":
+                self.promote_asset(task_id, asset["id"])
+            elif asset["id"] not in selected and asset["retained_path"]:
+                folder = owned_path(self.root.parent, "research_kept", task_id)
+                path = owned_path(folder, Path(asset["retained_path"]).name)
+                path.unlink(missing_ok=True)
+                with connect(self.db_path) as connection:
+                    connection.execute("UPDATE research_assets SET retained_path=NULL,promotion_state='none' WHERE id=?", (asset["id"],))
+            # Parser metadata may contain full page OCR or context. Terminal
+            # retention keeps identity/quality, plus evidence quotes in cards.
+            metadata = {key: value for key, value in asset["metadata"].items() if key in {
+                "quality_status", "quality_reasons", "asset_kind", "is_content", "is_complete", "figure_type",
+                "vision_provider", "vision_model", "image_hash", "width", "height", "bbox", "asset_type"}}
+            with connect(self.db_path) as connection:
+                connection.execute("UPDATE research_assets SET metadata_json=? WHERE id=?", (json.dumps(metadata), asset["id"]))
+        remove_scratch(self.root, task_id)
+        with connect(self.db_path) as connection:
+            connection.execute("UPDATE research_sources SET text_path=NULL,spans_path=NULL WHERE task_id=?", (task_id,))
+            connection.execute("UPDATE research_assets SET image_path=NULL,description=NULL WHERE task_id=?", (task_id,))
+        return True
+
+    def sweep_terminal(self, exclude=()):
+        from app.services.tasks import TaskStore
+        for status in ("done", "failed", "cancelled"):
+            for task in TaskStore(self.db_path).list(status, limit=100000):
+                if task.kind != "research" or task.id in exclude or not self.get(task.id):
+                    continue
+                with workspace_lease(self.root, task.id) as descriptor:
+                    if descriptor is not None:
+                        self.finalise(task.id)
