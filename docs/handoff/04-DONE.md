@@ -1,5 +1,34 @@
 # 04 — Already done (updated 2026-11-14)
 
+## 2026-11-14 — Five independent full-text blocking findings
+
+- Replaced unchecked `spans.tmp`/`parsed.tmp` writes with a shared exclusive,
+  no-follow, directory-anchored atomic writer; text checkpoints use it too.
+  Regressions preserve outside targets and previous checkpoints on a forced
+  temporary-name collision.
+- Quantitative vision claims require native evidence even with word numbers,
+  ordinal fractions and ratios/multipliers. Extraction-to-report tests cover
+  rejection and native controls; English/Vietnamese rendering keeps generated
+  qualitative provenance and avoids source-quotation formatting after cleanup.
+- Landing 403/404/timeouts no longer hide accessible supplied/repository PDFs;
+  recognized scholarly URLs and cancellation/deadline controls have regressions.
+- Legacy `research/<task>/<source>.txt` migrates only from the exact stored
+  source-owned path while the workspace lease is held; rename-before-pointer
+  crashes replay safely. Resume, lease loss, terminal deletion, symlink/path
+  rejection and report/export preservation use isolated files and databases.
+- Terminal sweeping isolates filesystem/path/promotion failures per run and logs
+  them without completing the cleanup receipt. Worker regressions prove another
+  run cleans up and unrelated tasks execute/deliver. Existing promotion-replay
+  checks now assert logged failure instead of propagation, retaining all journal,
+  receipt, original-image and successful-retry assertions.
+- The report contract was absent here and read from the main checkout. The
+  requested synthesis/reporting test files were also absent; added these offline
+  provenance regressions there without importing the separate R3 implementation.
+- Required six-file command: **384 passed**, 5 dependency deprecation warnings,
+  67.68 s. Additional store checks: **10 passed**. `APP_DATA_DIR` was explicitly
+  quarantined before pytest startup, preventing conftest's production snapshot.
+  Graphify AST update and `git diff --check` passed; no staging or commits.
+
 ## 2026-11-14 — Full-text cleanup and quote review
 
 - Restricted scratch deletion to the owned `fulltext/` subtree; verified actual

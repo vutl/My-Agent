@@ -2,6 +2,12 @@
 
 ## 2026-11-14 — Full-text research follow-up
 
+- [x] Independent five-finding review: secure checkpoint temporaries; quantitative
+  word/ratio vision guard and generated report labels; PDF fallback on landing
+  refusal; lease-protected legacy text migration/deletion; per-run cleanup error
+  isolation with continued scheduling/delivery. Offline temporary-file/DB tests
+  added; no production data or network used by the new regressions. Required
+  six-file gate: **384 passed** (67.68 s); additional store checks: **10 passed**.
 - [x] Review fixes: preserve per-run reports/exports during cache cleanup, preserve
   unit case in verbatim proof, and durably skip completed cleanup while replaying
   incomplete image promotion. Store/worker gate: **42 passed**; required gate:

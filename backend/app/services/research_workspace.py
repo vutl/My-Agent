@@ -4,6 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 
 # Everything this feature writes lives in one directory inside the run folder:
@@ -34,6 +35,26 @@ def task_path(root, task_id):
 def cache_path(root, task_id):
     """The only directory full-text reading writes into, and all cleanup removes."""
     return owned_path(task_path(root, task_id), CACHE_DIR)
+
+
+def atomic_write_text(path, text):
+    """Write through an exclusively created, no-follow file in the owned directory."""
+    path = owned_path(path.parent, path.name)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    temporary = path.name + "." + secrets.token_hex(16) + ".tmp"
+    created = False
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=directory)
+        created = True
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(text)
+        os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        if created:
+            with suppress(FileNotFoundError):
+                os.unlink(temporary, dir_fd=directory)
+        os.close(directory)
 
 
 @contextmanager

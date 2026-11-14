@@ -1,13 +1,16 @@
 """Additive full-text checkpoints, charged dispatches and recoverable image retention."""
 import hashlib
 import json
+import logging
 import os
 import re
 from pathlib import Path
 import shutil
 
 from app.db.sqlite import connect
-from app.services.research_workspace import cache_path, owned_path, remove_scratch, task_path, workspace_lease
+from app.services.research_workspace import atomic_write_text, cache_path, owned_path, remove_scratch, task_path, workspace_lease
+
+logger = logging.getLogger(__name__)
 
 FIGURE_DEFAULTS = dict(figure_papers=3, figure_calls_per_paper=4, figure_calls=8)
 FULLTEXT_SCHEMA = """
@@ -77,9 +80,7 @@ class FulltextStoreMixin:
         folder = self.source_folder(source)
         folder.mkdir(parents=True, exist_ok=True)
         path = owned_path(folder, "spans.json")
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(spans, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(path)
+        atomic_write_text(path, json.dumps(spans, ensure_ascii=False))
         with connect(self.db_path) as connection:
             connection.execute("UPDATE research_sources SET spans_path=? WHERE id=?", (str(path), source["id"]))
 
@@ -209,6 +210,7 @@ class FulltextStoreMixin:
                 "vision_provider", "vision_model", "image_hash", "width", "height", "bbox", "asset_type"}}
             with connect(self.db_path) as connection:
                 connection.execute("UPDATE research_assets SET metadata_json=? WHERE id=?", (json.dumps(metadata), asset["id"]))
+        self.remove_legacy_text(task_id)
         remove_scratch(self.root, task_id)
         with connect(self.db_path) as connection:
             connection.execute("UPDATE research_sources SET text_path=NULL,spans_path=NULL WHERE task_id=?", (task_id,))
@@ -227,6 +229,11 @@ class FulltextStoreMixin:
         for task_id in pending:
             if task_id in exclude:
                 continue
-            with workspace_lease(self.root, task_id) as descriptor:
-                if descriptor is not None:
-                    self.finalise(task_id)
+            try:
+                with workspace_lease(self.root, task_id) as descriptor:
+                    if descriptor is not None:
+                        self.finalise(task_id)
+            except Exception:
+                # Leave the receipt incomplete for retry; one damaged cache must
+                # not block cleanup of other runs or the worker's scheduler.
+                logger.exception("research_cleanup_failed task_id=%s", task_id)

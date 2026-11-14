@@ -4,6 +4,26 @@ import re
 import unicodedata
 
 
+# Conservative lexical guard: generated measurements remain generated when the
+# model spells them out, omits the numbers array, or describes a multiplier.
+QUANTITATIVE_WORDS = re.compile(
+    r"\b(?:(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|"
+    r"forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion)(?:s|fold)?|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|"
+    r"eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|"
+    r"twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|thousandth|"
+    r"once|twice|thrice|double[ds]?|doubling|triple[ds]?|tripling|quadruple[ds]?|"
+    r"half|halves|halving|quarter|quarters|thirds|fractions?|ratios?|percent(?:age)?s?|per\s+cent|"
+    r"single|pair|couple|fold|dozen|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|trăm|nghìn|ngàn|"
+    r"triệu|tỷ|nửa|gấp|phần\s+trăm|tỉ\s+lệ|tỷ\s+lệ)\b", re.IGNORECASE)
+
+
+def quantitative_visual_claim(card):
+    text = unicodedata.normalize("NFKC", card["claim"] + " " + card["quote"])
+    return bool(card.get("numbers") or re.search(r"\d|[%‰¼½¾⅓⅔]", text) or QUANTITATIVE_WORDS.search(text))
+
+
 def normalise(text):
     """Typography-only normalisation for proof matching.
 
@@ -79,7 +99,7 @@ def card_provenance(card, spans):
     if len(candidates) != 1:
         return None, "ambiguous_quote"
     span, ranges = candidates[0]
-    if span["origin"] == "vision" and (re.search(r"\d", card["claim"] + card["quote"]) or card.get("numbers")):
+    if span["origin"] == "vision" and quantitative_visual_claim(card):
         # A value anywhere else in a paper (references, page numbers, another
         # condition) cannot independently support a generated measurement.
         return None, "vision_numeric_requires_native_support"

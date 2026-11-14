@@ -8,11 +8,13 @@ LABELS = {
            "further": "Hướng tìm hiểu tiếp", "sources": "Nguồn", "accessed": "truy cập",
            "web": "Trang web", "pdf": "PDF", "paper": "Bài báo khoa học", "wiki": "Wikipedia",
            "library": "Thư viện của cậu", "abstract_only": "Chỉ truy cập được trang giới thiệu/tóm tắt",
-           "partial": "Phạm vi đọc chưa đầy đủ", "coverage": "Phạm vi đọc", "interim": "Báo cáo tạm thời"},
+           "partial": "Phạm vi đọc chưa đầy đủ", "coverage": "Phạm vi đọc", "interim": "Báo cáo tạm thời",
+           "visual_inference": "Suy luận từ hình ảnh (mô tả do mô hình tạo)"},
     "en": {"assumptions": "Assumptions", "none": "No verified evidence found.",
            "further": "Further directions", "sources": "Sources", "accessed": "accessed",
            "web": "Web pages", "pdf": "PDFs", "paper": "Papers", "wiki": "Wikipedia", "library": "Your library", "abstract_only": "Abstract/landing page only",
-           "partial": "Partial coverage", "coverage": "Coverage", "interim": "Interim report"},
+           "partial": "Partial coverage", "coverage": "Coverage", "interim": "Interim report",
+           "visual_inference": "Visual inference (model-generated description)"},
 }
 
 
@@ -20,8 +22,10 @@ def _plain(value):
     return re.sub(r"\[([WS]\d+)\]", "", str(value))
 
 
-def _claim(card):
+def _claim(card, labels):
     """A claim that fell back to its quote is shown as the source's own words."""
+    if any(p.get("origin") == "vision" for p in card.get("provenance", [])):
+        return labels["visual_inference"] + ": " + _plain(card["claim"]).strip()
     if card["claim"].strip() == card["quote"].strip():
         return "“" + _plain(card["quote"]).strip() + "”"
     return _plain(card["claim"])
@@ -47,7 +51,7 @@ async def write_report(run_id, store, deps) -> str:
         if not cards:
             lines.append(text["none"])
         for card in cards:
-            lines.append(f"- {_claim(card)} [{sources[card['source_id']]['label']}]")
+            lines.append(f"- {_claim(card, text)} [{sources[card['source_id']]['label']}]")
             asset_ids = {p.get("asset_id") for p in card.get("provenance", []) if p.get("asset_id")}
             for asset_id in sorted(asset_ids):
                 asset = assets.get(asset_id)

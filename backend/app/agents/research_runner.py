@@ -20,7 +20,7 @@ from app.tools.web import FetchedDocument, fetch_document, search_hits
 from app.tools.research_sources import find_papers
 from app.tools.scholarly import scholarly_identity, scholarly_pdf_links, scholarly_conflict
 from app.services.research_evidence import normalise as _normalise, quote_matches, card_provenance
-from app.services.research_workspace import workspace_lease, owned_path
+from app.services.research_workspace import atomic_write_text, workspace_lease, owned_path
 from app.services.research_process import ResearchProcessError, run_pdf_operation
 
 UNTRUSTED_RULE = (
@@ -450,11 +450,18 @@ class _Runner:
         folder = self.store.source_folder(source)
         folder.mkdir(parents=True, exist_ok=True)
         pdf_path = owned_path(folder, "download.pdf")
+        landing_error = None
         if pdf_path.is_file() and source.get("revision"):
             document = FetchedDocument(source["url"], source["url"], source["title"], "", "pdf", saved_pdf=pdf_path)
         else:
-            document = await self.source_call(lambda: fetch_document(source["url"], context=self.context,
-                research_pdf_path=pdf_path), started=True)
+            try:
+                document = await self.source_call(lambda: fetch_document(source["url"], context=self.context,
+                    research_pdf_path=pdf_path), started=True)
+            except (ResearchDeadline, _Halted):
+                raise
+            except Exception as exc:
+                landing_error = exc
+                document = FetchedDocument(source["url"], source["url"], source["title"], "", "web")
         landing = document
         research_title = (landing.title if landing.kind != "pdf" else
                           source["title"] if source["title"] != source["url"] else document.title)
@@ -485,6 +492,8 @@ class _Runner:
             self.store.content_metadata(source["id"], content_status="abstract_only", acquisition="identity_conflict",
                                         coverage={"complete": False, "reason": "identity_conflict"})
             return self.store.get_source(source["id"])
+        if landing_error is not None and not getattr(document, "saved_pdf", None):
+            raise landing_error
         source = self.store.reconcile_source(source["id"], landing.final_url)
         if getattr(document, "saved_pdf", None):
             source = self.store.reconcile_source(source["id"], document.url)
@@ -527,9 +536,7 @@ class _Runner:
             return self.store.get_source(source["id"])
         self.require_owner()
         manifest = owned_path(canonical_folder, "parsed.json")
-        temporary = manifest.with_suffix(".tmp")
-        temporary.write_text(json.dumps(parsed, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(manifest)
+        atomic_write_text(manifest, json.dumps(parsed, ensure_ascii=False))
         spans = []
         for page in parsed.get("pages") or []:
             spans.append(dict(origin="native_page", source_id=source["id"], page=page["page_number"],
@@ -991,6 +998,8 @@ async def execute_research(task_id, deps):
                     return
                 runner.owner_fd = descriptor
                 try:
+                    if runner.owns_task():
+                        runner.store.migrate_legacy_text(task_id)
                     await runner.execute()
                 finally:
                     task = runner.tasks.get(task_id)

@@ -1,5 +1,23 @@
 # 00 — Status snapshot (updated 2026-11-14)
 
+## 2026-11-14 — Independent full-text review: five blocking fixes
+
+- Spans/parser/text checkpoints use exclusive no-follow temporary files and
+  directory-relative atomic replacement; pre-existing temporary symlinks cannot
+  overwrite library files.
+- Generated quantitative evidence also rejects spelled-out numbers, fractions
+  and multipliers. Accepted qualitative visual cards retain generated-inference
+  labels in English/Vietnamese reports, including after terminal cleanup.
+- Failed landing-page requests still try supplied open-access PDFs and recognized
+  scholarly patterns through the guarded fetcher; control exceptions propagate.
+- Exact source-bound legacy text files migrate under the ownership lease before
+  resume, with crash replay; terminal cleanup removes them and preserves exports.
+- Terminal sweeps log failures per run, retain incomplete receipts, and continue
+  other cleanup, task execution and report delivery. No model changes or commits.
+- Required six-file command: **384 passed**, 5 dependency deprecation warnings
+  (67.68 s). Additional store regressions: **10 passed**. Test startup explicitly
+  points `APP_DATA_DIR` at temporary storage; Graphify AST/whitespace checks pass.
+
 ## 2026-11-14 — Full-text review fixes
 
 - Full-text scratch now lives in `research/<task>/fulltext/`; terminal cleanup

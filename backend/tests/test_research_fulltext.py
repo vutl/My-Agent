@@ -334,7 +334,7 @@ def test_second_worker_tick_skips_durably_cleaned_run(env, monkeypatch, status):
 
 
 @pytest.mark.parametrize("crash_point", ["before_copy", "after_replace"])
-def test_next_worker_tick_completes_interrupted_promotion(env, monkeypatch, crash_point):
+def test_next_worker_tick_completes_interrupted_promotion(env, monkeypatch, caplog, crash_point):
     tid = start(env)
     asset = make_asset(env, tid)
     # Interrupt the writer after it journals the destination, before copying.
@@ -355,8 +355,9 @@ def test_next_worker_tick_completes_interrupted_promotion(env, monkeypatch, cras
     if crash_point == "after_replace":
         monkeypatch.setattr(fulltext.shutil, "copyfile", original_copy)
         monkeypatch.setattr(os, "replace", crash_after_replace)
-    with pytest.raises(RuntimeError, match="interrupted image promotion"):
-        asyncio.run(worker().tick())
+    asyncio.run(worker().tick())
+    assert "research_cleanup_failed" in caplog.text and tid in caplog.text
+    assert "interrupted image promotion" in caplog.text
     pending = env.store.assets(tid)[0]
     assert pending["promotion_state"] == "pending"
     assert env.store.get(tid)["cleanup_completed"] == 0
@@ -807,3 +808,226 @@ def test_explicit_store_delete_cannot_race_active_writer(env):
         assert env.store.get(tid) and Path(asset["image_path"]).is_file()
     env.store.delete(tid)
     assert env.store.get(tid) is None and not Path(asset["image_path"]).exists()
+
+
+def test_spans_checkpoint_ignores_preexisting_temporary_symlink(env, tmp_path):
+    tid = start(env)
+    source = env.store.source(tid, dict(url="https://evidence.example/paper"))
+    folder = env.store.source_folder(source)
+    folder.mkdir(parents=True)
+    outside = tmp_path / "library.txt"
+    outside.write_text("private library data")
+    (folder / "spans.tmp").symlink_to(outside)
+    evidence = [span("Native methodology is described here.")]
+    env.store.save_spans(source, evidence)
+    assert outside.read_text() == "private library data"
+    assert (folder / "spans.tmp").is_symlink()
+    assert env.store.spans(env.store.get_source(source["id"])) == evidence
+
+
+def test_parsed_checkpoint_ignores_preexisting_temporary_symlink(env, tmp_path, monkeypatch):
+    tid = start(env)
+    hit = dict(url="https://publisher.example/landing", kind="paper")
+    source = env.store.source(tid, hit)
+    folder = env.store.source_folder(source)
+    folder.mkdir(parents=True)
+    outside = tmp_path / "library.txt"
+    outside.write_text("private library data")
+    (folder / "parsed.tmp").symlink_to(outside)
+    install_pdf(env, monkeypatch)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(hit))
+    assert source["content_status"] == "full_text"
+    assert outside.read_text() == "private library data"
+    assert (folder / "parsed.tmp").is_symlink()
+    assert json.loads((folder / "parsed.json").read_text())["coverage"]["complete"]
+
+
+def test_atomic_checkpoint_exclusive_open_does_not_follow_collision(tmp_path, monkeypatch):
+    from app.services import research_workspace as workspace
+    outside = tmp_path / "library.txt"
+    outside.write_text("private library data")
+    checkpoint = tmp_path / "spans.json"
+    checkpoint.write_text("previous checkpoint")
+    temporary = tmp_path / "spans.json.collision.tmp"
+    temporary.symlink_to(outside)
+    monkeypatch.setattr(workspace.secrets, "token_hex", lambda size: "collision")
+    opened = []
+    original = os.open
+    def open_file(path, flags, *args, **kwargs):
+        opened.append((path, flags))
+        return original(path, flags, *args, **kwargs)
+    monkeypatch.setattr(workspace.os, "open", open_file)
+    with pytest.raises(FileExistsError):
+        workspace.atomic_write_text(checkpoint, "replacement")
+    assert outside.read_text() == "private library data"
+    assert checkpoint.read_text() == "previous checkpoint"
+    assert temporary.is_symlink()
+    assert opened[-1][1] & os.O_EXCL and opened[-1][1] & os.O_NOFOLLOW
+
+
+@pytest.mark.parametrize("failure", ["403", "404", "timeout"])
+@pytest.mark.parametrize("supplied", [True, False])
+def test_refused_landing_still_reads_repository_pdf(env, monkeypatch, failure, supplied):
+    tid = start(env)
+    install_pdf(env, monkeypatch)
+    landing_url = "https://publisher.example/article" if supplied else "https://arxiv.org/abs/2401.12345v2"
+    pdf_url = "https://repository.example/open.pdf" if supplied else "https://arxiv.org/pdf/2401.12345v2"
+    calls = []
+    async def fetch(url, **kwargs):
+        calls.append(url)
+        if url == landing_url:
+            if failure == "timeout":
+                raise httpx.ReadTimeout("landing timed out")
+            response = httpx.Response(int(failure), request=httpx.Request("GET", url))
+            response.raise_for_status()
+        assert url == pdf_url
+        kwargs["research_pdf_path"].write_bytes(b"%PDF-open-access")
+        return FetchedDocument(url, url, "Repository study", "", "pdf", saved_pdf=kwargs["research_pdf_path"])
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    hit = dict(url=landing_url, kind="paper", title="Study")
+    if supplied:
+        hit["pdf_url"] = pdf_url
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(hit))
+    assert calls == [landing_url, pdf_url]
+    assert source["status"] == "read" and source["content_status"] == "full_text"
+    assert "Late native evaluation" in env.store.text(source)
+    assert len(env.store.sources(tid)) == 1
+
+
+@pytest.mark.parametrize("exception", [runner.ResearchDeadline, runner._Halted, asyncio.CancelledError])
+def test_landing_control_exceptions_never_trigger_pdf_fallback(env, monkeypatch, exception):
+    tid = start(env)
+    calls = []
+    async def fetch(url, **kwargs):
+        calls.append(url)
+        raise exception()
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    with owned_runner(env, tid) as instance:
+        with pytest.raises(exception):
+            asyncio.run(instance.read(dict(url="https://publisher.example/article", kind="paper",
+                                          pdf_url="https://repository.example/open.pdf")))
+    assert calls == ["https://publisher.example/article"]
+
+
+def legacy_source(env, tid):
+    """The exact file layout and database pointer written by base 8fb7ed33."""
+    source = env.store.source(tid, dict(url="https://evidence.example/legacy"))
+    path = env.store.root / tid / (source["id"] + ".txt")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "The archived full text contains a native observation. " * 10
+    path.write_text(text)
+    with connect(env.store.db_path) as connection:
+        connection.execute("UPDATE research_sources SET status='read',label='W1',text_path=?,chars=?,fetched_at=? WHERE id=?",
+                           (str(path), len(text), "2026-11-14", source["id"]))
+    return env.store.get_source(source["id"]), path, text
+
+
+def test_legacy_reader_migrates_only_after_obtaining_ownership(env):
+    tid = start(env)
+    source, legacy, text = legacy_source(env, tid)
+    with workspace_lease(env.store.root, tid):
+        assert env.store.text(source) == ""
+        assert legacy.read_text() == text
+        assert not env.store.scratch(tid).exists()
+    assert env.store.text(source) == text
+    assert not legacy.exists()
+    current = env.store.get_source(source["id"])
+    assert Path(current["text_path"]) == env.store.scratch(tid) / (source["id"] + ".txt")
+    assert env.store.text(current) == text
+
+
+def test_runner_migrates_legacy_before_resuming_work(env, monkeypatch):
+    tid = start(env)
+    source, legacy, text = legacy_source(env, tid)
+    observed = []
+    async def execute(instance):
+        with workspace_lease(env.store.root, tid) as descriptor:
+            assert descriptor is None
+        current = instance.store.get_source(source["id"])
+        observed.append(instance.store.text(current))
+        assert current["status"] == "read" and current["label"] == "W1"
+        assert not legacy.exists()
+    monkeypatch.setattr(runner._Runner, "execute", execute)
+    async def resume():
+        return [event async for event in runner.execute_research(tid, env.deps)]
+    asyncio.run(resume())
+    assert observed == [text] and not env.calls["fetch"]
+
+
+def test_legacy_migration_crash_after_rename_preserves_evidence_and_repairs_pointer(env, monkeypatch):
+    tid = start(env)
+    source, legacy, text = legacy_source(env, tid)
+    original = Path.replace
+    def crash_after_rename(path, target):
+        original(path, target)
+        raise RuntimeError("crash before pointer checkpoint")
+    monkeypatch.setattr(Path, "replace", crash_after_rename)
+    with workspace_lease(env.store.root, tid):
+        with pytest.raises(RuntimeError, match="pointer checkpoint"):
+            env.store.migrate_legacy_text(tid)
+    assert env.store.get_source(source["id"])["text_path"] == str(legacy)
+    assert not legacy.exists() and env.store.text(source) == text
+    monkeypatch.setattr(Path, "replace", original)
+    with workspace_lease(env.store.root, tid):
+        env.store.migrate_legacy_text(tid)
+        env.store.migrate_legacy_text(tid)
+    current = env.store.get_source(source["id"])
+    assert Path(current["text_path"]).parent == env.store.scratch(tid)
+    assert env.store.text(current) == text
+
+
+def test_legacy_migration_does_not_run_after_task_lease_loss(env):
+    tid = start(env)
+    _, legacy, text = legacy_source(env, tid)
+    env.deps.lease_valid = lambda: False
+    async def resume():
+        return [event async for event in runner.execute_research(tid, env.deps)]
+    assert asyncio.run(resume()) == []
+    assert legacy.read_text() == text
+    assert not env.store.scratch(tid).exists() and not env.calls["fetch"]
+
+
+@pytest.mark.parametrize("status", ["done", "failed", "cancelled"])
+def test_terminal_cleanup_removes_base_revision_text_and_preserves_exports(env, status):
+    tid = start(env)
+    source, legacy, _ = legacy_source(env, tid)
+    report = legacy.parent / "report.md"
+    report.write_text("Saved report")
+    export = legacy.parent / "export.txt"
+    export.write_text("Saved export")
+    env.tasks.transition(tid, status)
+    env.store.sweep_terminal()
+    assert not legacy.exists()
+    assert report.read_text() == "Saved report" and export.read_text() == "Saved export"
+    assert env.store.get(tid)["cleanup_completed"] == 1
+    assert env.store.get_source(source["id"])["text_path"] is None
+
+
+@pytest.mark.parametrize("invalid", ["symlink", "outside", "other_run_file"])
+def test_legacy_migration_never_reads_or_deletes_unowned_text(env, tmp_path, invalid):
+    tid = start(env)
+    source, legacy, _ = legacy_source(env, tid)
+    outside = tmp_path / "library.txt"
+    outside.write_text("private library data")
+    if invalid == "symlink":
+        legacy.unlink()
+        legacy.symlink_to(outside)
+    else:
+        pointer = outside if invalid == "outside" else legacy.parent / "report.txt"
+        if invalid == "other_run_file":
+            pointer.write_text("Saved report")
+        with connect(env.store.db_path) as connection:
+            connection.execute("UPDATE research_sources SET text_path=? WHERE id=?", (str(pointer), source["id"]))
+    source = env.store.get_source(source["id"])
+    with workspace_lease(env.store.root, tid):
+        if invalid == "symlink":
+            with pytest.raises(ValueError, match="symlink"):
+                env.store.migrate_legacy_text(tid)
+        else:
+            env.store.migrate_legacy_text(tid)
+            env.store.remove_legacy_text(tid)
+            assert pointer.read_text() == ("private library data" if invalid == "outside" else "Saved report")
+    assert outside.read_text() == "private library data"
+    assert not env.store.scratch(tid).exists()

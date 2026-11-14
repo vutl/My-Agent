@@ -13,7 +13,7 @@ from app.services.tasks import TaskStore, utc_now
 from app.tools.search_providers import canonical_url
 from app.tools.scholarly import scholarly_identity, scholarly_conflict
 from app.services.research_fulltext_store import FIGURE_DEFAULTS, FulltextStoreMixin
-from app.services.research_workspace import owned_path, remove_scratch, workspace_lease
+from app.services.research_workspace import atomic_write_text, owned_path, remove_scratch, workspace_lease
 
 DEPTHS = {
     "quick": {"subq": (3, 4), "rounds": 1, "pages": 15, "lead_calls": 10, "worker_calls": 40, "seconds": 600},
@@ -312,9 +312,7 @@ class ResearchStore(FulltextStoreMixin):
         readable = text is not None and len(text.strip()) >= floor
         if readable:
             path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(f".{uuid.uuid4()}.tmp")
-            temporary.write_text(text, encoding="utf-8")
-            temporary.replace(path)
+            atomic_write_text(path, text)
         with connect(self.db_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
             label = connection.execute("SELECT label FROM research_sources WHERE id=?", (source_id,)).fetchone()[0]
@@ -333,7 +331,51 @@ class ResearchStore(FulltextStoreMixin):
         if source["status"] != "read" or not source.get("text_path"):
             return ""
         path = owned_path(self.scratch(source["task_id"]), source["id"] + ".txt")
+        if not path.exists() and self.legacy_text_path(source) is not None:
+            with workspace_lease(self.root, source["task_id"]) as descriptor:
+                if descriptor is not None:
+                    self.migrate_legacy_text(source["task_id"])
         return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    def legacy_text_path(self, source):
+        """Only the exact source-bound filename from the old store is ours."""
+        folder = self.run_folder(source["task_id"])
+        expected = folder / (source["id"] + ".txt")
+        if not source.get("text_path") or Path(source["text_path"]) != expected:
+            return None
+        path = owned_path(folder, source["id"] + ".txt")
+        if path.exists() and not path.is_file():
+            raise ValueError("legacy research text is not a file")
+        return path
+
+    def migrate_legacy_text(self, task_id):
+        """Caller holds the workspace lease. Rename before checkpointing the pointer.
+
+        If a crash occurs after rename, the new reader already finds the text;
+        replay repairs the stale database pointer without re-fetching anything.
+        """
+        for source in self.sources(task_id):
+            legacy = self.legacy_text_path(source)
+            if legacy is None:
+                continue
+            target = owned_path(self.scratch(task_id), source["id"] + ".txt")
+            if legacy.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    legacy.unlink()
+                else:
+                    legacy.replace(target)
+            if target.is_file():
+                with connect(self.db_path) as connection:
+                    connection.execute("UPDATE research_sources SET text_path=? WHERE id=? AND text_path=?",
+                                       (str(target), source["id"], str(legacy)))
+
+    def remove_legacy_text(self, task_id):
+        """Caller holds the workspace lease; never sweep arbitrary run files."""
+        for source in self.sources(task_id):
+            path = self.legacy_text_path(source)
+            if path is not None:
+                path.unlink(missing_ok=True)
 
     def merge_library_chunks(self, source_id, chunks):
         """Append distinct retrieved passages with their document/page headers.
@@ -410,6 +452,7 @@ class ResearchStore(FulltextStoreMixin):
         with workspace_lease(self.root, run["task_id"]) as descriptor:
             if descriptor is None:
                 raise RuntimeError("research writers are active")
+            self.remove_legacy_text(run["task_id"])
             remove_scratch(self.root, run["task_id"])
             with connect(self.db_path) as connection:
                 connection.execute("DELETE FROM research_runs WHERE task_id=?", (task_id,))
