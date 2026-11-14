@@ -1,5 +1,18 @@
 # 04 — Already done (updated 2026-11-14)
 
+## 2026-11-14 — Deep research quality fixes (step 1)
+
+- Role instructions for every research model call (`research_prompts.py`); the runner used
+  to send only a `RESEARCH_<ROLE>` marker. Rejection reasons per card; report lists cited
+  sources only; claims with numbers missing from their quote are dropped; hosted search
+  asks for a source list and snippets are cleaned.
+- Same live quick question before → after: kept cards 6 → 12, all on topic (35 in the
+  middle run, with off-topic papers before the relevance rule); rejection 76% → 48%;
+  answered subquestions 2/4 → 3/4.
+- Agent harness moved to its own public repo `vutl/Agent-Harness` (`ah` CLI); Aya has
+  `.agent-harness/config.toml`. Its first real run (a safety change to `ah clean`) went
+  plan → review ×3 → execute → tests → review → guarded merge; CI green on Ubuntu/macOS.
+
 ## 2026-11-14 — Deep research R2 orchestrator
 
 - Research task kind, store, parallel read-only workers with quote-checked evidence cards,

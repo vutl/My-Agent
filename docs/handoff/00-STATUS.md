@@ -1,5 +1,13 @@
 # 00 — Status snapshot (updated 2026-11-14)
 
+## 2026-11-14 — Deep research step 1 done; harness is now `ah`
+
+- Research model calls carry role instructions; live quick run: 12 on-topic cards, 48%
+  rejected (was 6 cards, 76%). Next: step 2 (full papers with figures, deleted after the run).
+- Agent harness: standalone repo `github.com/vutl/Agent-Harness`, CLI `ah`; personal accounts
+  and 9router in `~/.config/agent-harness/config.toml`; Aya config `.agent-harness/config.toml`.
+  `tools/harness/` is legacy until Aya runs fully on `ah`. `gh auth login` still needed for PRs.
+
 ## 2026-11-14 — Off-site DB replica live (Litestream → Cloudflare R2)
 
 - `data/sqlite/app.db` replicates to the R2 bucket `aya-backup` (`aya/app.db`) every 10 s. Each

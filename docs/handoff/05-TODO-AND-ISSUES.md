@@ -11,6 +11,20 @@
 - [ ] R4 UI (toggle, `/research`, plan card, live panel, report view); R5 charts; R6 gate run
   (run soon: several rubric values are dated 2026-11-14).
 - [ ] Research PDFs read the first 30 pages; long reports past that need paging by relevance.
+- [ ] Step 2, full papers: read the open-access full text (arXiv abs → pdf, OpenReview, ACL
+  Anthology, PMC) including figures and tables, through the library ingest pipeline in a
+  per-run temporary store; abstract pages and their PDFs count as one source. User decision
+  (2026-11-14): delete downloads after the run; keep only source metadata, evidence quotes
+  and the images of figures the report cites.
+- [ ] Step 3, code sources: GitHub repos (stars, last commit, licence, README and key files),
+  paper ↔ repo links, Hugging Face models/datasets. Read only, never run.
+- [ ] 5/23 cards in the last live run were dropped for numbers missing from the quote; watch
+  this rate after step 2.
+- [ ] 22 backend tests fail because their inputs lived in the deleted `data/` (eval corpora,
+  public datasets, old library catalog): test_conversational_eval_fixtures,
+  test_document_scope_service (4), test_dual_query_eval, test_entity_resolution,
+  test_mtrag_eval_runner, test_public_eval_datasets, test_public_multimodal_eval. They fail the
+  same way on the code before the research fixes. Rebuild the inputs or skip them when absent.
 
 
 ## 2026-11-13 — R1 search navigation and fallback review
