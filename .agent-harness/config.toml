@@ -3,13 +3,13 @@
 
 [project]
 name = "Aya (My Agent)"
-rules = ["AGENTS.md", "docs/handoff/00-STATUS.md"]
+rules = ["AGENTS.md"]
 notes = """
 Aya rules: fix the general mechanism, never hardcode a paper, figure number, document name or test case.
 Never fabricate numbers from papers when retrieval lacks evidence. Keep sticky paper focus.
 Aya's answer models stay on the approved 9router models listed in AGENTS.md; do not switch Aya to local Ollama.
 Tests must never write to the production database under data/.
-Use graphify (`graphify query "<question>"`) to find the code involved before reading files.
+Use graphify (`graphify query "<question>"`) to find the code involved before reading files. Read docs/handoff files only when the task names them; do not read 00-STATUS.md in full (it is a 50 KB history).
 """
 
 [tests]
