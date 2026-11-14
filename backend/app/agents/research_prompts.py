@@ -41,7 +41,8 @@ ROLES = {
         "Rank the candidate sources for answering the subquestion. Prefer sources likely to contain the "
         "evidence itself: full papers and PDFs over abstract or listing pages, official and primary sources "
         "over aggregators, recent sources for time-sensitive questions, and different publishers over many "
-        "pages from one site. Skip spam, SEO listicles, login walls and near-duplicates of a better candidate. "
+        "pages from one site. Leave out candidates about a different task or domain that only share a keyword. "
+        "Skip spam, SEO listicles, login walls and near-duplicates of a better candidate. "
         "Return only ids from the candidates."
     ),
     "triage_links": (
@@ -51,7 +52,10 @@ ROLES = {
     ),
     "extract": (
         "Extract evidence cards from the page for the subquestion; return {\"cards\": []} when the page has "
-        "nothing relevant. At most 6 cards, the most informative first.\n"
+        "nothing relevant. At most 6 cards, the most informative first. Evidence must be about the "
+        "subquestion's own subject (the same task, domain and entities): a page about a neighbouring problem "
+        "that merely uses the same tool or term gives no cards unless the subquestion asks for that comparison. "
+        "Skip page furniture (headers, venue lines, author lists, navigation).\n"
         "- quote: copied character for character from the page: one contiguous passage of at most 300 "
         "characters, with the same words, numbers, units and punctuation. Never paraphrase, translate, "
         "shorten words or fix typos. If you must skip text, join two passages from the page with '...' in "

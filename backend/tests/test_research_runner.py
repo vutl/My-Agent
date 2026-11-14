@@ -1195,8 +1195,8 @@ def test_conflicts_ignore_the_subquestion_count_but_expansions_do_not(env):
 def test_claim_cannot_state_a_number_missing_from_its_quote():
     page = "Revenue grew 5.2% in the reported year, according to the annual filing of the company."
     quote = "Revenue grew 5.2% in the reported year"
-    invented = runner.validate_card(dict(claim="Revenue grew 7.2%", quote=quote, numbers=[]), page)
-    assert invented["claim"] == quote
+    invented = dict(claim="Revenue grew 7.2%", quote=quote, numbers=[])
+    assert runner.check_card(invented, page) == (None, "claim_number_not_in_quote")
     faithful = runner.validate_card(dict(claim="Revenue grew 5.2% that year", quote=quote, numbers=[]), page)
     assert faithful["claim"] == "Revenue grew 5.2% that year"
 

@@ -107,10 +107,10 @@ def check_card(card, page):
     if stance not in {"supports", "contradicts", "neutral"} or confidence not in {"high", "medium", "low"}:
         return None, "bad_label"
     claim = card["claim"][:2000]
-    # A claim may not state a figure its quote does not print; fall back to the
-    # quote itself (the report renders it as a quotation).
+    # A claim may not state a figure its quote does not print. Such a claim is
+    # unfaithful; the card is dropped rather than shown as a raw quote.
     if any(_numeric_values(m.group()) and not _numeric_values(m.group()) & values for m in NUMBER.finditer(claim)):
-        claim = quote
+        return None, "claim_number_not_in_quote"
     return dict(claim=claim, quote=quote, numbers=numbers,
                 locator=str(card.get("locator") or "")[:500], stance=stance, confidence=confidence), None
 
