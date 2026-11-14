@@ -1,0 +1,109 @@
+import hashlib
+import json
+
+import pytest
+
+from app.agents.research_report_render import anchor, render
+from app.agents.research_synthesis import Synthesis
+from app.services.research_report_files import export_report
+
+
+@pytest.fixture
+def example():
+    source = dict(id="s", label="W1", title="A manual [W999]", url="https://example.org/one",
+                  fetched_at="2026-11-14", content_status="abstract_only", coverage={"complete": False})
+    card = dict(id="c", source_id="s", quote="Native passage.", locator="p. 2", confidence="low", stance="contradicts",
+                provenance=[dict(origin="native_caption", page=2, asset_id="abc123")])
+    result = Synthesis(sections=[dict(title="Practical trade-offs", blocks=[dict(
+        text="A cautiously supported interpretation.", kind="inference", card_ids=["c"])], tables=[])],
+        overview=[dict(text="An experiment to consider.", kind="proposal", card_ids=["c"])], rejected=[], status="partial")
+    return dict(run=dict(question="What should I choose?", language="en", stop_reason="budget"), result=result,
+                cards=[card], sources=[source])
+
+
+def test_render_keeps_kinds_coverage_and_bidirectional_audit(example):
+    report, evidence, used = render(**example)
+    assert "**Interpretation:**" in report and "**Proposal:**" in report
+    assert "abstract\\_only" in report and "budget" in report and "not a complete answer" in report
+    assert "report.md#claim-1" in evidence and "report.md#claim-2" in evidence
+    assert "Native passage." in evidence and "native\\_caption" in evidence and "contradicts" in evidence
+    assert "Native passage." not in report and "[Evidence appendix](evidence.md)" in report
+    assert used == {"c"} and "[W1]" in report and "\\[W999\\]" in report
+
+
+def test_export_is_self_contained_and_retained_image_survives_scratch(example, tmp_path):
+    image = b"test image contents"
+    filename = hashlib.sha256(image).hexdigest() + ".png"
+    report, evidence, _ = render(**example, images={"abc123": "assets/" + filename})
+    files = export_report(workspace=tmp_path, task_id="run", report=report, evidence=evidence, status="partial",
+                          assets={filename: image})
+    assert f"assets/{filename}" in files.report.read_text()
+    assert (files.report.parent / "assets" / filename).read_bytes() == image
+    assert json.loads(files.manifest.read_text())["assets"][filename] == hashlib.sha256(image).hexdigest()
+    assert export_report(workspace=tmp_path, task_id="run", report=report, evidence=evidence, status="partial",
+                         assets={filename: image}) == files
+    with pytest.raises(FileExistsError):
+        export_report(workspace=tmp_path, task_id="run", report=report, evidence=evidence, status="partial")
+
+
+def test_image_paths_cannot_be_source_selected(example):
+    with pytest.raises(ValueError, match="Unsafe report image"):
+        render(**example, images={"abc123": "../../secrets.png"})
+
+
+def test_report_sources_do_not_include_uncited_reads(example):
+    example["sources"].append(dict(id="unused", label="W2", title="Uncited read", url="https://example.org/other"))
+    report, evidence, _ = render(**example)
+    assert "Uncited read" not in report and "W2" not in report
+
+
+def test_report_language_and_empty_synthesis_are_explicit(example):
+    example["run"]["language"] = "vi"
+    example["result"] = Synthesis([], [], [], "partial")
+    report, evidence, used = render(**example)
+    assert "chưa đủ" in report and "Giới hạn" in report and "Phụ lục bằng chứng" in evidence
+    assert not used
+
+
+def test_export_checks_retained_asset_integrity(example, tmp_path):
+    files = export_report(workspace=tmp_path, task_id="run", report="report", evidence="evidence", status="verified",
+                          assets={"aa.png": b"image"})
+    (files.report.parent / "assets" / "aa.png").write_bytes(b"corrupt")
+    with pytest.raises(FileExistsError):
+        export_report(workspace=tmp_path, task_id="run", report="report", evidence="evidence", status="verified",
+                      assets={"aa.png": b"image"})
+
+
+def test_source_urls_cannot_export_credentials_or_temporary_paths(example):
+    example["sources"][0]["url"] = "https://user:private-secret@example.org/paper"
+    report, evidence, _ = render(**example)
+    assert "private-secret" not in report + evidence and "embedded credentials" in report
+    example["sources"][0]["url"] = "file:///private/tmp/secret-source.pdf"
+    report, evidence, _ = render(**example)
+    assert "secret-source.pdf" not in report + evidence and "URL unavailable" in report
+
+
+def test_model_markdown_cannot_override_server_owned_citation_target(example):
+    from app.agents.research_synthesis import validate_item, inventory
+    malicious = dict(text="A statement.\n\n[W1 ]: /forged-target\n\nFurther prose.", kind="finding", card_ids=["c"])
+    item = validate_item(malicious, inventory(example["cards"]))
+    example["result"].sections[0]["blocks"] = [item]
+    report, _, _ = render(**example)
+    assert "\n[W1 ]:" not in report and "\\[W1 \\]:" in report
+    assert "[W1]: <https://example.org/one>" in report
+
+
+def test_same_quote_contexts_both_reach_appendix(example):
+    card = example["cards"][0]
+    example["cards"].append({**card, "id": "other-condition", "locator": "different measurement"})
+    _, appendix, _ = render(**example)
+    assert "other-condition" in appendix and "different measurement" in appendix and "p. 2" in appendix
+
+
+def test_library_reference_destination_is_stable_not_set_iteration_order(example):
+    example["sources"][0].update(label="S1", url="library:document")
+    example["cards"].append({**example["cards"][0], "id": "a", "locator": "different context"})
+    example["result"].sections[0]["blocks"][0]["card_ids"] = ["a"]
+    report, _, used = render(**example)
+    assert used == {"a", "c"}
+    assert "[S1]: evidence.md#" + anchor("a") in report

@@ -1,0 +1,164 @@
+import asyncio
+import json
+
+import pytest
+
+from app.agents.research_synthesis import SynthesisBudgetExceeded
+from app.core.config import Settings
+from app.db.sqlite import init_db
+from app.services.research import ResearchStore, start_research
+from app.services.research_reporting import build_report
+
+
+@pytest.fixture
+def env(tmp_path):
+    settings = Settings(data_dir=tmp_path / "runtime", assistant_workspace=tmp_path / "workspace")
+    init_db(settings.sqlite_db_path)
+    tid = start_research(question="How should we choose a pump?", settings=settings)
+    store = ResearchStore(settings.sqlite_db_path, settings.data_dir)
+    store.update(tid, language="en", stop_reason="budget")
+    store.replace_subquestions(tid, [dict(text="Power use in cold weather")])
+    source = store.source(tid, dict(url="https://example.org/pump", title="Pump manual"))
+    source = store.mark_source(source["id"], text="Pump A used 42 watts in cold weather. " * 10)
+    store.add_card(tid, store.subquestions(tid)[0]["id"], source["id"], 1, dict(
+        claim="Power measurement", quote="Pump A used 42 watts in cold weather.", numbers=[],
+        locator="Table 3", stance="supports", confidence="high"))
+    store.checkpoint(store.subquestions(tid)[0]["id"], status="covered")
+    return settings, tid, store
+
+
+def invoke(env, callback, **changes):
+    settings, tid, store = env
+    return asyncio.run(build_report(task_id=tid, store=store, workspace=settings.assistant_workspace,
+        model_policy=changes.get("policy", dict(model="approved-lead", temperature=0)), max_sections=changes.get("sections", 2),
+        call=callback, check=changes.get("check", lambda: None)))
+
+
+class Model:
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, role, data, schema):
+        self.calls.append(role)
+        if role == "report_outline":
+            return dict(sections=[dict(title="Power requirements", card_ids=[data["evidence"][0]["id"]])])
+        if role in {"report_section", "report_overview"}:
+            return dict(blocks=[dict(text="Pump A used 42 watts in cold weather." if role == "report_section" else
+                "A cold-weather requirement should be considered when choosing a pump.",
+                kind="finding" if role == "report_section" else "inference", card_ids=[data["evidence"][0]["id"]])], tables=[])
+        if role == "report_verify":
+            return dict(verdicts=[dict(id=x["id"], supported=True, reason="Quote supports it") for x in data["items"]])
+        raise AssertionError(role)
+
+
+def test_real_store_pipeline_exports_pair_and_resumes_without_paid_calls(env):
+    model = Model()
+    report = invoke(env, model)
+    assert report.status == "verified" and "42 watts" in report.text
+    assert report.files.report.exists() and report.files.evidence.exists()
+    assert report.sources[0]["id"] == "W1" and report.used_card_ids
+    calls = list(model.calls)
+    assert invoke(env, model).text == report.text and model.calls == calls
+    manifest = json.loads(report.files.manifest.read_text())
+    assert manifest["status"] == "verified" and manifest["provenance"]["model"] == "approved-lead"
+    assert manifest["provenance"]["used_card_ids"] == sorted(report.used_card_ids)
+    assert "cold weather" in report.evidence
+
+
+def test_exhausted_outline_budget_exports_only_explicit_partial(env):
+    async def no_budget(*args):
+        raise SynthesisBudgetExceeded
+    report = invoke(env, no_budget)
+    assert report.status == "partial" and not report.sources
+    assert "insufficient" in report.text and "42 watts" not in report.text
+    assert "42 watts" in report.evidence  # retained evidence is available for audit
+
+
+def test_zero_section_allowance_never_dispatches_a_model_call(env):
+    model = Model()
+    report = invoke(env, model, sections=0)
+    assert report.status == "partial" and not model.calls
+
+
+def test_cancel_never_exports_or_makes_model_calls(env):
+    model = Model()
+    def cancelled():
+        raise asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        invoke(env, model, check=cancelled)
+    assert not model.calls and not env[0].assistant_workspace.exists()
+
+
+def test_budget_after_completed_section_retains_only_reviewed_work(env):
+    model = Model()
+    async def limited(role, data, schema):
+        if role == "report_overview":
+            raise SynthesisBudgetExceeded
+        return await model(role, data, schema)
+    report = invoke(env, limited)
+    assert report.status == "partial" and "42 watts" in report.text
+    assert report.rejected == [dict(id="report", reason="reserved_synthesis_budget_exhausted")]
+
+
+def test_partial_export_does_not_block_successful_resume(env):
+    model = Model()
+    async def limited(role, data, schema):
+        if role == "report_overview":
+            raise SynthesisBudgetExceeded
+        return await model(role, data, schema)
+    partial = invoke(env, limited)
+    old_text = partial.files.report.read_text()
+    completed_calls = list(model.calls)
+    finished = invoke(env, model)
+    assert partial.status == "partial" and finished.status == "verified"
+    assert partial.files.report != finished.files.report
+    assert partial.files.report.read_text() == old_text
+    assert model.calls == completed_calls + ["report_overview", "report_verify"]
+    assert invoke(env, model).files == finished.files
+
+
+@pytest.mark.parametrize("null_role", ["report_outline", "report_section", "report_verify", "report_overview"])
+def test_null_completed_response_is_cached_not_repeated(env, null_role):
+    model, calls = Model(), []
+    async def nullable(role, data, schema):
+        calls.append(role)
+        return None if role == null_role else await model(role, data, schema)
+    first = invoke(env, nullable)
+    previous = list(calls)
+    second = invoke(env, nullable)
+    assert first.status == second.status == "partial" and calls == previous
+
+
+def test_malformed_model_output_is_visible_partial_not_a_fallback(env):
+    calls = []
+    async def bad(role, data, schema):
+        calls.append(role)
+        return dict(sections=[dict(title="Invented evidence", card_ids=["invented"])])
+    report = invoke(env, bad)
+    assert report.status == "partial" and calls == ["report_outline"]
+    assert "Invented evidence" not in report.text
+
+
+def test_supported_prose_cannot_hide_an_unanswered_research_question(env):
+    env[2].checkpoint(env[2].subquestions(env[1])[0]["id"], status="exhausted")
+    report = invoke(env, Model())
+    assert report.status == "partial" and "Unanswered research questions" in report.text
+
+
+@pytest.mark.parametrize("bad_role,bad_value", [
+    ("report_section", dict(blocks=[dict(text="Must not be published.", kind=[], card_ids=["placeholder"])], tables=[])),
+    ("report_verify", dict(verdicts=[dict(id=[], supported=True, reason="malformed")])),
+])
+def test_malformed_json_replays_as_controlled_partial(env, bad_role, bad_value):
+    model, calls = Model(), []
+    async def malformed(role, data, schema):
+        calls.append(role)
+        if role == bad_role:
+            if role == "report_section":
+                bad_value["blocks"][0]["card_ids"] = [data["evidence"][0]["id"]]
+            return bad_value
+        return await model(role, data, schema)
+    report = invoke(env, malformed)
+    assert report.status == "partial" and "Must not be published" not in report.text
+    completed = list(calls)
+    assert invoke(env, malformed).status == "partial" and calls == completed
