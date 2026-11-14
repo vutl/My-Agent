@@ -1,5 +1,16 @@
 # 00 — Status snapshot (updated 2026-11-14)
 
+## 2026-11-14 — Off-site DB replica live (Litestream → Cloudflare R2)
+
+- `data/sqlite/app.db` replicates to the R2 bucket `aya-backup` (`aya/app.db`) every 10 s. Each
+  object is encrypted with SSE-C, using the key at `~/.aya/litestream-sse.key` (keep a copy
+  off the machine). Snapshots are taken daily and history is kept for 7 days.
+- `scripts/aya-up.sh` starts the replica when `backend/.env` has the 4 R2 settings. Logs go
+  to `data/logs/litestream.log`.
+- Verified: the first snapshot uploaded. A restore through `scripts/litestream-restore.sh` passed
+  the integrity check, and all 85 tables had the same row counts as the live DB.
+- Only the DB is replicated. The library index can be rebuilt from `pdf/` by re-indexing.
+
 ## 2026-11-14 — INCIDENT: local `data/` deleted by a merge (head agent's fault)
 
 - The head agent ran a bare `git add -A` in the R2 harness worktree. It committed the worktree's
