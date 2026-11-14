@@ -32,3 +32,13 @@ mcp = ["graphify", "context7"]
 
 [roles.coder]
 mcp = ["graphify", "context7"]
+
+[claude_tool_sets]
+# Gateway (dontAsk) roles: Aya's test and graph commands on top of the generic sets.
+read = ["Read", "Glob", "Grep", "Bash(ls:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)",
+        "Bash(git status:*)", "Bash(graphify:*)", "Bash(~/.local/share/uv/tools/graphifyy/bin/graphify:*)"]
+edit = ["Read", "Glob", "Grep", "Edit", "MultiEdit", "Write", "Bash(ls:*)", "Bash(git log:*)", "Bash(git show:*)",
+        "Bash(git diff:*)", "Bash(git status:*)", "Bash(graphify:*)", "Bash(~/.local/share/uv/tools/graphifyy/bin/graphify:*)",
+        "Bash(cd backend && PYTHONPATH=.. *)", "Bash(PYTHONPATH=.. *)", "Bash(backend/.venv/bin/python:*)",
+        "Bash(python3:*)", "Bash(npx tsc:*)", "Bash(npm run build:*)"]
+web = ["WebSearch", "WebFetch"]
