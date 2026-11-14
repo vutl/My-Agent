@@ -18,6 +18,7 @@ from app.services.research_fulltext_store import FIGURE_DEFAULTS
 from app.services.research_pdf_worker import parse_pdf
 from app.services.research_process import run_pdf_operation
 from app.services.research_workspace import owned_path, workspace_lease
+from app.services.task_worker import TaskWorker
 from app.tools.scholarly import scholarly_identity, scholarly_pdf_links
 from app.tools.web import FetchedDocument, UnsafeUrlError
 from test_research_runner import env, start
@@ -192,6 +193,20 @@ def test_ordered_ellipsis_uses_every_fragment_and_one_origin():
         [span(a), span(b, "vision", asset_id="figure")])[1] == "mixed_or_missing_origin"
 
 
+@pytest.mark.parametrize("unit,accepted", [("mW", False), ("MW", True)])
+def test_verbatim_quote_preserves_unit_case_and_typography(unit, accepted):
+    page = "The output is “5\u00a0MW”—stable."
+    quote = f'The output is "5 {unit}"-stable.'
+    card = dict(claim=quote, quote=quote)
+    assert bool(quote_matches(quote, page)) is accepted
+    checked, reason = runner.check_card(card, page)
+    assert (checked is not None) is accepted
+    assert reason == (None if accepted else "quote_not_on_page")
+    provenance, reason = card_provenance(card, [span(page)])
+    assert (provenance is not None) is accepted
+    assert reason == (None if accepted else "mixed_or_missing_origin")
+
+
 @pytest.mark.parametrize("duplicates", ["pages", "assets", "within_page"])
 def test_duplicate_quote_is_ambiguous(duplicates):
     text = "The observed pipeline includes a shared encoder."
@@ -257,9 +272,102 @@ def test_old_budget_defaults_and_additive_migration(env):
         connection.execute("UPDATE research_runs SET budget_json=? WHERE task_id=?", (json.dumps({"pages": 5}), tid))
         connection.execute("ALTER TABLE research_cards DROP COLUMN provenance_json")
         connection.execute("ALTER TABLE research_sources DROP COLUMN coverage_json")
+        connection.execute("ALTER TABLE research_runs DROP COLUMN cleanup_completed")
     init_db(env.store.db_path)
     init_db(env.store.db_path)
     assert all(env.store.get(tid)["budget"][key] == value for key, value in FIGURE_DEFAULTS.items())
+    assert env.store.get(tid)["cleanup_completed"] == 0
+
+
+@pytest.mark.parametrize("status", ["done", "failed", "cancelled"])
+def test_terminal_cleanup_preserves_reports_and_exports_inside_run_folder(env, status):
+    tid = start(env)
+    run_folder = env.settings.data_dir / "research" / tid
+    assert env.store.run_folder(tid) == run_folder
+    source = env.store.mark_source(env.store.source(tid, dict(url="https://evidence.example/paper"))["id"],
+                                   text="Original page text. " * 30)
+    env.store.save_spans(source, [span("Original page text.")])
+    asset = make_asset(env, tid, source)
+    caches = [Path(source["text_path"]), Path(asset["image_path"]),
+              Path(env.store.get_source(source["id"])["spans_path"])]
+    for name in ("download.pdf", "page-text/page.txt", "page-images/page.png", "parser/cache.json", "indexes/temp.idx"):
+        cache = env.store.scratch(tid) / name
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(b"owned cache")
+        caches.append(cache)
+    kept = {"report.md": "Exported report", "evidence.md": "Saved evidence",
+            "exports/report.html": "Exported HTML", "figures/cited.png": "Cited figure"}
+    for name, content in kept.items():
+        path = run_folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    assert all(path.is_relative_to(env.store.scratch(tid)) and path.is_file() for path in caches)
+    env.tasks.transition(tid, status)
+    env.store.sweep_terminal()
+    assert not env.store.scratch(tid).exists()
+    assert all(not path.exists() for path in caches)
+    assert all((run_folder / name).read_text() == content for name, content in kept.items())
+    assert env.store.get_source(source["id"])["text_path"] is None
+    assert env.store.get_source(source["id"])["spans_path"] is None
+
+
+@pytest.mark.parametrize("status", ["done", "failed", "cancelled"])
+def test_second_worker_tick_skips_durably_cleaned_run(env, monkeypatch, status):
+    tid = start(env)
+    make_asset(env, tid)
+    env.tasks.transition(tid, status)
+    calls = []
+    original = ResearchStore.finalise
+    def finalise(store, task_id):
+        calls.append(task_id)
+        return original(store, task_id)
+    monkeypatch.setattr(ResearchStore, "finalise", finalise)
+    def worker():
+        return TaskWorker(env.tasks, lambda cid: env.deps, data_dir=env.settings.data_dir)
+    asyncio.run(worker().tick())
+    assert calls == [tid] and not env.store.scratch(tid).exists()
+    assert env.store.get(tid)["cleanup_completed"] == 1
+    # A fresh worker/store and repeated migration must preserve the receipt.
+    init_db(env.store.db_path)
+    asyncio.run(worker().tick())
+    assert calls == [tid]
+
+
+@pytest.mark.parametrize("crash_point", ["before_copy", "after_replace"])
+def test_next_worker_tick_completes_interrupted_promotion(env, monkeypatch, crash_point):
+    tid = start(env)
+    asset = make_asset(env, tid)
+    # Interrupt the writer after it journals the destination, before copying.
+    import app.services.research_fulltext_store as fulltext
+    original_copy, original_replace = fulltext.shutil.copyfile, os.replace
+    def crash_before_copy(*args):
+        raise RuntimeError("interrupted image promotion")
+    def crash_after_replace(*args):
+        original_replace(*args)
+        raise RuntimeError("interrupted image promotion")
+    monkeypatch.setattr(fulltext.shutil, "copyfile", crash_before_copy)
+    with pytest.raises(RuntimeError, match="interrupted image promotion"):
+        env.store.promote_asset(tid, asset["id"])
+    env.tasks.save_report(tid, dict(text=f"![Figure](/research/{tid}/assets/{asset['id']})", sources=[]), "done")
+    env.tasks.append_event(tid, "note", {"completion_delivered": True})
+    def worker():
+        return TaskWorker(env.tasks, lambda cid: env.deps, data_dir=env.settings.data_dir)
+    if crash_point == "after_replace":
+        monkeypatch.setattr(fulltext.shutil, "copyfile", original_copy)
+        monkeypatch.setattr(os, "replace", crash_after_replace)
+    with pytest.raises(RuntimeError, match="interrupted image promotion"):
+        asyncio.run(worker().tick())
+    pending = env.store.assets(tid)[0]
+    assert pending["promotion_state"] == "pending"
+    assert env.store.get(tid)["cleanup_completed"] == 0
+    assert Path(asset["image_path"]).is_file()
+    monkeypatch.setattr(fulltext.shutil, "copyfile", original_copy)
+    monkeypatch.setattr(os, "replace", original_replace)
+    asyncio.run(worker().tick())
+    assert env.store.assets(tid)[0]["promotion_state"] == "complete"
+    assert Path(pending["retained_path"]).read_bytes() == b"pixels 0"
+    assert not env.store.scratch(tid).exists()
+    assert env.store.get(tid)["cleanup_completed"] == 1
 
 
 def test_report_images_warnings_cleanup_and_api_shape(env):

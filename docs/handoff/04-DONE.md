@@ -1,5 +1,22 @@
 # 04 — Already done (updated 2026-11-14)
 
+## 2026-11-14 — Full-text cleanup and quote review
+
+- Restricted scratch deletion to the owned `fulltext/` subtree; verified actual
+  source text/spans/images and temporary caches disappear while reports, evidence,
+  nested exports and cited images in the same run directory survive all terminal states.
+- Kept case in the shared quote matcher used by `check_card` and provenance;
+  wrong-case units fail, correct-case typography variants pass. Updated the legacy
+  case-insensitive quote expectation and retained its typography acceptance check.
+- Migrated a durable cleanup receipt, queried only unfinished terminal research
+  runs, and committed the receipt after promotion/deletion/checkpoint cleanup.
+  Worker-tick regressions cover repeated cleanup, restarts/migration and interrupted
+  promotion before copy and after atomic replacement.
+- Store/worker gate: **42 passed**. The exact requested full-text/runner/search
+  command (`PYTHONPATH=..`, shared backend venv, `-p no:cacheprovider`) passed:
+  **283 passed**, 5 dependency deprecation warnings, 57.47 s. Graphify AST refresh
+  and whitespace checks passed. No staging or commits.
+
 ## 2026-11-14 — Full-text research implementation and offline adversarial gates
 
 - Added supervised canonical PDF parsing, source/revision aliases and acquisition

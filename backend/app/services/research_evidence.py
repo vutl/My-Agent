@@ -5,7 +5,15 @@ import unicodedata
 
 
 def normalise(text):
-    text = unicodedata.normalize("NFKC", text).casefold()
+    """Typography-only normalisation for proof matching.
+
+    Case is part of the evidence: "5 mW" and "5 MW" are different measurements,
+    so a quote only counts as verbatim when its letters match the page exactly.
+    Whitespace, quote marks, dashes and compatibility forms are still folded,
+    because they differ between a PDF's glyphs and the text a model copies.
+    Case-insensitive comparison belongs to retrieval and ranking, not proof.
+    """
+    text = unicodedata.normalize("NFKC", text)
     text = text.translate(str.maketrans({c: '"' for c in '“”„‟'} | {c: "'" for c in '‘’‚‛'} |
                                       {c: "-" for c in '‐‑‒–—−'}))
     return " ".join(text.split())

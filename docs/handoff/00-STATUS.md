@@ -1,5 +1,18 @@
 # 00 — Status snapshot (updated 2026-11-14)
 
+## 2026-11-14 — Full-text review fixes
+
+- Full-text scratch now lives in `research/<task>/fulltext/`; terminal cleanup
+  preserves reports, evidence, exports and cited images elsewhere in the run folder.
+- Shared verbatim proof matching preserves case (including measurement units),
+  while retrieval/ranking remains case insensitive and typography is normalized.
+- A migrated `research_runs.cleanup_completed` receipt skips completed cleanup;
+  incomplete image-promotion journals remain retryable across worker ticks/restarts.
+- Offline regressions cover all three findings using temporary databases/files.
+  Store/worker checks: **42 passed**. Required three-file gate: **283 passed**
+  (57.47 s, 5 dependency deprecation warnings).
+  No model changes, staging or commits.
+
 ## 2026-11-14 — Full-text research executor (R3 remains separate)
 
 - Scholarly landing/PDF acquisition shares SSRF/redirect/30 MB checks; Highwire,

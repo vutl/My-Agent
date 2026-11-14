@@ -1,10 +1,16 @@
 """Owned research paths and cross-process writer leases."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import os
 from pathlib import Path
 import re
 import shutil
+
+# Everything this feature writes lives in one directory inside the run folder:
+# downloads, page text, page images, parser caches and temporary indexes. The
+# run folder itself also holds user-facing material (reports, exports), which
+# cleanup must never touch.
+CACHE_DIR = "fulltext"
 
 
 def owned_path(root, *parts):
@@ -19,9 +25,15 @@ def owned_path(root, *parts):
 
 
 def task_path(root, task_id):
+    """The per-run directory. It also holds material this feature does not own."""
     if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", task_id):
         raise ValueError("invalid research task ID")
     return owned_path(root, task_id)
+
+
+def cache_path(root, task_id):
+    """The only directory full-text reading writes into, and all cleanup removes."""
+    return owned_path(task_path(root, task_id), CACHE_DIR)
 
 
 @contextmanager
@@ -44,7 +56,15 @@ def workspace_lease(root, task_id):
 
 
 def remove_scratch(root, task_id):
-    path = task_path(root, task_id)
-    if path.exists():
+    """Delete the caches this feature owns, and nothing else in the run folder.
+
+    Reports, evidence exports and kept figures of cited assets are written into
+    the same run directory by other parts of Aya, so only the cache subtree is
+    removed. The run directory itself goes only when it has nothing left in it.
+    """
+    cache = cache_path(root, task_id)
+    if cache.exists():
         # shutil.rmtree uses fd-based symlink protection; never follow links.
-        shutil.rmtree(path)
+        shutil.rmtree(cache)
+    with suppress(OSError):
+        task_path(root, task_id).rmdir()

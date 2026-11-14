@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 
 from app.db.sqlite import connect
-from app.services.research_workspace import owned_path, remove_scratch, task_path, workspace_lease
+from app.services.research_workspace import cache_path, owned_path, remove_scratch, task_path, workspace_lease
 
 FIGURE_DEFAULTS = dict(figure_papers=3, figure_calls_per_paper=4, figure_calls=8)
 FULLTEXT_SCHEMA = """
@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS research_source_urls (
 def migrate_fulltext(connection):
     from app.db.sqlite import _add_missing_columns
     connection.executescript(FULLTEXT_SCHEMA)
+    _add_missing_columns(connection, "research_runs", {
+        "cleanup_completed": "INTEGER NOT NULL DEFAULT 0",
+    })
     _add_missing_columns(connection, "research_sources", {
         "content_status": "TEXT NOT NULL DEFAULT 'abstract_only'",
         "acquisition": "TEXT NOT NULL DEFAULT 'unverified_html'",
@@ -47,10 +50,17 @@ def migrate_fulltext(connection):
 
 
 class FulltextStoreMixin:
-    def scratch(self, task_id):
+    def run_folder(self, task_id):
+        """The run directory, shared with reports and exports this feature keeps."""
         if self.get(task_id) is None:
             raise ValueError("unknown research task")
         return task_path(self.root, task_id)
+
+    def scratch(self, task_id):
+        """Caches owned by full-text reading; everything here is discarded on cleanup."""
+        if self.get(task_id) is None:
+            raise ValueError("unknown research task")
+        return cache_path(self.root, task_id)
 
     def source_folder(self, source):
         return owned_path(self.scratch(source["task_id"]), source["id"])
@@ -171,6 +181,11 @@ class FulltextStoreMixin:
         task = TaskStore(self.db_path).get(task_id)
         if not task or task.status not in {"done", "failed", "cancelled"}:
             return False
+        run = self.get(task_id)
+        if run is None:
+            return False
+        if run["cleanup_completed"]:
+            return True
         # The deterministic interim writer selects all cards; failed/cancelled
         # runs have no report selection. Keep only images the saved report links.
         reports = [e["payload"] for e in TaskStore(self.db_path).events(task_id, limit=None)
@@ -179,7 +194,8 @@ class FulltextStoreMixin:
         selected = set(re.findall(r"!\[[^\]]*\]\(/research/" + re.escape(task_id) + r"/assets/([a-f0-9]{64})\)", text))
         for asset in self.assets(task_id):
             if asset["id"] in selected and asset["promotion_state"] == "pending":
-                self.promote_asset(task_id, asset["id"])
+                if self.promote_asset(task_id, asset["id"]) is None:
+                    return False  # Leave the journal and original image for replay.
             elif asset["id"] not in selected and asset["retained_path"]:
                 folder = owned_path(self.root.parent, "research_kept", task_id)
                 path = owned_path(folder, Path(asset["retained_path"]).name)
@@ -197,14 +213,20 @@ class FulltextStoreMixin:
         with connect(self.db_path) as connection:
             connection.execute("UPDATE research_sources SET text_path=NULL,spans_path=NULL WHERE task_id=?", (task_id,))
             connection.execute("UPDATE research_assets SET image_path=NULL,description=NULL WHERE task_id=?", (task_id,))
+            # Commit only after every promotion, deletion and checkpoint cleanup
+            # succeeds. A crash before this commit leaves the run retryable.
+            connection.execute("UPDATE research_runs SET cleanup_completed=1 WHERE task_id=?", (task_id,))
         return True
 
     def sweep_terminal(self, exclude=()):
-        from app.services.tasks import TaskStore
-        for status in ("done", "failed", "cancelled"):
-            for task in TaskStore(self.db_path).list(status, limit=100000):
-                if task.kind != "research" or task.id in exclude or not self.get(task.id):
-                    continue
-                with workspace_lease(self.root, task.id) as descriptor:
-                    if descriptor is not None:
-                        self.finalise(task.id)
+        with connect(self.db_path) as connection:
+            pending = [row[0] for row in connection.execute(
+                "SELECT r.task_id FROM research_runs r JOIN tasks t ON t.id=r.task_id "
+                "WHERE r.cleanup_completed=0 AND t.kind='research' "
+                "AND t.status IN ('done','failed','cancelled')")]
+        for task_id in pending:
+            if task_id in exclude:
+                continue
+            with workspace_lease(self.root, task_id) as descriptor:
+                if descriptor is not None:
+                    self.finalise(task_id)

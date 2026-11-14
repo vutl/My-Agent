@@ -244,7 +244,8 @@ def test_canonical_dedupe_across_workers(env, monkeypatch):
 @pytest.mark.parametrize("quote,page,valid", [
     ("A fabricated sentence", PAGE, False),
     ("A sufficiently long opening passage … A sufficiently long closing passage", "A sufficiently long opening passage with omitted text A sufficiently long closing passage", True),
-    ('“Output” — 42 percent', '"Output" - 42 PERCENT', True),
+    ('“Output” — 42 percent', '"Output" - 42 percent', True),
+    ('“Output” — 42 percent', '"Output" - 42 PERCENT', False),
     ("Ａ quoted value", "A quoted value", True),
     ("A sufficiently long closing passage ... A sufficiently long opening passage", "A sufficiently long opening passage A sufficiently long closing passage", False),
 ])

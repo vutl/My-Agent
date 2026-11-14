@@ -2,6 +2,10 @@
 
 ## 2026-11-14 — Full-text research follow-up
 
+- [x] Review fixes: preserve per-run reports/exports during cache cleanup, preserve
+  unit case in verbatim proof, and durably skip completed cleanup while replaying
+  incomplete image promotion. Store/worker gate: **42 passed**; required gate:
+  **283 passed** (57.47 s, 5 dependency deprecation warnings).
 - [x] Implement the revised full-text packet: acquisition/identities, supervised native
   parser, provenance, durable reservations/resume, recoverable cited-image retention,
   cleanup and interim report/API coverage warnings. Offline required gate:
