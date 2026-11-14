@@ -1,0 +1,34 @@
+# Agent harness (github.com/vutl/Agent-Harness, `ah`) settings for Aya.
+# Personal accounts and the 9router gateway live in ~/.config/agent-harness/config.toml.
+
+[project]
+name = "Aya (My Agent)"
+rules = ["AGENTS.md", "docs/handoff/00-STATUS.md"]
+notes = """
+Aya rules: fix the general mechanism, never hardcode a paper, figure number, document name or test case.
+Never fabricate numbers from papers when retrieval lacks evidence. Keep sticky paper focus.
+Aya's answer models stay on the approved 9router models listed in AGENTS.md; do not switch Aya to local Ollama.
+Tests must never write to the production database under data/.
+Use graphify (`graphify query "<question>"`) to find the code involved before reading files.
+"""
+
+[tests]
+command = "cd backend && PYTHONPATH=.. {root}/backend/.venv/bin/python -m pytest -q -p no:cacheprovider"
+timeout = 2400
+
+[worktree]
+# Runtime inputs the tests read; symlinked into worktrees, never staged.
+link = ["backend/.env", "data", "apps/desktop/node_modules"]
+
+[safety]
+protect_extra = ["data", "pdf", "backend/.env", "apps/desktop/node_modules", ".harness"]
+
+[git]
+base = "main"
+merge = "manual"
+
+[roles.executor]
+mcp = ["graphify", "context7"]
+
+[roles.coder]
+mcp = ["graphify", "context7"]

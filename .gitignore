@@ -113,3 +113,6 @@ apps/desktop/src-tauri/gen/
 # Personal files kept out of the repo (moved here 2026-10-22)
 _personal/
 .playwright-mcp/
+
+# agent harness runs and worktrees
+/.agent-harness/state/
