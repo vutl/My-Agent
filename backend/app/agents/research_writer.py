@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 
 from app.agents.research_report_render import escape, _url
-from app.agents.research_synthesis import Synthesis
+from app.agents.research_synthesis import Synthesis, inventory
 
 
 LABELS = {
@@ -37,11 +37,12 @@ def _claim(card, labels):
 async def write_report(run_id, store, deps=None, *, structured=False, reason="synthesis_incomplete"):
     if structured:
         sources = {s["id"] for s in store.sources(run_id) if s["status"] == "read" and s["label"]}
+        cards = inventory([c for c in store.cards(run_id) if c["source_id"] in sources])
         sections = []
         for q in store.subquestions(run_id):
             blocks = [dict(text=c["quote"], kind="inference" if any(p.get("origin") == "vision"
                 for p in c.get("provenance", [])) else "finding", card_ids=[c["id"]])
-                for c in store.cards(run_id, q["id"]) if c["source_id"] in sources]
+                for c in cards.values() if q["id"] in c.get("subq_ids", [c.get("subq_id")])]
             sections.append(dict(id=q["id"], title=q["text"], blocks=blocks, tables=[]))
         return Synthesis(sections, [], [dict(id="report", reason=reason)], "interim", dict(reason=reason))
     run = store.get(run_id)

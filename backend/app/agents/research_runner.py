@@ -17,6 +17,7 @@ from app.services.research_reporting import build_report
 from app.services.research_report_budget import (
     POLICY_VERSION, collection_budget, collection_ratio, persist_allowance, report_allowance,
 )
+from app.services.research_report_state import RunAccounting
 from app.agents.research_synthesis import SynthesisBudgetExceeded, SynthesisContractError, VERSION
 from app.llm.scheduler import LLM_SCHEDULER, ResearchDeadline, ResearchFinished, call_with_backoff
 from app.llm.scheduler import ResearchHalted as _Halted
@@ -216,20 +217,28 @@ class _Runner:
         self.report_deadline = float("inf")
         self.reserved_report_calls = 0
         self.call_reservation = ContextVar("report_call_reservation", default=None)
+        self.accounting = RunAccounting(self.tasks.db_path, task_id)
+        self.accounting_initialized = False
         self.last_clock = time.monotonic()
         self.deadline = self.last_clock + max(0, self.run()["budget"]["seconds"] - self.run()["usage"]["seconds"])
 
     def run(self):
         return self.store.get(self.task_id)
 
-    def charge_time(self):
+    def charge_time(self, *, close=False):
         now = time.monotonic()
         elapsed = max(0, now - self.last_clock)
-        self.store.add_usage(self.task_id, seconds=elapsed)
+        if self.deps.lease_valid and not self.deps.lease_valid():
+            raise _Halted
+        used, report_used = self.accounting.charge(
+            expected_lease=getattr(self.deps, "current_lease", None) or self.task.lease_until,
+            elapsed=elapsed, report=self.report_phase, close=close)
         self.last_clock = now
-        if self.report_phase and self.allowance:
-            self.allowance.consumed_seconds += elapsed
-            persist_allowance(self.store, self.task_id, self.allowance)
+        if not self.accounting_initialized:
+            self.deadline = min(self.deadline, now + max(0, self.run()["budget"]["seconds"] - used))
+            self.accounting_initialized = True
+        if self.allowance and report_used is not None:
+            self.allowance.consumed_seconds = report_used
 
     def owns_task(self, *, done=False):
         task = self.tasks.get(self.task_id)
@@ -1122,19 +1131,24 @@ class _Runner:
 
     async def execute(self):
         try:
+            self.check()
             await self._execute()
         except ResearchDeadline:
             if not self.owns_task():
                 return
-            self.tasks.commit_research_report(self.task_id, payload=None, prepared=None,
+            await self.tasks.commit_research_report_async(self.task_id, payload=None, prepared=None,
                 expected_lease=getattr(self.deps, "current_lease", None) or self.task.lease_until,
                 deadline=min(self.deadline, time.monotonic()))
             return
         except _Halted:
             return
         finally:
-            if self.owns_task():
-                self.charge_time()
+            task = self.tasks.get(self.task_id)
+            if (task and (task.status in {"running", "waiting_user", "waiting_approval"}
+                          or self.report_saved and task.status == "done")
+                    and (not self.deps.lease_valid or self.deps.lease_valid())):
+                with suppress(_Halted):
+                    self.charge_time(close=True)
 
     async def _execute(self):
         if self.deps.configure:
@@ -1169,16 +1183,17 @@ class _Runner:
             persist_allowance(self.store, self.task_id, allowance)
             self.charge_time()
             self.report_phase = True
+            self.charge_time()
             self.report_deadline = min(self.deadline - 30,
                 time.monotonic() + max(0, allowance.seconds - allowance.consumed_seconds - 30))
 
             async def report_call(role, data, schema):
                 return await self.llm(role, data, schema, lead=True, report=True)
 
-            def publish(prepared, report):
+            async def publish(prepared, report):
                 self.check()
                 payload = report.answer_payload(self.run()["stop_reason"])
-                self.report_saved = self.tasks.commit_research_report(self.task_id, payload=payload,
+                self.report_saved = await self.tasks.commit_research_report_async(self.task_id, payload=payload,
                     prepared=prepared, expected_lease=getattr(self.deps, "current_lease", None) or self.task.lease_until,
                     deadline=self.deadline)
                 if not self.report_saved:

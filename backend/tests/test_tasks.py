@@ -472,3 +472,54 @@ def test_orphaned_research_export_needs_fresh_publication_fence(store, tmp_path)
     assert [e["payload"]["text"] for e in store.events(task.id) if e["kind"] == "answer"] == ["Recovered"]
     assert not store.commit_research_report(task.id, payload=dict(text="Repeated"), prepared=recovered,
                                            expected_lease=None, deadline=time.monotonic() + 30)
+
+
+@pytest.mark.parametrize("action", ["renew", "cancel", "interrupt"])
+def test_research_publication_contention_keeps_heartbeat_and_cancellation_responsive(store, tmp_path, action):
+    import asyncio
+    import time
+    from app.services.research import ResearchStore
+    from app.services.research_report_files import prepare_report
+
+    task = store.create("Research under database contention", kind="research")
+    store.transition(task.id, "running")
+    ResearchStore(store.db_path, tmp_path / "runtime").create(task.id, task.goal)
+    lease = [store.claim(datetime.now(UTC), 60)[0].lease_until]
+    prepared = prepare_report(workspace=tmp_path / "workspace", task_id=task.id,
+                              report="# Survey", evidence="# Audit", status="verified", revision="c" * 64)
+
+    async def main():
+        blocker = sqlite3.connect(store.db_path)
+        blocker.execute("BEGIN IMMEDIATE")
+        job = asyncio.create_task(store.commit_research_report_async(task.id,
+            payload=dict(text="Survey"), prepared=prepared, expected_lease=lambda: lease[0],
+            deadline=time.monotonic() + 2))
+        try:
+            # These ticks model the worker heartbeat and unrelated API reads.
+            # A synchronous lock retry would prevent even the timeout firing.
+            async with asyncio.timeout(0.5):
+                for _ in range(5):
+                    await asyncio.sleep(0.01)
+                    assert store.get(task.id).status == "running"
+                assert not job.done() and not prepared.files.manifest.exists()
+                if action == "interrupt":
+                    job.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await job
+                blocker.rollback()
+                if action == "renew":
+                    lease[0] = store.renew(task.id, 120, expected_lease=lease[0]).lease_until
+                else:
+                    store.transition(task.id, "cancelled")
+                if action != "interrupt":
+                    assert await job is (action == "renew")
+        finally:
+            blocker.close()
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            prepared.discard()
+
+    asyncio.run(main())
+    assert prepared.files.manifest.exists() is (action == "renew")
+    assert store.get(task.id).status == ("done" if action == "renew" else "cancelled")
+    assert len([e for e in store.events(task.id) if e["kind"] == "answer"]) == (1 if action == "renew" else 0)

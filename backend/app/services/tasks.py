@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 import json
@@ -333,14 +334,7 @@ class TaskStore:
         with connect(self.db_path) as connection:
             # Never let SQLite's default busy wait extend beyond the hard deadline.
             connection.execute("PRAGMA busy_timeout=0")
-            while True:
-                try:
-                    connection.execute("BEGIN IMMEDIATE")
-                    break
-                except sqlite3.OperationalError as exc:
-                    if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(min(0.01, max(0, deadline - time.monotonic())))
+            connection.execute("BEGIN IMMEDIATE")
             task = _require(connection, task_id)
             lease = expected_lease() if callable(expected_lease) else expected_lease
             now = utc_now()
@@ -362,6 +356,24 @@ class TaskStore:
             _append_event(connection, task_id, "research", {"type": "stage", "stage": "done"}, now)
             _append_event(connection, task_id, "status", {"from": "running", "to": "done"}, now)
             return True
+
+    async def commit_research_report_async(self, task_id, **options):
+        """Wait for the publication lock without blocking heartbeats or stops.
+
+        Each synchronous attempt either acquires immediately or closes its
+        connection. Ownership and the deadline are checked inside the acquired
+        transaction, including after any intervening lease renewal.
+        """
+        while True:
+            try:
+                return self.commit_research_report(task_id, **options)
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                    raise
+                remaining = options["deadline"] - time.monotonic()
+                if remaining <= 0:
+                    return False
+                await asyncio.sleep(min(0.01, remaining))
 
     def claim(self, now: datetime, lease_seconds: int, *, reports: bool = False,
               exclude_ids: tuple[str, ...] = ()) -> list[Task]:

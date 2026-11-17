@@ -1,5 +1,27 @@
 # 04 — Already done (updated 2026-11-18)
 
+## 2026-11-18 — R3 independent review fixes
+
+- Removed the blocking publication-lock retry loop. Async lock retries retain
+  the synchronous, short ownership/deadline fence and atomic durable delivery.
+  Contention tests cover responsive heartbeat/API ticks, renewed leases,
+  cancellation winning publication, and interruption while still locked.
+- Canonical interim cards retain merged question associations and valid rendered
+  citations despite whitespace-equivalent quotes. List/object outline identities
+  fail as contract errors and replay as labelled interim exports without calls.
+- Persisted one active accounting interval in existing report JSON checkpoints;
+  guarded ownership/token checks update total/report time together. Four fake-clock
+  cases cover model/scheduler interruption and lease loss, concurrent billing once,
+  stale-owner rejection and closed intervals excluding ordinary idle time.
+- Acceptance **660 passed, 0 failed** (139.14 s); explicit metrics gate **3 passed**.
+  Twelve reviewed sections: 31 total / 27 report lead calls, 100 worker calls,
+  24 pages, 7.53 s. Complete requests: 30,489 chars; 300/341 cards: 93,372/93,426.
+  Graphify refreshed without model calls. No production changes or commits.
+- Full backend **2699 passed, 90 failed, 4 skipped, 2 errors** (274.73 s),
+  compared with baseline **2689 passed, the same 90 failures and 2 errors,
+  4 skipped** (216.73 s). Exact comparison matches all 92 failure/error IDs;
+  unavailable catalog/evaluation fixtures and sandbox sockets remain unresolved.
+
 ## 2026-11-18 — R3 report integration
 
 - Wired the reviewed service to existing scheduler/client/model policy, durable

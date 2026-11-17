@@ -1581,6 +1581,96 @@ def test_resume_finishes_cached_report_at_call_limit(env):
     assert env.store.get(tid)["brief"]["report_allowance"]["consumed_calls"] == 8
 
 
+@pytest.mark.parametrize("phase", ["model", "scheduler"])
+@pytest.mark.parametrize("interruption", ["lease_loss", "process_interruption"])
+def test_resume_reconciles_active_report_interval_once(env, monkeypatch, phase, interruption):
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime
+    from app.services import research_report_state
+
+    tid = start(env, auto_approve=True)
+    claimed = env.tasks.claim(datetime.now(UTC), 600)[0]
+    lease = [claimed.lease_until]
+    env.deps.current_lease = lambda: lease[0]
+    env.deps.lease_valid = lambda: env.tasks.get(tid).lease_until == lease[0]
+    clock = [runner.time.monotonic()]
+    wall = [research_report_state.time.time()]
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(research_report_state, "time", SimpleNamespace(time=lambda: wall[0]))
+
+    async def main():
+        entered, release = asyncio.Event(), asyncio.Event()
+        first = runner._Runner(tid, env.deps, asyncio.Queue())
+        allowance = first.resolve_allowance()
+        first.report_phase = True
+        first.check()
+        original_deadline = first.deadline
+
+        @asynccontextmanager
+        async def background():
+            if phase == "scheduler":
+                entered.set()
+                await release.wait()
+            yield
+
+        monkeypatch.setattr(runner, "LLM_SCHEDULER", SimpleNamespace(background=background))
+
+        async def model():
+            assert phase == "model"
+            entered.set()
+            await release.wait()
+            return {}
+
+        # Two outstanding operations still consume one run-level interval.
+        jobs = [asyncio.create_task(first.model_call(model, lead=True, report=True)) for _ in range(2)]
+        await entered.wait()
+        await asyncio.sleep(0)
+        clock[0] += 37
+        wall[0] += 37
+        if interruption == "lease_loss":
+            replacement = env.tasks.renew(tid, 900, expected_lease=lease[0]).lease_until
+            release.set()
+        else:
+            replacement = lease[0]
+            for job in jobs:
+                job.cancel()
+        results = await asyncio.gather(*jobs, return_exceptions=True)
+        assert all(isinstance(result, (runner._Halted, asyncio.CancelledError)) for result in results)
+        # There was no final accounting checkpoint. The durable active interval
+        # must account for both this work and the interruption before restart.
+        assert env.store.get(tid)["usage"]["seconds"] == 0
+        clock[0] += 13
+        wall[0] += 13
+        lease[0] = replacement
+        resumed = runner._Runner(tid, env.deps, asyncio.Queue())
+        saved = resumed.resolve_allowance()
+        assert env.store.get(tid)["usage"]["seconds"] == 50
+        assert saved.consumed_seconds == 50
+        assert saved.calls == allowance.calls and saved.seconds == allowance.seconds
+        assert resumed.deadline == original_deadline
+        assert saved.consumed_calls == (2 if phase == "model" else 0)
+        # A stale execution cannot overwrite the adopted interval, even if its
+        # shared worker accessor later observes the renewed lease.
+        with pytest.raises(runner._Halted):
+            first.charge_time()
+        resumed.report_phase = True
+        resumed.check()
+        clock[0] += 19
+        wall[0] += 19
+        resumed.check()
+        assert env.store.get(tid)["usage"]["seconds"] == 69
+        assert saved.consumed_seconds == 69
+        resumed.charge_time(close=True)
+        # Closed intervals do not bill idle time between normal executions.
+        clock[0] += 100
+        wall[0] += 100
+        again = runner._Runner(tid, env.deps, asyncio.Queue())
+        assert again.resolve_allowance().consumed_seconds == 69
+        assert env.store.get(tid)["usage"]["seconds"] == 69
+
+    asyncio.run(main())
+
+
 def test_expansion_requires_funded_report_slot(env):
     from dataclasses import asdict
     from app.services.research_report_budget import ReportAllowance

@@ -1,5 +1,28 @@
 # Deep research takeover — 2026-11-18
 
+## 2026-11-18 — R3 review corrections
+
+- Publication uses async lock retries outside the synchronous short transaction;
+  current-lease access, cancellation/deadline fencing, immutable staging and
+  atomic answer/status events are preserved. Service callbacks may be awaitable.
+- Structured interim sections share synthesis/rendering's canonical inventory,
+  including merged question associations. Invalid list/object `subq_id` shapes
+  become contract failures and labelled interim output on first run and replay.
+- Existing JSON checkpoints now hold an active run accounting interval. The
+  current lease and execution token fence reconciliation and counter updates.
+  A new owner charges unfinished model/scheduler waits before rebuilding deadlines,
+  once per run rather than per concurrent call. Restart downtime counts
+  conservatively; orderly stops close intervals before normal idle time.
+- Research/task gate: **660 passed, 0 failed** (139.14 s). Explicit 8→12 and
+  large-inventory gate: **3 passed**; twelve reviewed sections, 31/40 lead calls
+  (27 report), 7.53 s, requests 30,489 / 93,372 / 93,426 chars.
+- Full backend: **2699 passed, 90 failed, 4 skipped, 2 errors** (274.73 s).
+  Pre-change baseline: **2689 passed, the same 90 failures and 2 errors,
+  4 skipped** (216.73 s). All 92 failure/error IDs match exactly; catalog/eval
+  fixture availability and sandbox localhost permission remain prerequisites.
+- Graphify AST refresh succeeded; no models, production data/services, PDF/Typst
+  output or quality/rollout gates changed.
+
 ## 2026-11-18 — R3 runner integration (offline implementation)
 
 - Runner uses `build_report` through the existing scheduled, pinned 9router lead

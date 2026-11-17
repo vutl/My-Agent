@@ -6,6 +6,7 @@ source scratch. It is intentionally separate from the interim writer.
 """
 from dataclasses import dataclass, field
 import hashlib
+import inspect
 
 from app.agents.research_report_render import render, safe_source_url
 from app.agents.research_synthesis import (
@@ -110,7 +111,9 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
             result.rejected, set(images), reason, result.coverage)
         check()
         if publish is not None:
-            publish(prepared, report)
+            publication = publish(prepared, report)
+            if inspect.isawaitable(publication):
+                await publication
         else:
             prepared.publish()
         return report

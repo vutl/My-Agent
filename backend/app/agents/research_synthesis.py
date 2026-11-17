@@ -307,6 +307,8 @@ async def synthesize(*, question, language, cards, sources, max_sections, call, 
         for section in sections:
             if not isinstance(section, dict):
                 raise SynthesisContractError("Malformed outline section")
+            if section.get("subq_id") is not None and not isinstance(section["subq_id"], str):
+                raise SynthesisContractError("Invalid subquestion identity")
             parsed.append(dict(title=plain(section.get("title"), limit=180),
                                subq_id=section.get("subq_id"), card_ids=_refs(section.get("card_ids"), cards)))
         if questions:

@@ -1,5 +1,20 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
 
+## 2026-11-18 — R3 review follow-up
+
+- [x] Async publication-lock retries with heartbeat/cancellation contention tests;
+  canonical interim citation IDs; malformed outline identity/replay handling;
+  durable lease-fenced execution intervals for model/scheduler interruptions.
+- [x] Offline research/task acceptance: **660 passed, 0 failed** (139.14 s).
+- Accounting policy: interrupted intervals conservatively include restart downtime. This prevents
+  replenished time; orderly exits close intervals before normal user waiting.
+- [ ] Full-suite baseline still requires unavailable catalog/evaluation fixtures
+  and localhost socket permission. Do not manufacture catalog data or weaken
+  those assertions to claim a green run in this restricted checkout.
+  Final full suite: **2699 passed, 90 failed, 4 skipped, 2 errors** (274.73 s);
+  baseline **2689 passed, the same 90 failures and 2 errors, 4 skipped**
+  (216.73 s). All 92 failure/error IDs match; no new failures.
+
 ## 2026-11-18 — R3 integration follow-up
 
 - [x] Wire reviewed synthesis, full-depth reservation, contextual extraction,

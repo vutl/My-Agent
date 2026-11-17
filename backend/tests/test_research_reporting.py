@@ -164,6 +164,42 @@ def test_malformed_json_replays_as_controlled_partial(env, bad_role, bad_value):
     assert invoke(env, malformed).status == "interim" and calls == completed
 
 
+@pytest.mark.parametrize("identity", [["question"], {"id": "question"}])
+def test_invalid_outline_question_shape_delivers_interim_on_replay(env, identity):
+    calls = []
+    async def malformed(role, data, schema):
+        calls.append(role)
+        assert role == "report_outline"
+        return dict(sections=[dict(title="Power requirements", subq_id=identity,
+                                   card_ids=[data["evidence"][0]["id"]])])
+    first = invoke(env, malformed)
+    assert first.status == "interim" and first.reason == "contract_failure"
+    assert "Interim report" in first.text and "synthesis and support review are incomplete" in first.text
+    second = invoke(env, malformed)
+    assert second.text == first.text and second.files == first.files
+    assert calls == ["report_outline"]
+
+
+def test_interim_uses_canonical_cards_and_merged_question_associations(env):
+    from app.agents.research_synthesis import inventory
+    _, tid, store = env
+    original = store.cards(tid)[0]
+    store.add_subquestion(tid, dict(text="Operating conditions and power use"), "expansion", 1)
+    extra = store.subquestions(tid)[1]
+    store.add_card(tid, extra["id"], original["source_id"], 1,
+                   {**original, "quote": original["quote"].replace(" ", "  ")})
+    assert len(store.cards(tid)) == 2
+    canonical = inventory(store.cards(tid))
+    assert len(canonical) == 1
+    report = invoke(env, Model(), sections=0)
+    assert report.status == "interim" and "Interim report" in report.text
+    assert "synthesis and support review are incomplete" in report.text
+    assert "Operating conditions and power use" in report.text and report.text.count("42 watts") == 2
+    assert report.used_card_ids == set(canonical)
+    assert "[W1]" in report.text and "https://example.org/pump" in report.evidence
+    assert invoke(env, Model(), sections=0).files == report.files
+
+
 def test_service_publication_rejection_removes_staging(env):
     settings, tid, store = env
     def reject(prepared, report):

@@ -1,5 +1,24 @@
 # 00 — Status snapshot (updated 2026-11-18)
 
+## 2026-11-18 — R3 review fixes
+
+- Publication lock retries now yield asynchronously; the short transaction still
+  fences the current lease/deadline and commits the answer/status together.
+- Interim sections use canonical evidence IDs with merged question associations.
+  Malformed outline question identities become labelled interim outcomes, also
+  on checkpoint replay.
+- A lease-fenced durable run interval reconciles interrupted model/scheduler
+  waits before resume deadlines are rebuilt. Concurrent calls count time once;
+  restart downtime is conservatively charged, ordinary user waiting is excluded.
+- Offline acceptance: **660 passed, 0 failed** (139.14 s). Scripted 8→12:
+  twelve reviewed sections, 31/40 lead calls (27 report), 7.53 s;
+  maximum requests 30,489 / 93,372 / 93,426 chars (expansion / 300 / 341 cards).
+- Full suite: **2699 passed, 90 failed, 4 skipped, 2 errors** (274.73 s).
+  Baseline: **2689 passed, the same 90 failures and 2 errors, 4 skipped**
+  (216.73 s); all 92 failure/error IDs match. Missing catalog/evaluation
+  fixtures and sandbox-denied localhost sockets remain outside this packet.
+- Graphify AST refresh passed. No model, production data or service changes.
+
 ## 2026-11-18 — R3 runner integration (offline)
 
 - Runner now delivers reviewed `build_report` output and durable verification,
