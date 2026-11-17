@@ -1,4 +1,48 @@
-# 05 — TODO và vấn đề tồn đọng (2026-11-14)
+# 05 — TODO và vấn đề tồn đọng (2026-11-18)
+
+## 2026-11-18 — Offline suite environment resolved
+
+- [x] Full backend exits successfully with temporary DB/workspace, authored
+  catalog/evaluator fixtures and in-process HTTP handlers: **2789 passed,
+  0 failed, 0 errors, 13 skipped** (322.50 s). Replaces the earlier unresolved
+  default-suite environment finding below; no production snapshot is needed.
+- [ ] Ten frozen external-data checks still need a separately supplied
+  `--eval-fixture-root` snapshot; three nested Seatbelt tests need a host that
+  permits that sandbox. Do not count these skips as executed acceptance.
+- [x] R3 measured acceptance: **8 passed**; twelve reviewed sections, 31/40
+  lead calls, complete requests below 250k chars; Graphify and diff checks pass.
+- [ ] Public research and independent content review remain separate rollout
+  gates. The authored offline records do not reconstruct deleted benchmarks.
+
+## 2026-11-18 — R3 review follow-up
+
+- [x] Async publication-lock retries with heartbeat/cancellation contention tests;
+  canonical interim citation IDs; malformed outline identity/replay handling;
+  durable lease-fenced execution intervals for model/scheduler interruptions.
+- [x] Offline research/task acceptance: **660 passed, 0 failed** (139.14 s).
+- Accounting policy: interrupted intervals conservatively include restart downtime. This prevents
+  replenished time; orderly exits close intervals before normal user waiting.
+- [ ] Full-suite baseline still requires unavailable catalog/evaluation fixtures
+  and localhost socket permission. Do not manufacture catalog data or weaken
+  those assertions to claim a green run in this restricted checkout.
+  Final full suite: **2699 passed, 90 failed, 4 skipped, 2 errors** (274.73 s);
+  baseline **2689 passed, the same 90 failures and 2 errors, 4 skipped**
+  (216.73 s). All 92 failure/error IDs match; no new failures.
+
+## 2026-11-18 — R3 integration follow-up
+
+- [x] Wire reviewed synthesis, full-depth reservation, contextual extraction,
+  bounded requests, durable report metadata and publication ownership fence.
+- [x] Scripted 8→12 expansion: twelve reviewed questions, 31/40 lead calls;
+  300/341-card complete requests remain below 250k chars. No live quality claim.
+- [ ] Run bounded public development research and independent report-content
+  review; sealed evaluation and rollout require their separate gates.
+- [ ] Cleanup should consume durable `retained_asset_ids` explicitly. Its current
+  renderer-owned image-link recognition is preserved; full-text cleanup changes
+  are outside the user's allowed R3 files. Preserve manual report exports.
+- [ ] Existing full-suite missing-data and sandbox loopback failures reproduced
+  in an isolated control. focused **650 passed, 0 failed** (150.52 s); full backend **2689 passed, 90 failed, 4 skipped, 2 errors** (227.74 s). Control: **2638 passed, the same 90 failures and 2 errors, 4 skipped**; all 92 failing/error IDs match.
+
 
 ## 2026-11-17 — Full-text follow-ups (non-blocking, from the delta review)
 
@@ -25,8 +69,8 @@
   parser, provenance, durable reservations/resume, recoverable cited-image retention,
   cleanup and interim report/API coverage warnings. Offline required gate:
   **319 passed, 0 failed (60.74 s)**; affected parser/ingest/worker gate **126 passed, 0 failed**.
-- [ ] R3 remains a separate packet. Do not treat the interim writer as synthesis or
-  these offline regressions as a live/sealed quality gate.
+- [x] R3 integrated on 2026-11-18 (see current entry). Live/independent/sealed
+  quality gates remain separate from these offline implementation regressions.
 - [ ] Scanned/sparse PDF pages remain partial in research's native-only path; optional
   vision does not make generated numbers native evidence. Native-caption/table
   numeric cards remain supported; generated-only numeric cards are rejected.

@@ -107,3 +107,39 @@ def test_library_reference_destination_is_stable_not_set_iteration_order(example
     report, _, used = render(**example)
     assert used == {"a", "c"}
     assert "[S1]: evidence.md#" + anchor("a") in report
+
+
+def test_appendix_lists_all_read_and_unreadable_sources_with_links(example):
+    states = [("full", "read", "full_text", dict(complete=True)),
+              ("abstract", "read", "abstract_only", {}), ("legacy", "read", None, {}),
+              ("partial", "read", "partial", dict(pages_total=10, pages_parsed=3)),
+              ("failed", "unreadable", None, {})]
+    for identity, status, content_status, coverage in states:
+        example["sources"].append(dict(id=identity, title=identity + " source", label=None if status == "unreadable" else "W" + str(len(example["sources"]) + 1),
+            url=f"https://{identity}.example/source", status=status, content_status=content_status,
+            coverage=coverage, fetched_at="2026-11-18"))
+    example["sources"].append(dict(id="library", title="Local zero-card source", url="library:stable-document-id", label="S1",
+        status="read", coverage={}, fetched_at="2026-11-18"))
+    report, appendix, _ = render(**example)
+    for identity, *_ in states:
+        assert identity + " source" in appendix and f"https://{identity}.example/source" in appendix
+        assert identity + " source" not in report
+    assert "full-text" in appendix and "abstract-only" in appendix and "partial/unknown coverage" in appendix
+    assert "unreadable; uncited" in appendix and "library:stable-document-id" in appendix
+    assert "[Source register entry](#source-" in appendix
+
+
+def test_library_url_cannot_expose_a_temporary_file(example):
+    example["sources"][0].update(url="library:/private/tmp/downloaded-secret.pdf", status="read")
+    report, evidence, _ = render(**example)
+    assert "downloaded-secret" not in report + evidence
+    assert "URL unavailable" in report + evidence
+
+
+@pytest.mark.parametrize("language,label", [("en", "Visual inference (model-generated description)"),
+                                           ("vi", "Suy luận từ hình ảnh (mô tả do mô hình tạo)")])
+def test_generated_qualitative_claim_keeps_visible_provenance(example, language, label):
+    example["run"]["language"] = language
+    example["cards"][0]["provenance"] = [dict(origin="vision", page=2)]
+    report, _, _ = render(**example)
+    assert label in report

@@ -1,4 +1,63 @@
-# 04 — Already done (updated 2026-11-14)
+# 04 — Already done (updated 2026-11-18)
+
+## 2026-11-18 — Full-suite isolation and offline acceptance
+
+- Replaced implicit personal-library dependencies with temporary authored catalog
+  metadata and release-shaped evaluator fixtures. Preserved catalog-wide alias,
+  correction, ambiguity, sticky-focus, adapter and source-identity assertions.
+- Removed production snapshot reads; disabled dotenv before app imports; added
+  direct/encoded-URI production database rejection regressions. Frozen release
+  counts/checksums remain unchanged and require an explicit external fixture root.
+- Exercised actual static HTTP, redirect/audit and SSE handlers with an in-process
+  transport. Socket permissions no longer fail those tests; streaming deadline
+  and child-thread teardown checks remain active.
+- Full backend **2789 passed, 0 failed, 0 errors, 13 skipped** (322.50 s).
+  Eight R3 acceptance checks passed (12.98 s), including 8→12 expansion,
+  300/341-card request bounds, contextual extraction, complete source register,
+  promoted-asset metadata and checkpoint reuse. Graphify/whitespace checks pass.
+- No runtime product/model changes, production data/services, PDF/Typst output,
+  sealed research evaluation, staging or commits in this correction.
+
+## 2026-11-18 — R3 independent review fixes
+
+- Removed the blocking publication-lock retry loop. Async lock retries retain
+  the synchronous, short ownership/deadline fence and atomic durable delivery.
+  Contention tests cover responsive heartbeat/API ticks, renewed leases,
+  cancellation winning publication, and interruption while still locked.
+- Canonical interim cards retain merged question associations and valid rendered
+  citations despite whitespace-equivalent quotes. List/object outline identities
+  fail as contract errors and replay as labelled interim exports without calls.
+- Persisted one active accounting interval in existing report JSON checkpoints;
+  guarded ownership/token checks update total/report time together. Four fake-clock
+  cases cover model/scheduler interruption and lease loss, concurrent billing once,
+  stale-owner rejection and closed intervals excluding ordinary idle time.
+- Acceptance **660 passed, 0 failed** (139.14 s); explicit metrics gate **3 passed**.
+  Twelve reviewed sections: 31 total / 27 report lead calls, 100 worker calls,
+  24 pages, 7.53 s. Complete requests: 30,489 chars; 300/341 cards: 93,372/93,426.
+  Graphify refreshed without model calls. No production changes or commits.
+- Full backend **2699 passed, 90 failed, 4 skipped, 2 errors** (274.73 s),
+  compared with baseline **2689 passed, the same 90 failures and 2 errors,
+  4 skipped** (216.73 s). Exact comparison matches all 92 failure/error IDs;
+  unavailable catalog/evaluation fixtures and sandbox sockets remain unresolved.
+
+## 2026-11-18 — R3 report integration
+
+- Wired the reviewed service to existing scheduler/client/model policy, durable
+  report metadata and atomic answer/status/research-stage persistence.
+- Added persistent full-depth call/time reservations, funded question admission,
+  independent collection/report controls, finish/backoff handling and cached resume.
+- Added compact question outlines, bounded evidence selection, primary-first parallel
+  write/review pairs, accepted-only deep overview and context-fingerprinted extracts.
+- Registered survey-depth role instructions: cross-source comparison and evaluation,
+  evidence limitations, research gaps and labelled experiment proposals. Renderer
+  owns citations, safe links and the complete read/unreadable source register.
+- Staged immutable revisions before the lease/deadline transaction; preserved orphan
+  recovery, no-overwrite validation, staging cleanup and portable retained assets.
+- Scripted 8→12: twelve reviewed sections, 31 total lead calls / 27 report calls,
+  100 worker calls, 24 pages, 7.84 s. Complete-request maxima: 30,489 chars;
+  300 cards/80 sources: 93,372; 341 cards/89 sources: 93,432. Not quality scores.
+- focused **650 passed, 0 failed** (150.52 s); full backend **2689 passed, 90 failed, 4 skipped, 2 errors** (227.74 s). Control: **2638 passed, the same 90 failures and 2 errors, 4 skipped**; all 92 failing/error IDs match. Isolated database/workspace fixtures and production-DB
+  connection rejection; Graphify AST refresh and whitespace checks completed.
 
 ## 2026-11-14 — Five independent full-text blocking findings
 

@@ -87,6 +87,16 @@ ROLES = {
 }
 
 
+from app.agents.research_synthesis import INSTRUCTIONS
+
+ROLES.update(INSTRUCTIONS)
+
+
+def output_limit(role, depth):
+    return {"report_section": 6000 if depth == "deep" else 4500,
+            "report_outline": 3500, "report_verify": 4000, "report_overview": 3500}.get(role, 3000)
+
+
 def system_prompt(role: str, schema: str, *, untrusted_rule: str, language: str | None = None) -> str:
     language_rule = (f"Report language: {language}. Write every prose field (claims, subquestions, notes, "
                      "assumptions) in it; quotes stay in the page's language.") if language else ""

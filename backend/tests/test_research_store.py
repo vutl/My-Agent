@@ -12,7 +12,7 @@ from app.services.tasks import TaskStore
 
 @pytest.fixture
 def env(tmp_path):
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, assistant_workspace=tmp_path / "workspace")
     init_db(settings.sqlite_db_path)
     task_id = start_research(question="Evidence for a generic question", settings=settings, depth="quick")
     return settings, task_id, ResearchStore(settings.sqlite_db_path, tmp_path)

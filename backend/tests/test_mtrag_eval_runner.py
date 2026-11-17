@@ -199,9 +199,10 @@ def test_reciprocal_rank_fusion_rewards_agreement_and_keeps_unique_candidates() 
     assert set(fused) == {"shared", "lexical", "duplicate", "semantic"}
 
 
-def test_official_mtrag_case_adapters_match_pinned_release() -> None:
-    human = load_human_retrieval_cases(query_mode="rewrite", domains=DOMAINS)
-    un = load_un_retrieval_cases(query_mode="questions", domains=DOMAINS)
+def test_official_mtrag_case_adapters_match_pinned_release(eval_fixture_root) -> None:
+    root = eval_fixture_root / "public/raw/github/mtrag"
+    human = load_human_retrieval_cases(query_mode="rewrite", domains=DOMAINS, mtrag_root=root)
+    un = load_un_retrieval_cases(query_mode="questions", domains=DOMAINS, mtrag_root=root)
 
     assert len(human) == 777
     # The pinned public checkout currently includes qrels/corpora for the four
@@ -212,9 +213,21 @@ def test_official_mtrag_case_adapters_match_pinned_release() -> None:
     assert all(case["relevant_passage_ids"] for case in human + un)
 
 
-def test_mtrag_reference_agent_smoke_is_deterministic_and_isolated() -> None:
-    first = prepare_cases(turns_per_domain=3, max_context_chars=2_000)
-    second = prepare_cases(turns_per_domain=3, max_context_chars=2_000)
+def test_mtrag_case_adapters_filter_qrels_and_keep_domains(public_dataset_root) -> None:
+    root = public_dataset_root / "raw/github/mtrag"
+    human = load_human_retrieval_cases(query_mode="rewrite", mtrag_root=root)
+    un = load_un_retrieval_cases(query_mode="questions", mtrag_root=root)
+    assert len(human) == len(un) == 12
+    assert {case["domain"] for case in human} == set(DOMAINS)
+    assert {case["domain"] for case in un} == set(DOMAINS)
+    assert all(case["relevant_passage_ids"] == [f"{case['domain']}-passage"] for case in human + un)
+    assert all(not case["query_id"].endswith("irrelevant") for case in human + un)
+
+
+def test_mtrag_reference_agent_smoke_is_deterministic_and_isolated(public_dataset_root) -> None:
+    root = public_dataset_root / "raw/github/mtrag"
+    first = prepare_cases(turns_per_domain=3, max_context_chars=2_000, mtrag_root=root)
+    second = prepare_cases(turns_per_domain=3, max_context_chars=2_000, mtrag_root=root)
 
     assert first == second
     assert len(first) == 12

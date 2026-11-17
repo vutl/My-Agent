@@ -399,7 +399,7 @@ def test_api_list_validation(client, query):
 def test_tasks_router_registered_in_main(tmp_path, monkeypatch):
     from app import main
 
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, assistant_workspace=tmp_path / "workspace")
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     app = main.create_app()
     app.dependency_overrides[get_settings] = lambda: settings
@@ -410,3 +410,116 @@ def test_tasks_router_registered_in_main(tmp_path, monkeypatch):
         assert len(client.get("/tasks").json()["tasks"]) == 1
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("fence", ["renewed", "replaced", "expired", "cancelled", "deadline", "valid"])
+def test_research_publication_fence_and_atomic_answer(store, tmp_path, fence):
+    import time
+    from app.services.research import ResearchStore
+    from app.services.research_report_files import prepare_report
+    task = store.create("Research evidence", kind="research")
+    store.transition(task.id, "running")
+    research = ResearchStore(store.db_path, tmp_path / "runtime")
+    research.create(task.id, task.goal, "quick")
+    claimed = store.claim(datetime.now(UTC), 60)[0]
+    current = [claimed.lease_until]
+    if fence == "renewed":
+        current[0] = store.renew(task.id, 120, expected_lease=current[0]).lease_until
+    elif fence == "replaced":
+        store.renew(task.id, 120, expected_lease=current[0])
+    elif fence == "expired":
+        with connect(store.db_path) as connection:
+            current[0] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+            connection.execute("UPDATE tasks SET lease_until=? WHERE id=?", (current[0], task.id))
+    elif fence == "cancelled":
+        store.transition(task.id, "cancelled")
+    prepared = prepare_report(workspace=tmp_path / "workspace", task_id=task.id, report="# Survey\nReviewed.",
+                              evidence="# Audit\nQuotes.", status="verified", revision="a" * 64)
+    assert not prepared.files.manifest.exists() and prepared.staging.exists()
+    payload = dict(text="Reviewed.", report_status="verified", exports=dict(report=str(prepared.files.report)))
+    try:
+        result = store.commit_research_report(task.id, payload=payload, prepared=prepared,
+            expected_lease=lambda: current[0], deadline=time.monotonic() + (-1 if fence == "deadline" else 30))
+    finally:
+        prepared.discard()
+    answers = [e["payload"] for e in store.events(task.id) if e["kind"] == "answer"]
+    assert not prepared.staging.exists()
+    if fence in {"valid", "renewed"}:
+        assert result and prepared.files.manifest.exists() and answers == [payload]
+        assert store.get(task.id).status == "done" and research.get(task.id)["stage"] == "done"
+        assert any(e["kind"] == "research" and e["payload"].get("stage") == "done" for e in store.events(task.id))
+    else:
+        assert not result and not prepared.files.manifest.exists() and not answers
+        assert store.get(task.id).status == {"cancelled": "cancelled", "deadline": "failed"}.get(fence, "running")
+
+
+def test_orphaned_research_export_needs_fresh_publication_fence(store, tmp_path):
+    import time
+    from app.services.research import ResearchStore
+    from app.services.research_report_files import prepare_report
+    task = store.create("Recover survey", kind="research")
+    store.transition(task.id, "running")
+    ResearchStore(store.db_path, tmp_path / "runtime").create(task.id, task.goal)
+    values = dict(workspace=tmp_path / "workspace", task_id=task.id, report="# Survey", evidence="# Audit",
+                  status="verified", revision="b" * 64)
+    orphan = prepare_report(**values)
+    orphan.publish()  # Simulate crash after rename and before database commit.
+    orphan.discard()
+    recovered = prepare_report(**values)
+    assert recovered.staging is None
+    assert store.commit_research_report(task.id, payload=dict(text="Recovered"), prepared=recovered,
+                                       expected_lease=None, deadline=time.monotonic() + 30)
+    assert [e["payload"]["text"] for e in store.events(task.id) if e["kind"] == "answer"] == ["Recovered"]
+    assert not store.commit_research_report(task.id, payload=dict(text="Repeated"), prepared=recovered,
+                                           expected_lease=None, deadline=time.monotonic() + 30)
+
+
+@pytest.mark.parametrize("action", ["renew", "cancel", "interrupt"])
+def test_research_publication_contention_keeps_heartbeat_and_cancellation_responsive(store, tmp_path, action):
+    import asyncio
+    import time
+    from app.services.research import ResearchStore
+    from app.services.research_report_files import prepare_report
+
+    task = store.create("Research under database contention", kind="research")
+    store.transition(task.id, "running")
+    ResearchStore(store.db_path, tmp_path / "runtime").create(task.id, task.goal)
+    lease = [store.claim(datetime.now(UTC), 60)[0].lease_until]
+    prepared = prepare_report(workspace=tmp_path / "workspace", task_id=task.id,
+                              report="# Survey", evidence="# Audit", status="verified", revision="c" * 64)
+
+    async def main():
+        blocker = sqlite3.connect(store.db_path)
+        blocker.execute("BEGIN IMMEDIATE")
+        job = asyncio.create_task(store.commit_research_report_async(task.id,
+            payload=dict(text="Survey"), prepared=prepared, expected_lease=lambda: lease[0],
+            deadline=time.monotonic() + 2))
+        try:
+            # These ticks model the worker heartbeat and unrelated API reads.
+            # A synchronous lock retry would prevent even the timeout firing.
+            async with asyncio.timeout(0.5):
+                for _ in range(5):
+                    await asyncio.sleep(0.01)
+                    assert store.get(task.id).status == "running"
+                assert not job.done() and not prepared.files.manifest.exists()
+                if action == "interrupt":
+                    job.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await job
+                blocker.rollback()
+                if action == "renew":
+                    lease[0] = store.renew(task.id, 120, expected_lease=lease[0]).lease_until
+                else:
+                    store.transition(task.id, "cancelled")
+                if action != "interrupt":
+                    assert await job is (action == "renew")
+        finally:
+            blocker.close()
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            prepared.discard()
+
+    asyncio.run(main())
+    assert prepared.files.manifest.exists() is (action == "renew")
+    assert store.get(task.id).status == ("done" if action == "renew" else "cancelled")
+    assert len([e for e in store.events(task.id) if e["kind"] == "answer"]) == (1 if action == "renew" else 0)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import sqlite3
+import unicodedata
 
 import pytest
 
@@ -10,6 +11,9 @@ from app.core.config import get_settings
 from app.services.conversation_state import ConversationWorkingState, DocumentThreadState
 from app.services.document_scope_service import resolve_document_scope
 from app.services.rag_service import RagService, _catalog_document_aliases
+
+
+pytestmark = pytest.mark.usefixtures("isolated_catalog")
 
 
 def _live_rag() -> RagService:
@@ -29,7 +33,8 @@ def _catalog_rows() -> list[tuple[str, str]]:
 
 
 def _compact_stem(filename: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]+", "", Path(filename).stem)
+    normalized = unicodedata.normalize("NFKD", Path(filename).stem)
+    return re.sub(r"[^A-Za-z0-9]+", "", normalized)
 
 
 def test_every_catalog_stem_resolves_across_separator_case_and_compact_variants() -> None:

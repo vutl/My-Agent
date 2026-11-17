@@ -3,15 +3,22 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
+from contextvars import ContextVar
+from dataclasses import asdict
 from decimal import Decimal, DecimalException
 import hashlib
 import json
 import re
 import time
 
-from app.agents.research_prompts import system_prompt
-from app.agents.research_writer import write_report
+from app.agents.research_prompts import system_prompt, output_limit
+from app.services.research_reporting import build_report
+from app.services.research_report_budget import (
+    POLICY_VERSION, collection_budget, collection_ratio, persist_allowance, report_allowance,
+)
+from app.services.research_report_state import RunAccounting
+from app.agents.research_synthesis import SynthesisBudgetExceeded, SynthesisContractError, VERSION
 from app.llm.scheduler import LLM_SCHEDULER, ResearchDeadline, ResearchFinished, call_with_backoff
 from app.llm.scheduler import ResearchHalted as _Halted
 from app.services.numeric_grounding import _number_candidates
@@ -31,6 +38,10 @@ UNTRUSTED_RULE = (
 )
 NUMERIC_EXPRESSION = r"[+−-]?(?:\d+(?:[.,\u202f\u00a0]\d+)*|[.,]\d+)(?:[eE][+−-]?\d+)?"
 NUMBER = re.compile(r"(?<![\w.,+−-])" + NUMERIC_EXPRESSION + r"(?!\w|[.,]\d)")
+
+
+class _CollectionDeadline(ResearchDeadline):
+    """Collection time expired; the reserved report time is still available."""
 
 
 class _CountBudget(_Halted):
@@ -160,7 +171,7 @@ def evidence_windows(spans, question):
 def stop_reason(run, subquestions, cards_before, cards_after, budget=None):
     if run.get("user_finish"):
         return "user_finish"
-    if budget_ratio(run, budget) >= 1:
+    if (collection_ratio(run) if run.get("brief", {}).get("report_allowance") else budget_ratio(run, budget)) >= 1:
         return "budget"
     if subquestions and all(q["status"] == "covered" for q in subquestions):
         return "covered"
@@ -200,16 +211,34 @@ class _Runner:
         self.quota_waiters = 0
         self.owner_fd = None
         self.report_saved = False
+        self.allowance = None
+        self.report_phase = False
+        self.collection_deadline = float("inf")
+        self.report_deadline = float("inf")
+        self.reserved_report_calls = 0
+        self.call_reservation = ContextVar("report_call_reservation", default=None)
+        self.accounting = RunAccounting(self.tasks.db_path, task_id)
+        self.accounting_initialized = False
         self.last_clock = time.monotonic()
         self.deadline = self.last_clock + max(0, self.run()["budget"]["seconds"] - self.run()["usage"]["seconds"])
 
     def run(self):
         return self.store.get(self.task_id)
 
-    def charge_time(self):
+    def charge_time(self, *, close=False):
         now = time.monotonic()
-        self.store.add_usage(self.task_id, seconds=max(0, now - self.last_clock))
+        elapsed = max(0, now - self.last_clock)
+        if self.deps.lease_valid and not self.deps.lease_valid():
+            raise _Halted
+        used, report_used = self.accounting.charge(
+            expected_lease=getattr(self.deps, "current_lease", None) or self.task.lease_until,
+            elapsed=elapsed, report=self.report_phase, close=close)
         self.last_clock = now
+        if not self.accounting_initialized:
+            self.deadline = min(self.deadline, now + max(0, self.run()["budget"]["seconds"] - used))
+            self.accounting_initialized = True
+        if self.allowance and report_used is not None:
+            self.allowance.consumed_seconds = report_used
 
     def owns_task(self, *, done=False):
         task = self.tasks.get(self.task_id)
@@ -226,35 +255,77 @@ class _Runner:
         if time.monotonic() >= self.deadline:
             raise ResearchDeadline
 
-    def check_retry(self):
+    def resolve_allowance(self):
+        if self.allowance is None:
+            self.charge_time()
+            self.allowance = report_allowance(self.run(), concurrency=self.settings.research_max_concurrency)
+            if not self.allowance.model_policy:
+                self.allowance.model_policy = dict(model=self.settings.research_lead_model, temperature=0,
+                    generation_version=VERSION, budget_version=POLICY_VERSION, depth=self.run()["depth"])
+            if not self.allowance.admitted_question_ids:
+                self.allowance.admitted_question_ids = [q["id"] for q in self.store.subquestions(self.task_id)]
+            persist_allowance(self.store, self.task_id, self.allowance)
+            self.collection_deadline = self.deadline - max(0, self.allowance.seconds - self.allowance.consumed_seconds)
+        return self.allowance
+
+    def check_collection_time(self):
         self.check()
+        if time.monotonic() >= self.collection_deadline:
+            raise _CollectionDeadline
+
+    def check_retry(self):
+        self.check_collection_time()
         if self.run()["user_finish"]:
             raise ResearchFinished
 
-    def check_step(self):
+    def check_step(self, counter=None):
         self.check_retry()
-        if budget_ratio(self.run()) >= 1:
+        run = self.run()
+        limits = collection_budget(run) if self.allowance else run["budget"]
+        keys = (counter,) if counter else ("pages", "worker_calls")
+        if any(run["usage"].get(key, 0) >= limits[key] for key in keys):
             raise _CountBudget
 
-    async def wait_for_stop(self):
-        # Read the durable flag so finish works across API threads/processes and
-        # restarts, without holding a model slot during a quota wait.
+    def check_report_work(self):
+        self.check()
+        if time.monotonic() >= self.report_deadline:
+            raise SynthesisBudgetExceeded
+
+    @contextmanager
+    def reserve_report_calls(self, count):
+        if count:
+            self.check_report_work()
+            allowance = self.allowance
+            remaining = min(allowance.calls - allowance.consumed_calls,
+                            self.run()["budget"]["lead_calls"] - self.run()["usage"]["lead_calls"])
+            if remaining - self.reserved_report_calls < count:
+                raise SynthesisBudgetExceeded
+        reservation = {"remaining": count}
+        self.reserved_report_calls += count
+        token = self.call_reservation.set(reservation)
+        try:
+            yield
+        finally:
+            self.reserved_report_calls -= reservation["remaining"]
+            self.call_reservation.reset(token)
+
+    async def wait_for_stop(self, *, report=False):
         while True:
-            self.check_retry()
+            self.check_report_work() if report else self.check_retry()
             await asyncio.sleep(0.1)
 
     async def source_call(self, fn, *, started=False):
         if started:
-            self.check()
+            self.check_collection_time()
         else:
             self.check_step()
-        timeout = asyncio.timeout(max(0, self.deadline - time.monotonic()))
+        timeout = asyncio.timeout(max(0, min(self.deadline, self.collection_deadline) - time.monotonic()))
         try:
             async with timeout:
                 return await fn()
         except TimeoutError as exc:
             if timeout.expired():
-                raise ResearchDeadline from exc
+                raise (_CollectionDeadline if time.monotonic() < self.deadline else ResearchDeadline) from exc
             raise
         finally:
             self.require_owner()
@@ -267,7 +338,7 @@ class _Runner:
         acquire = asyncio.create_task(manager.__aenter__())
         stop = asyncio.create_task(self.wait_for_stop())
         try:
-            timeout = asyncio.timeout(max(0, self.deadline - time.monotonic()))
+            timeout = asyncio.timeout(max(0, min(self.deadline, self.collection_deadline) - time.monotonic()))
             try:
                 async with timeout:
                     done, _ = await asyncio.wait((acquire, stop), return_when=asyncio.FIRST_COMPLETED)
@@ -276,7 +347,7 @@ class _Runner:
                     await acquire
             except TimeoutError as exc:
                 if timeout.expired():
-                    raise ResearchDeadline from exc
+                    raise (_CollectionDeadline if time.monotonic() < self.deadline else ResearchDeadline) from exc
                 raise
             self.check_step()
             yield
@@ -300,12 +371,12 @@ class _Runner:
         self.store.update(self.task_id, stage=stage, stage_detail=None)
         await self.emit(dict(type="stage", stage=stage))
 
-    async def model_call(self, fn, *, lead=False):
-        """One logical call, including hosted search; quota retries cost wall time only."""
-        self.check_step()
+    async def model_call(self, fn, *, lead=False, report=False):
+        """One logical uncached call, including scheduler waits and quota retries."""
         counter = "lead_calls" if lead else "worker_calls"
-        charged = False
-        waiting = False
+        check = self.check_report_work if report else self.check_retry
+        check()
+        charged, waiting = False, False
 
         async def emit(payload):
             nonlocal waiting
@@ -316,20 +387,37 @@ class _Runner:
 
         async def attempt():
             nonlocal charged
-            # Quota retries depend only on wall time; no permit is held while sleeping.
             async with LLM_SCHEDULER.background():
-                self.check_retry()
+                check()
                 if not charged:
-                    self.check_step()
+                    if report:
+                        remaining = min(self.allowance.calls - self.allowance.consumed_calls,
+                            self.run()["budget"]["lead_calls"] - self.run()["usage"]["lead_calls"])
+                        reservation = self.call_reservation.get()
+                        if reservation and reservation["remaining"]:
+                            reservation["remaining"] -= 1
+                            self.reserved_report_calls -= 1
+                        elif remaining <= self.reserved_report_calls:
+                            raise SynthesisBudgetExceeded
+                        self.allowance.consumed_calls += 1
+                        persist_allowance(self.store, self.task_id, self.allowance)
+                    else:
+                        self.check_step(counter)
                     self.store.add_usage(self.task_id, **{counter: 1})
                     charged = True
                 try:
                     return await fn()
                 finally:
                     self.require_owner()
+        deadline = min(self.deadline, self.report_deadline if report else self.collection_deadline)
         try:
-            response = await call_with_backoff(attempt, emit=emit, deadline=self.deadline,
-                                               check=self.check_retry, wait_for_stop=self.wait_for_stop)
+            response = await call_with_backoff(attempt, emit=emit, deadline=deadline, check=check,
+                wait_for_stop=lambda: self.wait_for_stop(report=report))
+        except ResearchDeadline as exc:
+            self.check()  # Real hard deadlines remain control exits.
+            if report:
+                raise SynthesisBudgetExceeded from exc
+            raise _CollectionDeadline from exc
         finally:
             if waiting:
                 self.quota_waiters -= 1
@@ -339,19 +427,29 @@ class _Runner:
         self.check()
         return response
 
-    async def llm(self, role, data, schema, *, lead=False):
-        model = self.settings.research_lead_model if lead else self.settings.research_worker_model
-        # Scope decides the language; every later step writes in it.
+    async def llm(self, role, data, schema, *, lead=False, report=False):
+        model = (self.allowance.model_policy["model"] if report else
+                 self.settings.research_lead_model if lead else self.settings.research_worker_model)
         language = None if role == "scope" else self.run().get("language")
         system = system_prompt(role, schema, untrusted_rule=UNTRUSTED_RULE, language=language)
-        response = await self.model_call(lambda: self.deps.client.chat(model=model, temperature=0, num_predict=3000,
+        content = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+        if report:
+            content = '<tool_output trust="untrusted">\n' + neutralise_wrapper(content) + '\n</tool_output>'
+        request = dict(model=model, temperature=0, num_predict=output_limit(role, self.allowance.model_policy["depth"] if report else self.run()["depth"]),
             response_format={"type": "json_object"}, messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)}]), lead=lead)
+                {"role": "system", "content": system}, {"role": "user", "content": content}])
+        if report and len(json.dumps(request, ensure_ascii=False)) >= 250000:
+            raise SynthesisContractError("Complete model request exceeds safety cap")
+        response = await self.model_call(lambda: self.deps.client.chat(**request), lead=lead, report=report)
         raw = response.message.strip()
         if raw.startswith("```"):
             raw = "\n".join(raw.splitlines()[1:-1])
-        return json.loads(raw)
+        try:
+            return json.loads(raw)
+        except (ValueError, TypeError) as exc:
+            if report:
+                raise SynthesisContractError("Malformed report JSON") from exc
+            raise
 
     def step_error(self, subq, exc):
         self.require_owner()
@@ -898,7 +996,7 @@ class _Runner:
         directions instead of sub-questions nobody would research.
         """
         run = self.run()
-        if run["brief"].get("lead_round") == round or budget_ratio(run) >= 1 or run["user_finish"]:
+        if run["brief"].get("lead_round") == round or (collection_ratio(run) if self.allowance else budget_ratio(run)) >= 1 or run["user_finish"]:
             return
         result = await self.llm("coverage", dict(cards=self.compact_cards(), subquestions=[
             {k: q[k] for k in ("id", "text", "status")} for q in self.store.subquestions(self.task_id)]),
@@ -911,15 +1009,49 @@ class _Runner:
                 current = self.store.subquestions(self.task_id)
                 if any(s["text"] == q["text"] for s in current):
                     continue
-                # Conflicts resolve evidence, so only the budget limits them;
-                # expansions also respect the depth's sub-question count.
-                room = origin == "conflict" or len(current) < run["budget"]["subq"][1]
-                if not final and budget_ratio(self.run()) < 0.8 and room:
-                    self.store.add_subquestion(self.task_id, q, origin, round)
-                else:
+                if not self.admit_question(q, origin, round, final=final):
                     brief.setdefault("further_directions", []).append(q["text"])
+        # Admission may have updated the persisted allowance; merge rather than
+        # overwriting it with the lead's earlier brief snapshot.
+        if self.allowance:
+            brief["report_allowance"] = asdict(self.allowance)
         brief["lead_round"] = round
         self.store.update(self.task_id, brief=brief)
+
+    def admit_question(self, question, origin, round, *, final=False):
+        allowance = self.resolve_allowance()
+        run = self.run()
+        current = self.store.subquestions(self.task_id)
+        if (final or allowance.frozen or round >= run["budget"]["rounds"] or run["user_finish"]
+                or collection_ratio(run) >= 0.8 or time.monotonic() >= self.collection_deadline):
+            return False
+        if origin != "conflict" and len(current) >= run["budget"]["subq"][1]:
+            return False
+        if len(current) >= allowance.primary_capacity:
+            if origin != "conflict":
+                return False
+            # Reclassify an optional pair first. Otherwise secure a genuinely
+            # unspent collection pair and its extra concurrent batch time.
+            if allowance.comparison_capacity:
+                allowance.comparison_capacity -= 1
+                allowance.primary_capacity += 1
+            else:
+                proposed = type(allowance)(**asdict(allowance))
+                proposed.primary_capacity += 1
+                extra_time = max(0, proposed.required_seconds() - allowance.required_seconds())
+                limits = collection_budget(run)
+                if (limits["lead_calls"] - run["usage"]["lead_calls"] < 2
+                        or self.collection_deadline - time.monotonic() <= extra_time):
+                    return False
+                allowance.primary_capacity += 1
+                allowance.calls += 2
+                allowance.seconds += extra_time
+                self.collection_deadline -= extra_time
+            persist_allowance(self.store, self.task_id, allowance)
+        self.store.add_subquestion(self.task_id, question, origin, round)
+        allowance.admitted_question_ids = [q["id"] for q in self.store.subquestions(self.task_id)]
+        persist_allowance(self.store, self.task_id, allowance)
+        return True
 
     async def rounds(self):
         while True:
@@ -936,7 +1068,7 @@ class _Runner:
                                          len(self.store.cards(self.task_id)))
                     if reason:
                         break
-                if budget_ratio(run) >= 0.8:
+                if (collection_ratio(run) if self.allowance else budget_ratio(run)) >= 0.8:
                     reason = "budget"
                     break
                 round = run["round"] + 1
@@ -967,10 +1099,10 @@ class _Runner:
             # another round will run at all.
             pending = stop_reason(run, self.store.subquestions(self.task_id), run["brief"].get("cards_before", 0),
                                   len(self.store.cards(self.task_id)))
-            final = pending is not None or budget_ratio(run) >= 0.8
+            final = pending is not None or (collection_ratio(run) if self.allowance else budget_ratio(run)) >= 0.8
             try:
                 await self.between_rounds(round, final=final)
-            except (ResearchDeadline, _CountBudget, ResearchFinished):
+            except (_CountBudget, ResearchFinished):
                 pass
             except (_Halted, asyncio.CancelledError):
                 raise
@@ -999,12 +1131,24 @@ class _Runner:
 
     async def execute(self):
         try:
+            self.check()
             await self._execute()
+        except ResearchDeadline:
+            if not self.owns_task():
+                return
+            await self.tasks.commit_research_report_async(self.task_id, payload=None, prepared=None,
+                expected_lease=getattr(self.deps, "current_lease", None) or self.task.lease_until,
+                deadline=min(self.deadline, time.monotonic()))
+            return
         except _Halted:
             return
         finally:
-            if self.owns_task():
-                self.charge_time()
+            task = self.tasks.get(self.task_id)
+            if (task and (task.status in {"running", "waiting_user", "waiting_approval"}
+                          or self.report_saved and task.status == "done")
+                    and (not self.deps.lease_valid or self.deps.lease_valid())):
+                with suppress(_Halted):
+                    self.charge_time(close=True)
 
     async def _execute(self):
         if self.deps.configure:
@@ -1015,15 +1159,16 @@ class _Runner:
                 return
             if not await self.scope_plan():
                 return
+            self.resolve_allowance()
             if self.run()["stage"] == "research":
                 if self.run()["stop_reason"]:
                     await self.stage("synthesis")
                 else:
                     await self.rounds()
-        except (ResearchDeadline, _CountBudget, ResearchFinished):
+        except (_CollectionDeadline, _CountBudget, ResearchFinished):
             await self.stop("user_finish" if self.run()["user_finish"] else "budget")
-        except _Halted:
-            return
+        except (ResearchDeadline, _Halted):
+            raise
         except Exception as exc:
             self.require_owner()
             self.tasks.append_event(self.task_id, "error", {"error_type": type(exc).__name__})
@@ -1033,18 +1178,39 @@ class _Runner:
             self.report_saved = self.tasks.save_report(self.task_id, {"text": failure, "sources": []}, "failed")
             return
         if self.run()["stage"] == "synthesis" and self.tasks.get(self.task_id).status == "running":
-            self.require_owner()
-            try:
-                report = await write_report(self.task_id, self.store, self.deps)
-            finally:
-                self.require_owner()
-            sources = [dict(id=s["label"], title=s["title"], url=s["url"]) for s in self.store.sources(self.task_id)
-                       if s["status"] == "read" and s["label"]]
+            allowance = self.resolve_allowance()
+            allowance.frozen = True
+            persist_allowance(self.store, self.task_id, allowance)
             self.charge_time()
-            self.report_saved = self.tasks.save_report(self.task_id, dict(text=report, sources=sources), "done")
+            self.report_phase = True
+            self.charge_time()
+            self.report_deadline = min(self.deadline - 30,
+                time.monotonic() + max(0, allowance.seconds - allowance.consumed_seconds - 30))
+
+            async def report_call(role, data, schema):
+                return await self.llm(role, data, schema, lead=True, report=True)
+
+            async def publish(prepared, report):
+                self.check()
+                payload = report.answer_payload(self.run()["stop_reason"])
+                self.report_saved = await self.tasks.commit_research_report_async(self.task_id, payload=payload,
+                    prepared=prepared, expected_lease=getattr(self.deps, "current_lease", None) or self.task.lease_until,
+                    deadline=self.deadline)
+                if not self.report_saved:
+                    if time.monotonic() >= self.deadline:
+                        raise ResearchDeadline
+                    raise _Halted
+
+            try:
+                report = await build_report(task_id=self.task_id, store=self.store,
+                    workspace=self.settings.assistant_workspace, model_policy=allowance.model_policy,
+                    max_sections=allowance.sections, call=report_call, check=self.check,
+                    allowance=allowance, reserve_calls=self.reserve_report_calls, publish=publish)
+            finally:
+                self.require_owner(done=self.report_saved)
             if self.report_saved:
-                await self.stage("done")
-                await self.queue.put(("answer", dict(text=report, sources=sources)))
+                await self.queue.put(("research", dict(type="stage", stage="done")))
+                await self.queue.put(("answer", report.answer_payload(self.run()["stop_reason"])))
 
 
 async def execute_research(task_id, deps):

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 import json
 import math
 from pathlib import Path
 import sqlite3
+import time
 from typing import Any
 import uuid
 
@@ -322,6 +324,56 @@ class TaskStore:
                 connection.execute("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
                                    (status, now, task_id))
             return True
+
+    def commit_research_report(self, task_id, *, payload, prepared, expected_lease, deadline):
+        """Fence publication and durable delivery under the same short write lock.
+
+        Staging/hashing happens before this method. An orphaned immutable revision
+        may be adopted only through this same fresh ownership/deadline fence.
+        """
+        with connect(self.db_path) as connection:
+            # Never let SQLite's default busy wait extend beyond the hard deadline.
+            connection.execute("PRAGMA busy_timeout=0")
+            connection.execute("BEGIN IMMEDIATE")
+            task = _require(connection, task_id)
+            lease = expected_lease() if callable(expected_lease) else expected_lease
+            now = utc_now()
+            if (task.status != "running" or task.lease_until != lease
+                    or lease is not None and datetime.fromisoformat(lease) <= datetime.now(UTC)):
+                return False
+            if time.monotonic() >= deadline:
+                _append_event(connection, task_id, "error", {"error_type": "ResearchDeadline"}, now)
+                _append_event(connection, task_id, "status", {"from": "running", "to": "failed"}, now)
+                connection.execute("UPDATE tasks SET status='failed',updated_at=? WHERE id=?", (now, task_id))
+                connection.execute("UPDATE research_runs SET stage_detail='failed',updated_at=? WHERE task_id=?", (now, task_id))
+                return False
+            if prepared is not None:
+                prepared.publish()
+            if payload is not None:
+                _append_event(connection, task_id, "answer", payload, now)
+            connection.execute("UPDATE tasks SET status='done',updated_at=? WHERE id=?", (now, task_id))
+            connection.execute("UPDATE research_runs SET stage='done',stage_detail=NULL,updated_at=? WHERE task_id=?", (now, task_id))
+            _append_event(connection, task_id, "research", {"type": "stage", "stage": "done"}, now)
+            _append_event(connection, task_id, "status", {"from": "running", "to": "done"}, now)
+            return True
+
+    async def commit_research_report_async(self, task_id, **options):
+        """Wait for the publication lock without blocking heartbeats or stops.
+
+        Each synchronous attempt either acquires immediately or closes its
+        connection. Ownership and the deadline are checked inside the acquired
+        transaction, including after any intervening lease renewal.
+        """
+        while True:
+            try:
+                return self.commit_research_report(task_id, **options)
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                    raise
+                remaining = options["deadline"] - time.monotonic()
+                if remaining <= 0:
+                    return False
+                await asyncio.sleep(min(0.01, remaining))
 
     def claim(self, now: datetime, lease_seconds: int, *, reports: bool = False,
               exclude_ids: tuple[str, ...] = ()) -> list[Task]:

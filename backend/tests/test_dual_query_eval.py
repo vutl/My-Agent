@@ -425,17 +425,23 @@ def test_dev_v21_proposal_has_balanced_shape_but_cannot_be_promoted() -> None:
     _validate_suite_shape(cases, expected=60)
     with pytest.raises(EvaluationContractError, match="not audited"):
         load_cases(suite, require_audited=True)
-    from app.core.config import get_settings
-    from app.db.sqlite import connect
-
-    with connect(get_settings().sqlite_db_path) as connection:
-        resolved = [resolve_case(connection, case) for case in cases]
-    assert len(resolved) == 60
     for case in cases:
         for locator in case.evidence_groups:
             caption = (locator.caption or "").strip()
             if len(caption) >= 24:
                 assert caption.casefold() not in case.standalone_full.casefold()
+
+
+def test_dev_v21_proposal_resolves_against_supplied_catalog(eval_fixture_root) -> None:
+    suite = ROOT / "evals/retrieval_v2/dev-v2.1.proposed.jsonl"
+    cases = load_cases(suite)
+    # This checks corpus identity, unlike the source-independent shape test.
+    # Open the supplied evaluation snapshot read-only; never use runtime data.
+    database = eval_fixture_root / "catalog.sqlite"
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
+        connection.row_factory = sqlite3.Row
+        resolved = [resolve_case(connection, case) for case in cases]
+    assert len(resolved) == 60
 
 
 def test_dev_v21_artifact_proposals_use_caption_backed_human_labels() -> None:
@@ -542,9 +548,9 @@ def test_audited_suite_requires_named_review_attestation(tmp_path) -> None:
         load_cases(suite, require_audited=True)
 
 
-def test_shadow_qrels_require_explicit_open_and_match_questions() -> None:
+def test_shadow_qrels_require_explicit_open_and_match_questions(eval_fixture_root) -> None:
     questions = ROOT / "evals/retrieval_v2/shadow-v2.questions.jsonl"
-    qrels = ROOT / "data/retrieval_eval/private/shadow-v2.qrels.jsonl"
+    qrels = eval_fixture_root / "private/shadow-v2.qrels.jsonl"
     if not questions.is_file() or not qrels.is_file():
         pytest.skip("retrieval-v2 shadow fixtures have not been curated in this checkout")
     with pytest.raises(EvaluationContractError, match="deprecated"):

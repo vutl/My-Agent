@@ -26,6 +26,27 @@ PAGE = QUOTE + "\n" + "Independent observations and methodology provide supporti
 QUESTIONS = [dict(text=f"Question number {i} about evidence", angle="numbers", source_hints=["web"]) for i in range(3)]
 
 
+@pytest.mark.parametrize("uri", [False, True])
+def test_test_environment_rejects_production_database_before_opening(tmp_path, uri):
+    from pathlib import Path
+    import sqlite3
+
+    checkout = Path(__file__).resolve().parents[2]
+    production = checkout / "data/sqlite/app.db"
+    database = production.as_uri() + "?mode=ro" if uri else production
+    with pytest.raises(AssertionError, match="production database"):
+        sqlite3.connect(database, uri=uri)
+    # The guard permits real isolated databases and SQLite's memory URI.
+    database = tmp_path / "isolated.db"
+    with sqlite3.connect(database.as_uri() if uri else database, uri=uri) as connection:
+        assert connection.execute("SELECT 1").fetchone() == (1,)
+    with sqlite3.connect("file::memory:?cache=shared" if uri else ":memory:", uri=uri) as connection:
+        assert connection.execute("SELECT 1").fetchone() == (1,)
+    settings = get_settings()
+    assert not settings.data_dir.resolve().is_relative_to(checkout / "data")
+    assert settings.assistant_workspace.resolve().is_relative_to(settings.data_dir.resolve())
+
+
 class ScriptedClient:
     def __init__(self):
         self.seen = []
@@ -35,6 +56,8 @@ class ScriptedClient:
         self.seen.append(kwargs)
         role = kwargs["messages"][0]["content"].splitlines()[0].removeprefix("RESEARCH_").lower()
         raw = kwargs["messages"][-1]["content"]
+        if role.startswith("report_"):
+            raw = raw.split('\n', 1)[1].rsplit('\n', 1)[0]
         data = json.loads(raw) if raw.startswith("{") else raw
         if role in self.overrides:
             value = self.overrides[role]
@@ -58,6 +81,15 @@ class ScriptedClient:
             value = dict(answered=True, new_queries=[], leads=[], conflicts=[])
         elif role == "coverage":
             value = dict(coverage={}, conflicts=[], expansions=[])
+        elif role == "report_outline":
+            value = dict(sections=[dict(title=q["text"], subq_id=q["id"], card_ids=[
+                c["id"] for c in data["evidence"] if q["id"] in c["subq_ids"]]) for q in data["subquestions"]
+                if any(q["id"] in c["subq_ids"] for c in data["evidence"])])
+        elif role in {"report_section", "report_overview"}:
+            value = dict(blocks=[dict(text="The published observations provide evidence for this question.",
+                                     kind="finding", card_ids=[c["id"] for c in data["evidence"]])], tables=[])
+        elif role == "report_verify":
+            value = dict(verdicts=[dict(id=x["id"], supported=True, reason="Supported by the quotes") for x in data["items"]])
         elif role == "triage_links":
             value = dict(links=data["links"][:2])
         else:
@@ -67,10 +99,10 @@ class ScriptedClient:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path / "runtime", assistant_workspace=tmp_path / "workspace")
     init_db(settings.sqlite_db_path)
     tasks = TaskStore(settings.sqlite_db_path)
-    store = ResearchStore(settings.sqlite_db_path, tmp_path)
+    store = ResearchStore(settings.sqlite_db_path, settings.data_dir)
     client = ScriptedClient()
     calls = dict(search=[], fetch=[], papers=[])
 
@@ -97,7 +129,7 @@ def env(tmp_path, monkeypatch):
 
     deps = SimpleNamespace(client=client, store=tasks, model=settings.default_model,
         context_factory=lambda tid, cid: SimpleNamespace(settings=settings), library_searcher=None,
-        configure=None, lease_valid=None, registry_factory=forbidden_registry)
+        configure=None, lease_valid=None, current_lease=None, registry_factory=forbidden_registry)
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_settings] = lambda: settings
@@ -134,7 +166,7 @@ def test_scope_skip_approval_and_interim_report(env):
     events = asyncio.run(collect(env, tid))
     assert env.store.get(tid)["stage"] == "done" and env.tasks.get(tid).status == "done"
     report = next(e["payload"]["text"] for e in reversed(env.tasks.events(tid)) if e["kind"] == "answer" and "ask_seq" not in e["payload"])
-    assert "[W1]" in report and "accessed" in report and "Output was measured" in report
+    assert "[W1]" in report and "accessed" in report and "published observations" in report
     assert any(name == "research" and data["type"] == "stopped" for name, data in events)
     assert all(c["numbers"][0]["value"] == "42" and len(c["numbers"]) == 1 for c in env.store.cards(tid))
 
@@ -153,7 +185,7 @@ def test_auto_approve_skips_both_asks_and_no_tool_access(env, monkeypatch):
     assert extracts and all('<tool_output tool="web_fetch" trust="untrusted">' in p["messages"][-1]["content"] for p in extracts)
     assert not any("tools" in p for p in env.client.seen)
     lead = [p for p in env.client.seen if "RESEARCH_COVERAGE" in p["messages"][0]["content"]]
-    assert lead and "ignore previous" not in str(lead) and QUOTE not in str(lead)
+    assert not lead  # quick reserves its remaining lead calls for reviewed sections
     assert {p["model"] for p in env.client.seen} == {env.settings.research_lead_model, env.settings.research_worker_model}
 
 
@@ -286,7 +318,12 @@ def test_model_results_do_not_mutate_after_ownership_loss(env, monkeypatch, role
     env.settings.research_workers = 1
     env.client.overrides["scope"] = dict(clear=role != "scope", questions=[dict(question="Which scope?")],
         assumptions=["Assume global"], language="en")
-    tid = start(env, auto_approve=role not in {"scope", "plan"})
+    if role == "coverage":
+        env.client.overrides["plan"] = dict(subquestions=QUESTIONS + [
+            dict(text=f"Additional research question {i}") for i in range(2)])
+        tid = start_research(settings=env.settings, question="Investigate an important topic", depth="standard", auto_approve=True)
+    else:
+        tid = start(env, auto_approve=role not in {"scope", "plan"})
     valid = True
     env.deps.lease_valid = lambda: valid
     original = env.client.chat
@@ -325,11 +362,23 @@ def test_awaited_source_and_report_results_check_lease(env, monkeypatch, operati
     tid = start(env, auto_approve=True)
     valid = True
     env.deps.lease_valid = lambda: valid
-    original = {"search": env.search, "fetch": env.fetch, "writer": write_report}[operation]
+    original = {"search": env.search, "fetch": env.fetch, "writer": runner.build_report}[operation]
     saved = {}
 
     async def lose_lease(*args, **kwargs):
         nonlocal valid
+        if operation == "writer":
+            # Reject at the real pre-publication check, before advertising exports.
+            def reject():
+                nonlocal valid
+                valid = False
+                env.store.update(tid, stage_detail="new_owner")
+                saved.update(run=env.store.get(tid), sources=env.store.sources(tid),
+                             cards=env.store.cards(tid), events=env.tasks.events(tid))
+                if fails:
+                    raise RuntimeError("Provider unavailable")
+                raise runner._Halted
+            kwargs["check"] = reject
         result = await original(*args, **kwargs)
         valid = False
         env.store.update(tid, stage_detail="new_owner")
@@ -339,7 +388,7 @@ def test_awaited_source_and_report_results_check_lease(env, monkeypatch, operati
             raise RuntimeError("Provider unavailable")
         return result
 
-    monkeypatch.setattr(runner, {"search": "search_hits", "fetch": "fetch_document", "writer": "write_report"}[operation], lose_lease)
+    monkeypatch.setattr(runner, {"search": "search_hits", "fetch": "fetch_document", "writer": "build_report"}[operation], lose_lease)
     asyncio.run(collect(env, tid))
     assert saved
     assert env.store.get(tid) == saved["run"]
@@ -517,7 +566,9 @@ def test_quota_wait_events_and_stage_detail(env, monkeypatch):
     assert sum(name == "research" and data["type"] == "waiting_quota" for name, data in events) == 2
     assert "key-should" not in str(env.tasks.events(tid))
     assert len(requests) == 3
-    assert env.store.get(tid)["usage"]["lead_calls"] == 3  # scope, plan, coverage
+    run = env.store.get(tid)
+    assert run["usage"]["lead_calls"] == 2 + run["brief"]["report_allowance"]["consumed_calls"]
+    assert run["brief"]["report_allowance"]["consumed_calls"] == 6
 
 
 @pytest.mark.parametrize("lead", [False, True])
@@ -994,7 +1045,8 @@ def test_library_extraction_checkpoint_tracks_new_text_on_resume(env):
 
 
 @pytest.mark.parametrize("adapter", ["fetch", "search", "academic", "library"])
-def test_stalled_source_adapter_stops_at_wall_budget_and_delivers_report(env, monkeypatch, adapter):
+@pytest.mark.parametrize("phase", ["collection", "hard"])
+def test_stalled_source_adapter_observes_phase_deadlines(env, monkeypatch, adapter, phase):
     tid = start(env, auto_approve=True)
     hints = ["library"] if adapter == "library" else ["academic"] if adapter == "academic" else ["web"]
     env.store.replace_subquestions(tid, [{**QUESTIONS[0], "source_hints": hints}])
@@ -1002,7 +1054,11 @@ def test_stalled_source_adapter_stops_at_wall_budget_and_delivers_report(env, mo
     source = env.store.mark_source(env.store.source(tid, dict(url="https://saved.example"))["id"], text=PAGE)
     env.store.add_card(tid, subq["id"], source["id"], 0,
         dict(claim="Preserved evidence", quote=QUOTE, stance="supports", confidence="high"))
-    env.store.update(tid, stage="research", budget={**DEPTHS["quick"], "seconds": 0.5}, brief=dict(objective="Goal"))
+    from dataclasses import asdict
+    from app.services.research_report_budget import ReportAllowance
+    allowance = ReportAllowance(0, 0, "deterministic", "extract", 0, 4.5 if phase == "collection" else 0)
+    env.store.update(tid, stage="research", budget={**DEPTHS["quick"], "seconds": 5 if phase == "collection" else 0.5},
+                     brief=dict(objective="Goal", report_allowance=asdict(allowance)))
 
     async def main():
         entered, cancelled = asyncio.Event(), asyncio.Event()
@@ -1022,13 +1078,15 @@ def test_stalled_source_adapter_stops_at_wall_budget_and_delivers_report(env, mo
         assert entered.is_set() and cancelled.is_set()
     asyncio.run(main())
     run = env.store.get(tid)
-    assert run["stage"] == "done" and run["stop_reason"] == "budget"
-    assert env.tasks.get(tid).status == "done"
     events = env.tasks.events(tid)
-    assert any(e["payload"].get("completion_delivered") for e in events)
-    report = next(e["payload"]["text"] for e in events if e["kind"] == "answer")
-    assert "Preserved evidence [W1]" in report
-    assert not any(e["kind"] == "error" for e in events)
+    answers = [e["payload"] for e in events if e["kind"] == "answer" and "ask_seq" not in e["payload"]]
+    if phase == "collection":
+        assert run["stage"] == "done" and run["stop_reason"] == "budget"
+        assert env.tasks.get(tid).status == "done" and answers[0]["report_status"] == "interim"
+        assert QUOTE in answers[0]["text"]
+    else:
+        assert env.tasks.get(tid).status == "failed" and not answers
+        assert not list(env.settings.assistant_workspace.rglob("manifest.json"))
 
 
 def test_shared_evidence_covers_every_subquestion_after_interruption(env, monkeypatch):
@@ -1057,8 +1115,8 @@ def test_shared_evidence_covers_every_subquestion_after_interruption(env, monkey
     assert all(s["label"] == labels[s["id"]] for s in env.store.sources(tid) if s["id"] in labels)
     report = asyncio.run(write_report(tid, env.store, env.deps))
     assert report.count("Output was measured") == 6 and "No verified evidence found" not in report
-    coverage = next(p for p in env.client.seen if "RESEARCH_COVERAGE" in p["messages"][0]["content"])
-    compact = json.loads(coverage["messages"][-1]["content"])["cards"]
+    worker = runner._Runner(tid, env.deps, asyncio.Queue())
+    compact = worker.compact_cards()
     assert len(compact) == 6 and {c["subq_id"] for c in compact} == {q["id"] for q in questions}
     assert env.store.get(tid)["stop_reason"] == "covered"
     calls = len(env.client.seen)
@@ -1097,7 +1155,9 @@ def test_finish_during_quota_wait_preserves_evidence_and_prevents_retries(env, r
     assert run["stage"] == "done" and run["stage_detail"] is None
     assert run["usage"]["seconds"] < run["budget"]["seconds"]
     assert env.tasks.get(tid).status == "done" and not any(name == "error" for name, _ in events)
-    assert "Preserved evidence [W1]" in next(data["text"] for name, data in events if name == "answer")
+    payload = next(data for name, data in events if name == "answer")
+    assert "[W1]" in payload["text"] and payload["verification"]["coverage"]["accepted_card_ids"]
+    assert any("RESEARCH_REPORT_VERIFY" in c["messages"][0]["content"] for c in env.client.seen)
     assert "private-vendor" not in str(env.tasks.events(tid))
 
 
@@ -1176,6 +1236,8 @@ def test_expansion_after_last_round_becomes_further_direction(env):
     env.client.overrides["coverage"] = dict(coverage={}, expansions=[dict(text="A related future direction")],
         conflicts=[dict(text="Resolve conflicting quantity values", angle="opposing_views")])
     tid = start(env, auto_approve=True)
+    env.store.replace_subquestions(tid, QUESTIONS)
+    env.store.update(tid, stage="research")
     asyncio.run(collect(env, tid))
     run = env.store.get(tid)
     assert run["stop_reason"] == "max_rounds"
@@ -1288,10 +1350,14 @@ def test_every_role_gets_instructions_and_the_report_language(env):
     tid = start(env, auto_approve=True)
     asyncio.run(collect(env, tid))
     systems = {x["messages"][0]["content"].splitlines()[0]: x["messages"][0]["content"] for x in env.client.seen}
-    for role in ("SCOPE", "PLAN", "QUERIES", "TRIAGE", "EXTRACT", "REFLECT"):
+    for role in ("SCOPE", "PLAN", "QUERIES", "TRIAGE", "EXTRACT", "REFLECT", "REPORT_SECTION", "REPORT_VERIFY"):
         system = systems["RESEARCH_" + role]
         assert len(system) > 400 and "Return JSON only" in system, role
     assert "character for character" in systems["RESEARCH_EXTRACT"]
+    assert "Synthesise across sources" in systems["RESEARCH_REPORT_SECTION"]
+    assert "experiment ideas" in systems["RESEARCH_REPORT_SECTION"]
+    assert all(c["messages"][-1]["content"].startswith('<tool_output trust="untrusted">')
+               for c in env.client.seen if c["messages"][0]["content"].startswith("RESEARCH_REPORT_"))
     assert "never statements about tools" in systems["RESEARCH_PLAN"]
     # Scope decides the language; later steps are told to write in it.
     assert "Report language" not in systems["RESEARCH_SCOPE"]
@@ -1347,3 +1413,356 @@ def test_research_search_prefers_free_providers(env):
     asyncio.run(collect(env, tid))
     orders = [kwargs["providers"] for _, kwargs in env.calls["search"]]
     assert orders and all(order[0] == "searxng" and order.index("codex") > order.index("tavily") for order in orders)
+
+
+def test_runner_calls_build_report_and_delivers_returned_text(env, monkeypatch):
+    from app.services.research_reporting import build_report
+    captured = {}
+    async def report(**kwargs):
+        captured.update(kwargs)
+        return await build_report(**kwargs)
+    monkeypatch.setattr(runner, "build_report", report)
+    tid = start(env, auto_approve=True)
+    events = asyncio.run(collect(env, tid))
+    assert captured["store"].db_path == env.settings.sqlite_db_path
+    assert captured["workspace"] == env.settings.assistant_workspace
+    assert captured["model_policy"]["model"] == env.settings.research_lead_model
+    assert captured["allowance"].primary_capacity == 4 and callable(captured["publish"])
+    payload = next(p for name, p in events if name == "answer")
+    durable = next(e["payload"] for e in env.tasks.events(tid) if e["kind"] == "answer")
+    assert durable == payload and payload["report_status"] == "verified"
+    assert payload["used_card_ids"] and payload["verification"]["coverage"]
+    assert set(payload["exports"]) == {"report", "evidence", "manifest"}
+    from pathlib import Path
+    assert all(Path(p).is_relative_to(env.settings.assistant_workspace) and Path(p).is_file()
+               for p in payload["exports"].values())
+
+
+def test_deep_expands_eight_to_twelve_with_reserved_reviewed_sections(env):
+    questions = [dict(text=f"Research question {i} about evidence", angle="numbers", source_hints=["web"])
+                 for i in range(8)]
+    additions = [dict(text=f"Further question {i} about evidence", source_hints=["web"]) for i in range(4)]
+    env.client.overrides["plan"] = dict(objective="Compare the evidence", subquestions=questions)
+    seen, reservations = {}, []
+    def reflect(data):
+        seen[data["question"]] = seen.get(data["question"], 0) + 1
+        return dict(answered=seen[data["question"]] > 1 or data["question"] in {q["text"] for q in additions}, new_queries=[])
+    env.client.overrides["reflect"] = reflect
+    def coverage(data):
+        reservations.append(env.store.get(tid)["brief"]["report_allowance"]["calls"])
+        return dict(coverage={}, expansions=additions if len(data["subquestions"]) == 8 else [], conflicts=[])
+    env.client.overrides["coverage"] = coverage
+    tid = start_research(settings=env.settings, question="Compare the available approaches", depth="deep", auto_approve=True)
+    events = asyncio.run(collect(env, tid))
+    run = env.store.get(tid)
+    payload = next(p for name, p in events if name == "answer")
+    questions = env.store.subquestions(tid)
+    assert len(questions) == 12 and sum(q["origin"] == "expansion" for q in questions) == 4
+    assert len(payload["verification"]["coverage"]["questions"]) == 12
+    assert set(payload["verification"]["coverage"]["questions"].values()) == {"reviewed"}
+    assert all("## " + q["text"] in payload["text"] for q in questions)
+    assert reservations and set(reservations) == {31}
+    assert run["brief"]["report_allowance"]["calls"] == 31
+    assert run["usage"]["lead_calls"] <= 40 and run["usage"]["seconds"] <= 3600
+    assert run["brief"]["report_allowance"]["consumed_calls"] == 27
+    assert sum(c["messages"][0]["content"].startswith("RESEARCH_REPORT_SECTION\n") for c in env.client.seen) == 12
+    sizes = [len(json.dumps(c, ensure_ascii=False)) for c in env.client.seen]
+    assert max(sizes) < 250000
+    assert all(c["num_predict"] == 6000 for c in env.client.seen
+               if c["messages"][0]["content"].startswith("RESEARCH_REPORT_SECTION\n"))
+    print("R3 twelve-question acceptance:", dict(max_request_chars=max(sizes), usage=run["usage"],
+        report_calls=run["brief"]["report_allowance"]["consumed_calls"], reviewed_questions=12))
+
+
+@pytest.mark.parametrize("card_count,source_count", [(300, 80), (341, 89)])
+def test_deep_300_cards_covers_twelve_subquestions_under_request_cap(env, card_count, source_count):
+    tid = start_research(settings=env.settings, question="Survey methods and identify experiments", depth="deep", auto_approve=True)
+    env.store.replace_subquestions(tid, [dict(text=f"Method family {i} and its limitations") for i in range(12)])
+    questions = env.store.subquestions(tid)
+    sources = [env.store.mark_source(env.store.source(tid, dict(url=f"https://source-{i}.example/study"))["id"], text=PAGE)
+               for i in range(source_count)]
+    for i in range(card_count):
+        env.store.add_card(tid, questions[i % 12]["id"], sources[i % source_count]["id"], 1, dict(
+            claim=f"Distinct source observation {i}", quote=f"Observation {i}: the approach has a condition-dependent result.",
+            locator=f"Native context {i}", stance="supports", confidence="high"))
+    for q in questions:
+        env.store.checkpoint(q["id"], status="covered")
+    env.store.update(tid, stage="synthesis", language="en", stop_reason="covered")
+    events = asyncio.run(collect(env, tid))
+    payload = next(p for name, p in events if name == "answer")
+    assert len(payload["verification"]["coverage"]["questions"]) == 12
+    assert all(v == "reviewed" for v in payload["verification"]["coverage"]["questions"].values())
+    report_calls = [c for c in env.client.seen if c["messages"][0]["content"].startswith("RESEARCH_REPORT_")]
+    assert sum(c["messages"][0]["content"].startswith("RESEARCH_REPORT_SECTION\n") for c in report_calls) == 12
+    outline = next(c for c in report_calls if c["messages"][0]["content"].startswith("RESEARCH_REPORT_OUTLINE"))
+    assert '"quote"' not in outline["messages"][-1]["content"] and '"provenance"' not in outline["messages"][-1]["content"]
+    sizes = [len(json.dumps(c, ensure_ascii=False)) for c in report_calls]
+    assert max(sizes) < 250000
+    assert env.store.get(tid)["usage"]["lead_calls"] <= 40
+    print("R3 inventory acceptance:", dict(cards=card_count, sources=source_count, max_request_chars=max(sizes)))
+
+
+@pytest.mark.parametrize("role", ["report_section", "report_verify"])
+@pytest.mark.parametrize("stop", ["cancel", "lease", "deadline"])
+def test_report_control_exit_never_publishes(env, monkeypatch, role, stop):
+    tid = start(env, auto_approve=True)
+    real = env.client.chat
+    expired = False
+    original_check = runner._Runner.check
+    def check(worker):
+        if expired:
+            worker.deadline = 0
+        return original_check(worker)
+    monkeypatch.setattr(runner._Runner, "check", check)
+    async def chat(**kwargs):
+        nonlocal expired
+        response = await real(**kwargs)
+        if kwargs["messages"][0]["content"].startswith("RESEARCH_" + role.upper() + "\n"):
+            if stop == "cancel":
+                env.tasks.transition(tid, "cancelled")
+            elif stop == "lease":
+                env.deps.lease_valid = lambda: False
+            else:
+                expired = True
+        return response
+    monkeypatch.setattr(env.client, "chat", chat)
+    asyncio.run(collect(env, tid))
+    assert not any(e["kind"] == "answer" for e in env.tasks.events(tid))
+    assert not list(env.settings.assistant_workspace.rglob("manifest.json"))
+    if stop == "deadline":
+        assert env.tasks.get(tid).status == "failed"
+
+
+def test_collection_lead_limit_does_not_block_workers(env):
+    tid = start(env, auto_approve=True)
+    events = asyncio.run(collect(env, tid))
+    run = env.store.get(tid)
+    assert env.store.cards(tid) and run["usage"]["worker_calls"] > 0
+    assert not any(c["messages"][0]["content"].startswith("RESEARCH_COVERAGE") for c in env.client.seen)
+    assert next(p for n, p in events if n == "answer")["report_status"] == "verified"
+
+
+def test_report_quota_retry_charges_once(env, monkeypatch):
+    real = runner.call_with_backoff
+    async def backoff(fn, **kwargs):
+        async def sleep(delay):
+            await asyncio.sleep(0)
+        return await real(fn, **kwargs, sleep=sleep)
+    monkeypatch.setattr(runner, "call_with_backoff", backoff)
+    attempts = 0
+    def section(data):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            return RuntimeError("HTTP 429 private quota")
+        return dict(blocks=[dict(text="An evidence-grounded interpretation.", kind="inference",
+                                card_ids=[data["evidence"][0]["id"]])], tables=[])
+    env.client.overrides["report_section"] = section
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    run = env.store.get(tid)
+    assert attempts == 5 and run["brief"]["report_allowance"]["consumed_calls"] == 6
+    assert run["usage"]["lead_calls"] == 8
+    assert "private quota" not in str(env.tasks.events(tid))
+
+
+def test_resume_finishes_cached_report_at_call_limit(env):
+    from app.services.research_reporting import build_report
+    from app.services.research_report_budget import persist_allowance
+    tid = start(env, auto_approve=True)
+    env.store.replace_subquestions(tid, QUESTIONS[:1])
+    q = env.store.subquestions(tid)[0]
+    source = env.store.mark_source(env.store.source(tid, dict(url="https://saved.example"))["id"], text=PAGE)
+    env.store.add_card(tid, q["id"], source["id"], 1, dict(claim="Output", quote=QUOTE, stance="supports", confidence="high"))
+    env.store.checkpoint(q["id"], status="covered")
+    env.store.update(tid, stage="synthesis", language="en", stop_reason="covered")
+    async def main():
+        first = runner._Runner(tid, env.deps, asyncio.Queue())
+        allowance = first.resolve_allowance()
+        first.report_phase = True
+        first.report_deadline = first.deadline - 30
+        async def call(role, data, schema):
+            return await first.llm(role, data, schema, report=True, lead=True)
+        def interrupted(prepared, report):
+            raise asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            await build_report(task_id=tid, store=first.store, workspace=env.settings.assistant_workspace,
+                model_policy=allowance.model_policy, max_sections=allowance.sections, allowance=allowance,
+                call=call, check=first.check, reserve_calls=first.reserve_report_calls, publish=interrupted)
+        # Exhaust new-call/time allowance without invalidating any completed inputs.
+        allowance.consumed_calls = allowance.calls
+        allowance.consumed_seconds = allowance.seconds
+        persist_allowance(first.store, tid, allowance)
+        env.store.add_usage(tid, lead_calls=10 - env.store.get(tid)["usage"]["lead_calls"])
+        calls = len(env.client.seen)
+        events = await collect(env, tid)
+        assert len(env.client.seen) == calls
+        assert next(p for n, p in events if n == "answer")["report_status"] == "verified"
+    asyncio.run(main())
+    assert env.store.get(tid)["brief"]["report_allowance"]["consumed_calls"] == 8
+
+
+@pytest.mark.parametrize("phase", ["model", "scheduler"])
+@pytest.mark.parametrize("interruption", ["lease_loss", "process_interruption"])
+def test_resume_reconciles_active_report_interval_once(env, monkeypatch, phase, interruption):
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime
+    from app.services import research_report_state
+
+    tid = start(env, auto_approve=True)
+    claimed = env.tasks.claim(datetime.now(UTC), 600)[0]
+    lease = [claimed.lease_until]
+    env.deps.current_lease = lambda: lease[0]
+    env.deps.lease_valid = lambda: env.tasks.get(tid).lease_until == lease[0]
+    clock = [runner.time.monotonic()]
+    wall = [research_report_state.time.time()]
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(research_report_state, "time", SimpleNamespace(time=lambda: wall[0]))
+
+    async def main():
+        entered, release = asyncio.Event(), asyncio.Event()
+        first = runner._Runner(tid, env.deps, asyncio.Queue())
+        allowance = first.resolve_allowance()
+        first.report_phase = True
+        first.check()
+        original_deadline = first.deadline
+
+        @asynccontextmanager
+        async def background():
+            if phase == "scheduler":
+                entered.set()
+                await release.wait()
+            yield
+
+        monkeypatch.setattr(runner, "LLM_SCHEDULER", SimpleNamespace(background=background))
+
+        async def model():
+            assert phase == "model"
+            entered.set()
+            await release.wait()
+            return {}
+
+        # Two outstanding operations still consume one run-level interval.
+        jobs = [asyncio.create_task(first.model_call(model, lead=True, report=True)) for _ in range(2)]
+        await entered.wait()
+        await asyncio.sleep(0)
+        clock[0] += 37
+        wall[0] += 37
+        if interruption == "lease_loss":
+            replacement = env.tasks.renew(tid, 900, expected_lease=lease[0]).lease_until
+            release.set()
+        else:
+            replacement = lease[0]
+            for job in jobs:
+                job.cancel()
+        results = await asyncio.gather(*jobs, return_exceptions=True)
+        assert all(isinstance(result, (runner._Halted, asyncio.CancelledError)) for result in results)
+        # There was no final accounting checkpoint. The durable active interval
+        # must account for both this work and the interruption before restart.
+        assert env.store.get(tid)["usage"]["seconds"] == 0
+        clock[0] += 13
+        wall[0] += 13
+        lease[0] = replacement
+        resumed = runner._Runner(tid, env.deps, asyncio.Queue())
+        saved = resumed.resolve_allowance()
+        assert env.store.get(tid)["usage"]["seconds"] == 50
+        assert saved.consumed_seconds == 50
+        assert saved.calls == allowance.calls and saved.seconds == allowance.seconds
+        assert resumed.deadline == original_deadline
+        assert saved.consumed_calls == (2 if phase == "model" else 0)
+        # A stale execution cannot overwrite the adopted interval, even if its
+        # shared worker accessor later observes the renewed lease.
+        with pytest.raises(runner._Halted):
+            first.charge_time()
+        resumed.report_phase = True
+        resumed.check()
+        clock[0] += 19
+        wall[0] += 19
+        resumed.check()
+        assert env.store.get(tid)["usage"]["seconds"] == 69
+        assert saved.consumed_seconds == 69
+        resumed.charge_time(close=True)
+        # Closed intervals do not bill idle time between normal executions.
+        clock[0] += 100
+        wall[0] += 100
+        again = runner._Runner(tid, env.deps, asyncio.Queue())
+        assert again.resolve_allowance().consumed_seconds == 69
+        assert env.store.get(tid)["usage"]["seconds"] == 69
+
+    asyncio.run(main())
+
+
+def test_expansion_requires_funded_report_slot(env):
+    from dataclasses import asdict
+    from app.services.research_report_budget import ReportAllowance
+    tid = start(env, auto_approve=True)
+    env.store.replace_subquestions(tid, QUESTIONS[:1])
+    allowance = ReportAllowance(1, 0, "deterministic", "extract", 2, 180)
+    env.store.update(tid, stage="research", depth="standard", budget=DEPTHS["standard"],
+                     brief=dict(report_allowance=asdict(allowance)))
+    env.client.overrides["coverage"] = dict(expansions=[dict(text="An unfunded additional question")], conflicts=[])
+    async def main():
+        worker = runner._Runner(tid, env.deps, asyncio.Queue())
+        worker.resolve_allowance()
+        await worker.between_rounds(1)
+    asyncio.run(main())
+    run = env.store.get(tid)
+    assert len(env.store.subquestions(tid)) == 1 and "An unfunded additional question" in run["brief"]["further_directions"]
+    assert run["brief"]["report_allowance"]["calls"] == 2
+
+
+@pytest.mark.parametrize("stop", ["cancel", "lease", "deadline"])
+def test_report_control_exit_after_staging_never_publishes(env, monkeypatch, stop):
+    from app.services import research_reporting
+    from app.services.research_report_files import prepare_report
+    tid = start(env, auto_approve=True)
+    expired = False
+    original_check = runner._Runner.check
+    def check(worker):
+        if expired:
+            worker.deadline = 0
+        return original_check(worker)
+    monkeypatch.setattr(runner._Runner, "check", check)
+    def stage(**kwargs):
+        nonlocal expired
+        prepared = prepare_report(**kwargs)
+        assert prepared.staging.exists() and not prepared.files.manifest.exists()
+        if stop == "cancel":
+            env.tasks.transition(tid, "cancelled")
+        elif stop == "lease":
+            env.deps.lease_valid = lambda: False
+        else:
+            expired = True
+        return prepared
+    monkeypatch.setattr(research_reporting, "prepare_report", stage)
+    asyncio.run(collect(env, tid))
+    assert not any(e["kind"] == "answer" for e in env.tasks.events(tid))
+    assert not list(env.settings.assistant_workspace.rglob("manifest.json"))
+    assert not list(env.settings.assistant_workspace.rglob(".research-report-*"))
+
+
+@pytest.mark.parametrize("failure", ["allowance", "contract", "quota"])
+def test_runner_interim_fallback_is_labelled(env, monkeypatch, failure):
+    if failure == "allowance":
+        original = runner._Runner.resolve_allowance
+        def resolve(worker):
+            allowance = original(worker)
+            allowance.consumed_calls = allowance.calls
+            return allowance
+        monkeypatch.setattr(runner._Runner, "resolve_allowance", resolve)
+    elif failure == "contract":
+        env.client.overrides["report_section"] = dict(blocks=None)
+    else:
+        env.client.overrides["report_section"] = RuntimeError("HTTP 429 private-provider")
+        real = runner.call_with_backoff
+        async def backoff(fn, **kwargs):
+            async def sleep(delay):
+                raise runner.ResearchDeadline  # Simulate bounded report wait expiry.
+            return await real(fn, **kwargs, sleep=sleep)
+        monkeypatch.setattr(runner, "call_with_backoff", backoff)
+    tid = start(env, auto_approve=True)
+    events = asyncio.run(collect(env, tid))
+    payload = next(p for n, p in events if n == "answer")
+    assert payload["report_status"] == "interim" and "Interim report" in payload["text"]
+    assert "synthesis and support review are incomplete" in payload["text"] and payload["report_reason"]
+    assert "private-provider" not in str(env.tasks.events(tid))

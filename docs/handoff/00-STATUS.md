@@ -1,4 +1,54 @@
-# 00 — Status snapshot (updated 2026-11-14)
+# 00 — Status snapshot (updated 2026-11-18)
+
+## 2026-11-18 — Reproducible offline full-suite environment
+
+- Removed the session fixture's installed-library snapshot. Tests disable dotenv
+  before app imports and isolate both runtime storage and assistant workspace;
+  the database guard also rejects encoded SQLite production-file URIs.
+- Catalog/focus and evaluator contracts use authored temporary fixtures. HTTP
+  audit, redirect and SSE tests run their actual handlers through an in-process
+  HTTPX transport, without sandbox-denied loopback binds.
+- Full backend: **2789 passed, 0 failed, 0 errors, 13 skipped** (322.50 s).
+  Ten frozen external-data checks require `--eval-fixture-root`; three existing
+  nested Seatbelt tests remain skipped. This is an offline suite pass, not a
+  claim that the external release checks or independent quality gates ran.
+- R3 measurement gate: **8 passed** (12.98 s); twelve reviewed primary sections,
+  31/40 lead calls (27 report), 7.07 s recorded execution; complete requests
+  30,489 / 93,372 / 93,426 chars. Graphify and whitespace checks pass.
+  Count reconciliation and reproduction instructions are in takeover.
+
+## 2026-11-18 — R3 review fixes
+
+- Publication lock retries now yield asynchronously; the short transaction still
+  fences the current lease/deadline and commits the answer/status together.
+- Interim sections use canonical evidence IDs with merged question associations.
+  Malformed outline question identities become labelled interim outcomes, also
+  on checkpoint replay.
+- A lease-fenced durable run interval reconciles interrupted model/scheduler
+  waits before resume deadlines are rebuilt. Concurrent calls count time once;
+  restart downtime is conservatively charged, ordinary user waiting is excluded.
+- Offline acceptance: **660 passed, 0 failed** (139.14 s). Scripted 8→12:
+  twelve reviewed sections, 31/40 lead calls (27 report), 7.53 s;
+  maximum requests 30,489 / 93,372 / 93,426 chars (expansion / 300 / 341 cards).
+- Full suite: **2699 passed, 90 failed, 4 skipped, 2 errors** (274.73 s).
+  Baseline: **2689 passed, the same 90 failures and 2 errors, 4 skipped**
+  (216.73 s); all 92 failure/error IDs match. Missing catalog/evaluation
+  fixtures and sandbox-denied localhost sockets remain outside this packet.
+- Graphify AST refresh passed. No model, production data or service changes.
+
+## 2026-11-18 — R3 runner integration (offline)
+
+- Runner now delivers reviewed `build_report` output and durable verification,
+  exports, cited-card and retained-asset metadata through the scheduled lead model.
+- Persisted 4/8/12-primary reservations protect expansion funding; bounded parallel
+  write/review jobs, contextual overview extracts and all-source appendices are wired.
+- Staging precedes a current-lease/status/deadline publication fence; answer,
+  terminal state and final research event commit together. Finish still synthesises.
+- Scripted 8→12: twelve reviewed sections, 31/40 lead calls (27 report), 100 worker
+  calls, 24 pages, 7.84 s. Complete requests: 30,489 chars; 300/341-card cases:
+  93,372/93,432 chars. focused **650 passed, 0 failed** (150.52 s); full backend **2689 passed, 90 failed, 4 skipped, 2 errors** (227.74 s). Control: **2638 passed, the same 90 failures and 2 errors, 4 skipped**; all 92 failing/error IDs match.
+- No live quality claim or production changes. Public/independent/sealed gates and
+  cleanup's explicit retained-ID consumption remain follow-ups; see takeover.
 
 ## 2026-11-14 — Independent full-text review: five blocking fixes
 

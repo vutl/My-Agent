@@ -13,7 +13,6 @@ from app.services.tool_decision_service import IntentRouterService
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PUBLIC_ROOT = ROOT / "data" / "retrieval_eval" / "public"
 
 
 def _load_script(name: str) -> ModuleType:
@@ -34,15 +33,18 @@ def _jsonl(path: Path) -> list[dict]:
     ]
 
 
-def test_public_downloads_match_pinned_revisions_and_counts() -> None:
+def test_public_downloads_match_pinned_revisions_and_counts(eval_fixture_root, monkeypatch) -> None:
     validator = _load_script("validate_public_eval_datasets")
+    public_root = eval_fixture_root / "public"
+    monkeypatch.setattr(validator, "PUBLIC_ROOT", public_root)
+    monkeypatch.setattr(validator, "MANIFEST_PATH", public_root / "manifest.json")
     report = validator.validate(full=False)
 
     assert report["ok"] is True
     assert report["errors"] == []
     # The manifest is versioned: new corrected releases are additive metadata,
     # so this assertion must follow the manifest rather than hard-code a count.
-    manifest = json.loads((PUBLIC_ROOT / "manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((public_root / "manifest.json").read_text(encoding="utf-8"))
     assert report["sources"] == len(manifest["sources"])
     assert report["counts"] == validator.EXPECTED_COUNTS
 
@@ -194,8 +196,10 @@ def test_answer_quality_merge_excludes_audited_non_frontier_cases(tmp_path: Path
         merger.merge([stale_path, first], ["stale", "keep"])
 
 
-def test_public_catalog_build_is_isolated_and_deterministic(tmp_path: Path) -> None:
+def test_public_catalog_build_is_isolated_and_deterministic(tmp_path: Path, eval_fixture_root) -> None:
     preparer = _load_script("prepare_public_eval_datasets")
+    preparer.PUBLIC_ROOT = eval_fixture_root / "public"
+    preparer.RAW_ROOT = preparer.PUBLIC_ROOT / "raw"
     preparer.PREPARED_ROOT = tmp_path
     summary = preparer.build_catalog()
 
@@ -221,19 +225,41 @@ def test_public_catalog_build_is_isolated_and_deterministic(tmp_path: Path) -> N
     assert all("question_index" in item["source_locator"] for item in spiqa_c)
 
 
-def test_conversation_evaluator_accepts_prepared_public_routing_suite() -> None:
+def test_authored_public_catalog_build_is_isolated_and_deterministic(prepared_public_dataset) -> None:
+    root, summary = prepared_public_dataset
+    catalog_path = root / "prepared/catalog-v1.jsonl"
+    catalog = _jsonl(catalog_path)
+    assert len(catalog) == summary["cases"] == 77
+    assert sum(summary["by_suite"].values()) == len(catalog)
+    assert sum(summary["by_runner_mode"].values()) == len(catalog)
+    assert len({item["case_id"] for item in catalog}) == len(catalog)
+    assert summary["production_corpus_modified"] is False
+    preparer = sys.modules["prepare_public_eval_datasets"]
+    before = catalog_path.read_bytes()
+    assert preparer.build_catalog() == summary
+    assert catalog_path.read_bytes() == before
+    for row in catalog:
+        assert (root / row["source_path"]).is_file()
+    assert summary["by_suite"]["spiqa-test-b"] == 2
+    assert summary["by_suite"]["spiqa-test-c"] == 2
+    assert all("question_index" in row["source_locator"] for row in catalog
+               if row["suite"] in {"spiqa-test-b", "spiqa-test-c"})
+
+
+def test_conversation_evaluator_accepts_prepared_public_routing_suite(prepared_public_dataset) -> None:
+    root, _summary = prepared_public_dataset
     evaluator = _load_script("evaluate_agent_conversations")
     cases = evaluator._load_cases(  # noqa: SLF001 - schema boundary regression
-        PUBLIC_ROOT / "prepared" / "wildbench-routing-v1.jsonl"
+        root / "prepared" / "wildbench-routing-v1.jsonl"
     )
 
     assert len(cases) == 50
     assert cases[0]["turn_index"] == 1
 
 
-def test_public_frontier_document_exclusion_resolves_all_dataset_versions() -> None:
+def test_public_frontier_document_exclusion_resolves_all_dataset_versions(multimodal_library) -> None:
     builder = _load_script("build_public_foundation_frontier")
-    library = _load_script("public_multimodal_eval_lib")
+    library = multimodal_library
     old = library.load_mmlong_cases(version="v1")[0]
     new = library.load_mmlong_cases(version="v2")[0]
     assert builder.previous_documents({old.case_id, new.case_id}, [old, new]) == {old.document_id, new.document_id}
@@ -493,7 +519,8 @@ def test_conversation_evaluator_rejects_antigravity_draft_schema(
         evaluator._load_cases(path)  # noqa: SLF001 - schema boundary regression
 
 
-def test_all_public_wildbench_negatives_reject_unscoped_local_rag() -> None:
+def test_all_public_wildbench_negatives_reject_unscoped_local_rag(prepared_public_dataset) -> None:
+    root, _summary = prepared_public_dataset
     class _AlwaysLocalRouter:
         def __init__(self) -> None:
             self.calls = 0
@@ -515,7 +542,7 @@ def test_all_public_wildbench_negatives_reject_unscoped_local_rag() -> None:
 
     async def evaluate() -> list:
         router = IntentRouterService(client=client, default_model="test")
-        rows = _jsonl(PUBLIC_ROOT / "prepared" / "wildbench-routing-v1.jsonl")
+        rows = _jsonl(root / "prepared" / "wildbench-routing-v1.jsonl")
         return [
             await router.decide(
                 task=row["message"],

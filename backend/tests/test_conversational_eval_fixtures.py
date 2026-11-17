@@ -5,22 +5,21 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-EVAL_DIR = ROOT / "data" / "retrieval_eval"
 
 
-def _load_jsonl(name: str) -> list[dict]:
+def _load_jsonl(root: Path, name: str) -> list[dict]:
     return [
         json.loads(line)
-        for line in (EVAL_DIR / name).read_text(encoding="utf-8").splitlines()
+        for line in (root / name).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
 
 
-def test_conversational_eval_is_frozen_grouped_and_corpus_wide() -> None:
-    dev = _load_jsonl("conversational-dev-v1.jsonl")
-    heldout = _load_jsonl("conversational-heldout-v1.jsonl")
+def test_conversational_eval_is_frozen_grouped_and_corpus_wide(eval_fixture_root) -> None:
+    dev = _load_jsonl(eval_fixture_root, "conversational-dev-v1.jsonl")
+    heldout = _load_jsonl(eval_fixture_root, "conversational-heldout-v1.jsonl")
     manifest = json.loads(
-        (EVAL_DIR / "conversational-heldout-v1.manifest.json").read_text(
+        (eval_fixture_root / "conversational-heldout-v1.manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -46,13 +45,13 @@ def test_conversational_eval_is_frozen_grouped_and_corpus_wide() -> None:
     assert min(mentions.values()) >= 2
 
 
-def test_heldout_manifest_checksums_match_frozen_files() -> None:
+def test_heldout_manifest_checksums_match_frozen_files(eval_fixture_root) -> None:
     manifest = json.loads(
-        (EVAL_DIR / "conversational-heldout-v1.manifest.json").read_text(
+        (eval_fixture_root / "conversational-heldout-v1.manifest.json").read_text(
             encoding="utf-8"
         )
     )
     for filename, expected in manifest["files"].items():
-        payload = (EVAL_DIR / filename).read_bytes()
+        payload = (eval_fixture_root / filename).read_bytes()
         assert hashlib.sha256(payload).hexdigest() == expected["sha256"]
         assert len(payload.decode("utf-8").splitlines()) == expected["turns"]

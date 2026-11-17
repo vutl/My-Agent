@@ -108,8 +108,8 @@ def test_unknown_card_and_incomplete_review_fail_closed():
     assert result.status == "partial" and not result.sections[0]["blocks"]
     model = Model()
     model.missing_verdict = True
-    with pytest.raises(SynthesisContractError, match="Incomplete"):
-        run(model)
+    result = run(model)
+    assert result.status == "partial" and not result.sections[0]["blocks"] and result.rejected
 
 
 @pytest.mark.parametrize("verdicts", [
@@ -230,7 +230,7 @@ def test_outline_assignment_cannot_hide_unmentioned_contradictory_evidence():
 
 
 def test_checkpoint_survives_restart_and_binds_policy(tmp_path):
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, assistant_workspace=tmp_path / "workspace")
     init_db(settings.sqlite_db_path)
     tid = start_research(question="Which pump?", settings=settings)
     first = ReportCheckpoint(settings.sqlite_db_path, tid, "model-and-policy-A")
@@ -246,3 +246,157 @@ def test_prompts_require_conditions_and_do_not_impose_academic_template():
     assert "dataset/split" in INSTRUCTIONS["report_verify"] and "OWNER" in INSTRUCTIONS["report_verify"]
     assert "not a generic academic template" in INSTRUCTIONS["report_outline"]
     assert "Plain prose/cells only" in INSTRUCTIONS["report_section"]
+
+
+def extraction_result(model=None, cards=None):
+    from app.services.research_report_budget import ReportAllowance
+    return asyncio.run(synthesize(question="Compare conditions", language="en", cards=cards or CARDS, sources=SOURCES,
+        max_sections=2, call=model or Model(), checkpoint=MemoryCheckpoint(), check=lambda: None,
+        policy=ReportAllowance(2, 0, "model", "extract", 5, 300)))
+
+
+def heading_model():
+    model = Model()
+    async def contexts(role, data, schema):
+        if role == "report_outline":
+            return dict(sections=[dict(title="Pump A in cold weather", card_ids=["a"]),
+                                  dict(title="Pump B in warm weather", card_ids=["b"])])
+        if role == "report_section":
+            return dict(blocks=[dict(text="Consumption was 42 watts.", kind="finding", card_ids=data["section"]["card_ids"])], tables=[])
+        if role == "report_overview":
+            raise AssertionError("Extraction must not rewrite facts")
+        return await model(role, data, schema)
+    return contexts
+
+
+def render_extraction(result):
+    from app.agents.research_report_render import render
+    return render(run=dict(question="Compare conditions", language="en", stop_reason="covered"), result=result,
+        cards=CARDS, sources=[dict(id=s, label=f"W{i}", **value) for i, (s, value) in enumerate(SOURCES.items(), 1)])[0]
+
+
+def test_extracted_overview_preserves_heading_owner_and_condition():
+    result = extraction_result(heading_model())
+    report = render_extraction(result)
+    summary = report.split("## Coverage and verification limits")[0]
+    assert "### Pump A in cold weather\n" in summary and "### Pump B in warm weather\n" in summary
+    assert len(result.overview) == 2 and all(b["text"] == "Consumption was 42 watts." for b in result.overview)
+
+
+def test_extracts_with_identical_prose_keep_distinct_contexts():
+    result = extraction_result(heading_model())
+    assert result.overview[0]["context_fingerprint"] != result.overview[1]["context_fingerprint"]
+    assert render_extraction(result).count("Consumption was 42 watts.") == 4
+
+
+@pytest.mark.parametrize("alteration", ["missing", "changed", "text", "fingerprint"])
+def test_extraction_omits_missing_or_changed_review_context(alteration):
+    result = extraction_result(heading_model())
+    if alteration == "missing":
+        result.overview[0].pop("section_title")
+    elif alteration == "changed":
+        result.overview[0]["section_title"] = "Different owner"
+    elif alteration == "text":
+        result.overview[0]["text"] = "An unreviewed paragraph."
+    else:
+        result.overview[0]["context_fingerprint"] = "invalid"
+    summary = render_extraction(result).split("## Pump A in cold weather")[0]
+    assert "### Pump A" not in summary and summary.count("Consumption was 42 watts.") == 1
+    assert "unreviewed paragraph" not in summary and "Different owner" not in summary
+
+
+def test_extraction_does_not_detach_table_rows():
+    model = Model()
+    async def tables_only(role, data, schema):
+        result = await model(role, data, schema)
+        if role == "report_section":
+            result["blocks"] = []
+        return result
+    result = extraction_result(tables_only)
+    assert not result.overview and result.sections[0]["tables"]
+    assert any(r["reason"] == "no_eligible_contextual_paragraph" for r in result.rejected)
+
+
+def test_section_selection_is_bounded_diverse_and_assigned():
+    from app.agents.research_synthesis import select_evidence
+    cards = {f"c{i}": dict(id=f"c{i}", source_id=f"s{i % 4}", locator=f"condition {i}", quote="Direct complete quote.",
+                           claim="A direct observation", confidence="high", stance="contradicts" if i == 40 else "supports")
+             for i in range(50)}
+    cards["oversize"] = dict(id="oversize", source_id="s1", quote="X" * 70000)
+    selected, excluded = select_evidence(list(cards), cards, cards)
+    assert len(selected) == 24 and "c40" in selected and len({cards[c]["source_id"] for c in selected}) == 4
+    assert dict(card_id="oversize", reason="oversized_evidence_appendix_only") in excluded
+    assert (selected, excluded) == select_evidence(list(reversed(cards)), cards, cards)
+    assert all(cards[c]["quote"] == "Direct complete quote." for c in selected)
+
+
+def test_overview_uses_only_accepted_text_and_cited_cards():
+    model = Model()
+    async def selective(role, data, schema):
+        if role == "report_outline":
+            return dict(sections=[dict(title="Power", card_ids=["a", "b"])])
+        if role == "report_section":
+            return dict(blocks=[dict(text="Pump A used 42 watts in cold weather.", kind="finding", card_ids=["a"]),
+                                dict(text="Rejected claim.", kind="finding", card_ids=["b"])], tables=[])
+        if role == "report_verify":
+            return dict(verdicts=[dict(id=x["id"], supported=x["text"] != "Rejected claim.", reason="Checked") for x in data["items"]])
+        assert role == "report_overview"
+        assert [c["id"] for c in data["evidence"]] == ["a"]
+        assert "Rejected claim" not in str(data["sections"])
+        return dict(blocks=[dict(text="A condition-specific measurement.", kind="inference", card_ids=["a"])], tables=[])
+    result = run(selective)
+    assert result.sections[0]["blocks"] and result.status == "partial"
+
+
+def test_concurrent_sections_preserve_order_and_join_on_stop():
+    async def main():
+        active, peak, stopped = 0, 0, []
+        async def model(role, data, schema):
+            nonlocal active, peak
+            if role == "report_outline":
+                return dict(sections=[dict(title=title, card_ids=[identity]) for title, identity in [("First", "a"), ("Second", "b")]])
+            if role == "report_section":
+                active += 1
+                peak = max(peak, active)
+                try:
+                    if data["section"]["title"] == "Second":
+                        await asyncio.sleep(0.01)
+                        raise asyncio.CancelledError
+                    await asyncio.Event().wait()
+                finally:
+                    active -= 1
+                    stopped.append(data["section"]["title"])
+            raise AssertionError(role)
+        with pytest.raises(asyncio.CancelledError):
+            await synthesize(question="Compare", language="en", cards=CARDS, sources=SOURCES, max_sections=2,
+                call=model, checkpoint=MemoryCheckpoint(), check=lambda: None)
+        assert peak == 2 and active == 0 and set(stopped) == {"First", "Second"}
+    asyncio.run(main())
+
+
+def test_primary_sections_precede_optional_comparisons():
+    from app.services.research_report_budget import ReportAllowance
+    order = []
+    async def model(role, data, schema):
+        if role == "report_outline":
+            return dict(sections=[dict(title="Optional comparison", card_ids=["a", "b"]),
+                dict(title="First question", subq_id="q1", card_ids=["a"]),
+                dict(title="Second question", subq_id="q2", card_ids=["b"])])
+        if role == "report_section":
+            title = data["section"]["title"]
+            if title == "First question":
+                await asyncio.sleep(0.01)
+            order.append(title)
+            return dict(blocks=[dict(text="A supported observation.", kind="finding", card_ids=data["section"]["card_ids"])], tables=[])
+        if role == "report_verify":
+            order.append("review:" + data["items"][0]["section_title"])
+            return dict(verdicts=[dict(id=x["id"], supported=True, reason="Supported") for x in data["items"]])
+        raise AssertionError(role)
+    cards = [{**CARDS[0], "subq_ids": ["q1"]}, {**CARDS[1], "subq_ids": ["q2"]}]
+    result = asyncio.run(synthesize(question="Compare", language="en", cards=cards, sources=SOURCES, max_sections=3,
+        subquestions=[dict(id="q1", text="First question"), dict(id="q2", text="Second question")],
+        policy=ReportAllowance(2, 1, "model", "extract", 7, 330), call=model,
+        checkpoint=MemoryCheckpoint(), check=lambda: None))
+    assert [s["title"] for s in result.sections] == ["First question", "Second question", "Optional comparison"]
+    assert order.index("Optional comparison") > order.index("review:First question")
+    assert order.index("Optional comparison") > order.index("review:Second question")
