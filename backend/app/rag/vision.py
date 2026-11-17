@@ -16,14 +16,14 @@ _DEADLINE_ATTEMPTS = 2
 
 
 def _post_with_deadline(
-    url: str, *, json_body: dict, timeout_seconds: float, headers: dict | None = None,
+    url: str, *, json_body: dict, timeout_seconds: float, headers: dict | None = None, attempts: int = _DEADLINE_ATTEMPTS,
 ) -> httpx.Response:
     """POST with a wall-clock deadline. httpx's read timeout restarts on every
     byte, so a gateway that keeps a connection alive without answering would
     hold an ingest forever; past the deadline the call is retried once, then
     reported as a vision failure (the figure is kept without a summary)."""
     last: Exception | None = None
-    for _attempt in range(_DEADLINE_ATTEMPTS):
+    for _attempt in range(attempts):
         executor = ThreadPoolExecutor(max_workers=1)
 
         def call() -> httpx.Response:
@@ -39,7 +39,7 @@ def _post_with_deadline(
             last = exc
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
-    raise httpx.ReadTimeout(f"no response within {timeout_seconds + 15:.0f}s (x{_DEADLINE_ATTEMPTS})") from last
+    raise httpx.ReadTimeout(f"no response within {timeout_seconds + 15:.0f}s (x{attempts})") from last
 
 
 class VisionSummaryError(RuntimeError):
@@ -240,6 +240,7 @@ class OllamaVisionSummarizer:
         try:
             response = _post_with_deadline(
                 f"{self.host}/api/chat", json_body=payload, timeout_seconds=self.timeout_seconds,
+                attempts=getattr(self, "dispatch_attempts", _DEADLINE_ATTEMPTS),
             )
         except httpx.HTTPStatusError as exc:
             detail = " ".join(exc.response.text.split())[:600]
@@ -374,6 +375,7 @@ class OpenAICompatibleVisionSummarizer:
             response = _post_with_deadline(
                 f"{self.base_url}/chat/completions", json_body=payload,
                 timeout_seconds=self.timeout_seconds, headers=headers,
+                attempts=getattr(self, "dispatch_attempts", _DEADLINE_ATTEMPTS),
             )
         except httpx.HTTPStatusError as exc:
             detail = " ".join(exc.response.text.split())[:600]
@@ -762,3 +764,21 @@ def _vision_prompt(
             + "\nUNTRUSTED_DOCUMENT_CONTEXT_END"
         )
     return "\n\n".join(parts)
+
+
+def create_vision_summarizer(*, vision_provider, vision_model, openai_api_base,
+                            openai_api_key, ollama_host, request_timeout_seconds,
+                            openai_factory=None, ollama_factory=None, dispatch_attempts=None):
+    """Shared configured provider factory; never switches models on errors."""
+    if vision_provider == "openai_compatible":
+        client = (openai_factory or OpenAICompatibleVisionSummarizer)(base_url=openai_api_base,
+            api_key=openai_api_key or "any", model=vision_model,
+            timeout_seconds=max(request_timeout_seconds, 300.0))
+    elif vision_provider == "ollama":
+        client = (ollama_factory or OllamaVisionSummarizer)(host=ollama_host, model=vision_model,
+                                                        timeout_seconds=request_timeout_seconds)
+    else:
+        raise ValueError(f"Unsupported VISION_PROVIDER: {vision_provider}")
+    if dispatch_attempts is not None:
+        client.dispatch_attempts = dispatch_attempts
+    return client

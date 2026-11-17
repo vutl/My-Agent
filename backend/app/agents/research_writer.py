@@ -7,10 +7,14 @@ LABELS = {
     "vi": {"assumptions": "Giả định", "none": "Chưa tìm được bằng chứng đã kiểm chứng.",
            "further": "Hướng tìm hiểu tiếp", "sources": "Nguồn", "accessed": "truy cập",
            "web": "Trang web", "pdf": "PDF", "paper": "Bài báo khoa học", "wiki": "Wikipedia",
-           "library": "Thư viện của cậu"},
+           "library": "Thư viện của cậu", "abstract_only": "Chỉ truy cập được trang giới thiệu/tóm tắt",
+           "partial": "Phạm vi đọc chưa đầy đủ", "coverage": "Phạm vi đọc", "interim": "Báo cáo tạm thời",
+           "visual_inference": "Suy luận từ hình ảnh (mô tả do mô hình tạo)"},
     "en": {"assumptions": "Assumptions", "none": "No verified evidence found.",
            "further": "Further directions", "sources": "Sources", "accessed": "accessed",
-           "web": "Web pages", "pdf": "PDFs", "paper": "Papers", "wiki": "Wikipedia", "library": "Your library"},
+           "web": "Web pages", "pdf": "PDFs", "paper": "Papers", "wiki": "Wikipedia", "library": "Your library", "abstract_only": "Abstract/landing page only",
+           "partial": "Partial coverage", "coverage": "Coverage", "interim": "Interim report",
+           "visual_inference": "Visual inference (model-generated description)"},
 }
 
 
@@ -18,8 +22,10 @@ def _plain(value):
     return re.sub(r"\[([WS]\d+)\]", "", str(value))
 
 
-def _claim(card):
+def _claim(card, labels):
     """A claim that fell back to its quote is shown as the source's own words."""
+    if any(p.get("origin") == "vision" for p in card.get("provenance", [])):
+        return labels["visual_inference"] + ": " + _plain(card["claim"]).strip()
     if card["claim"].strip() == card["quote"].strip():
         return "“" + _plain(card["quote"]).strip() + "”"
     return _plain(card["claim"])
@@ -30,7 +36,8 @@ async def write_report(run_id, store, deps) -> str:
     brief = run["brief"]
     text = LABELS["vi" if str(run.get("language") or "vi").casefold().startswith("vi") else "en"]
     # The user's question is the title; the objective is its restatement.
-    lines = ["# " + _plain(run["question"])]
+    lines = ["# " + _plain(run["question"]), "", "*" + text["interim"] + "*"]
+    assets = {a["id"]: a for a in store.assets(run_id)}
     if brief.get("objective") and _plain(brief["objective"]).strip() != _plain(run["question"]).strip():
         lines += ["", _plain(brief["objective"])]
     if brief.get("assumptions"):
@@ -41,7 +48,18 @@ async def write_report(run_id, store, deps) -> str:
         lines += ["", "## " + _plain(subq["text"])]
         cards = [c for c in store.cards(run_id, subq["id"]) if c["source_id"] in sources]
         cited.update(c["source_id"] for c in cards)
-        lines += [f"- {_claim(c)} [{sources[c['source_id']]['label']}]" for c in cards] or [text["none"]]
+        if not cards:
+            lines.append(text["none"])
+        for card in cards:
+            lines.append(f"- {_claim(card, text)} [{sources[card['source_id']]['label']}]")
+            asset_ids = {p.get("asset_id") for p in card.get("provenance", []) if p.get("asset_id")}
+            for asset_id in sorted(asset_ids):
+                asset = assets.get(asset_id)
+                if not asset or asset["metadata"].get("quality_status") != "accepted":
+                    continue
+                path = store.promote_asset(run_id, asset_id)
+                if path:
+                    lines += ["", f"![Cited figure](/research/{run_id}/assets/{asset_id})", ""]
     if brief.get("further_directions"):
         lines += ["", "## " + text["further"], *[f"- {_plain(x)}" for x in brief["further_directions"]]]
     # Only sources the report cites; pages read without usable evidence are not sources.
@@ -53,5 +71,14 @@ async def write_report(run_id, store, deps) -> str:
     for kind, items in sorted(grouped.items()):
         lines += ["", "### " + text.get(kind, kind)]
         for source in sorted(items, key=lambda s: (s["label"][:1], int(s["label"][1:] or 0))):
-            lines.append(f"- [{source['label']}] {_plain(source['title'])} — {_plain(source['url'])} ({text['accessed']} {source['fetched_at'][:10]})")
+            warnings = []
+            if source.get("content_status") in {"abstract_only", "partial"}:
+                warnings.append(text[source["content_status"]])
+            coverage = source.get("coverage") or {}
+            if coverage.get("tables") == "native_caption_fallback" and text["partial"] not in warnings:
+                warnings.append(text["partial"] + " (tables)")
+            if coverage.get("pages_total") is not None:
+                warnings.append(f"{text['coverage']}: {coverage.get('pages_parsed', 0)}/{coverage['pages_total']}")
+            suffix = " — " + "; ".join(warnings) if warnings else ""
+            lines.append(f"- [{source['label']}] {_plain(source['title'])} — {_plain(source['url'])} ({text['accessed']} {source['fetched_at'][:10]}){suffix}")
     return "\n".join(lines)

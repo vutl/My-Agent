@@ -1,5 +1,89 @@
 # 04 — Already done (updated 2026-11-14)
 
+## 2026-11-14 — Five independent full-text blocking findings
+
+- Replaced unchecked `spans.tmp`/`parsed.tmp` writes with a shared exclusive,
+  no-follow, directory-anchored atomic writer; text checkpoints use it too.
+  Regressions preserve outside targets and previous checkpoints on a forced
+  temporary-name collision.
+- Quantitative vision claims require native evidence even with word numbers,
+  ordinal fractions and ratios/multipliers. Extraction-to-report tests cover
+  rejection and native controls; English/Vietnamese rendering keeps generated
+  qualitative provenance and avoids source-quotation formatting after cleanup.
+- Landing 403/404/timeouts no longer hide accessible supplied/repository PDFs;
+  recognized scholarly URLs and cancellation/deadline controls have regressions.
+- Legacy `research/<task>/<source>.txt` migrates only from the exact stored
+  source-owned path while the workspace lease is held; rename-before-pointer
+  crashes replay safely. Resume, lease loss, terminal deletion, symlink/path
+  rejection and report/export preservation use isolated files and databases.
+- Terminal sweeping isolates filesystem/path/promotion failures per run and logs
+  them without completing the cleanup receipt. Worker regressions prove another
+  run cleans up and unrelated tasks execute/deliver. Existing promotion-replay
+  checks now assert logged failure instead of propagation, retaining all journal,
+  receipt, original-image and successful-retry assertions.
+- The report contract was absent here and read from the main checkout. The
+  requested synthesis/reporting test files were also absent; added these offline
+  provenance regressions there without importing the separate R3 implementation.
+- Required six-file command: **384 passed**, 5 dependency deprecation warnings,
+  67.68 s. Additional store checks: **10 passed**. `APP_DATA_DIR` was explicitly
+  quarantined before pytest startup, preventing conftest's production snapshot.
+  Graphify AST update and `git diff --check` passed; no staging or commits.
+
+## 2026-11-14 — Full-text cleanup and quote review
+
+- Restricted scratch deletion to the owned `fulltext/` subtree; verified actual
+  source text/spans/images and temporary caches disappear while reports, evidence,
+  nested exports and cited images in the same run directory survive all terminal states.
+- Kept case in the shared quote matcher used by `check_card` and provenance;
+  wrong-case units fail, correct-case typography variants pass. Updated the legacy
+  case-insensitive quote expectation and retained its typography acceptance check.
+- Migrated a durable cleanup receipt, queried only unfinished terminal research
+  runs, and committed the receipt after promotion/deletion/checkpoint cleanup.
+  Worker-tick regressions cover repeated cleanup, restarts/migration and interrupted
+  promotion before copy and after atomic replacement.
+- Store/worker gate: **42 passed**. The exact requested full-text/runner/search
+  command (`PYTHONPATH=..`, shared backend venv, `-p no:cacheprovider`) passed:
+  **283 passed**, 5 dependency deprecation warnings, 57.47 s. Graphify AST refresh
+  and whitespace checks passed. No staging or commits.
+
+## 2026-11-14 — Full-text research implementation and offline adversarial gates
+
+- Added supervised canonical PDF parsing, source/revision aliases and acquisition
+  coverage, durable figure dispatch/checkpoint tables, native/vision quote provenance,
+  guarded terminal cleanup and recoverable report-image retention. No library ingest
+  service or model/settings change; R3 was deliberately excluded.
+- General parser fixes: keep native pages absent from Docling's page map, respect
+  disabled table OCR, and recover rows when a short caption was folded with its data.
+  Native page/table extraction proceeds independently of the optional vision budget.
+- Adversarial tests cover scholarly/meta links, explicit version conflicts, long
+  paywalls, late native evidence, ellipsis/ambiguous/mixed-origin quotes, globally
+  matching hallucinated numbers, reservations/resume/quota, actual parser ownership,
+  cancellation and parent death, converging downloads, promotion crash replay,
+  path/symlink rejection, retained image API/report warnings and library immutability.
+- Validation: required isolated eight-file command **319 passed, 0 failed (60.74 s)**; additional
+  `test_rag.py`, `test_document_processing_service.py`,
+  `test_document_identity_lifecycle.py`, `test_task_worker.py`,
+  `test_lightrag_ingest.py`: **126 passed, 0 failed**. `APP_DATA_DIR` explicitly isolated
+  for every test invocation; no sealed suite opened. Initial factory extraction
+  bypassed three legacy vision mocks and attempted gateway connections; shared
+  constructor injection was restored before the successful final gates. Full-text
+  tests fail on unmocked HTTP calls; no live quality evaluation was performed.
+- Graphify initially had no graph; `graphify update .` successfully built AST nodes
+  without API calls. No staging, commits, pushes, deployment or merge.
+
+Exact required validation (worktree root; **319 passed, 0 failed**, 6 dependency
+warnings, 60.74 seconds):
+
+```sh
+cd backend && APP_DATA_DIR=/private/tmp/aya-fulltext-codex-isolated PYTHONPATH=. '/Users/vutl2004/Documents/My Agent'/backend/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_research_fulltext.py tests/test_research_runner.py tests/test_research_store.py tests/test_search_sources.py tests/test_llm_scheduler.py tests/test_figure_enrich_context.py tests/test_docx_parser.py tests/test_markdown_parser.py
+```
+
+Additional affected-code gate used the same environment/interpreter and these files:
+`tests/test_rag.py tests/test_document_processing_service.py tests/test_document_identity_lifecycle.py tests/test_task_worker.py tests/test_lightrag_ingest.py`
+→ **126 passed, 0 failed**, 2 dependency warnings, 43.00 seconds. Total across these
+non-overlapping final gates: **445 passed, 0 failed**. Graphify AST and whitespace
+checks passed; the installed Graphify/skill version mismatch emits a warning only.
+
 ## 2026-11-14 — Deep research quality fixes (step 1)
 
 - Role instructions for every research model call (`research_prompts.py`); the runner used

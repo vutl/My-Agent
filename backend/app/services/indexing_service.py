@@ -1850,21 +1850,11 @@ class IndexingService:
     def _vision_summarizer(self, *, path: Path, card: DocumentCardDraft):
         if not self.vision_model:
             return None
-        if self.vision_provider == "openai_compatible":
-            client = OpenAICompatibleVisionSummarizer(
-                base_url=self.openai_api_base,
-                api_key=self.openai_api_key or "any",
-                model=self.vision_model,
-                timeout_seconds=max(self.request_timeout_seconds, 300.0),
-            )
-        elif self.vision_provider == "ollama":
-            client = OllamaVisionSummarizer(
-                host=self.ollama_host,
-                model=self.vision_model,
-                timeout_seconds=self.request_timeout_seconds,
-            )
-        else:
-            raise ValueError(f"Unsupported VISION_PROVIDER: {self.vision_provider}")
+        from app.rag.vision import create_vision_summarizer
+        client = create_vision_summarizer(vision_provider=self.vision_provider, vision_model=self.vision_model,
+            openai_api_base=self.openai_api_base, openai_api_key=self.openai_api_key,
+            ollama_host=self.ollama_host, request_timeout_seconds=self.request_timeout_seconds,
+            openai_factory=OpenAICompatibleVisionSummarizer, ollama_factory=OllamaVisionSummarizer)
 
         def summarize(
             image_path,

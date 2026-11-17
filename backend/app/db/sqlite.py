@@ -924,6 +924,8 @@ def init_db(db_path: Path) -> None:
         connection.executescript(SCHEMA)
         from app.services.research import SCHEMA as RESEARCH_SCHEMA
         connection.executescript(RESEARCH_SCHEMA)
+        from app.services.research_fulltext_store import migrate_fulltext
+        migrate_fulltext(connection)
         _migrate_existing_schema(connection)
 
 

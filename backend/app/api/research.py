@@ -4,6 +4,10 @@ import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pathlib import Path
+
+from app.services.research_workspace import owned_path
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import Settings, get_settings
@@ -91,7 +95,7 @@ def get(task_id: str, settings: Config):
 
 @router.get("/{task_id}/sources")
 def sources(task_id: str, settings: Config):
-    return [{k: s[k] for k in ("id", "label", "title", "url", "domain", "kind", "status", "published")}
+    return [{k: s[k] for k in ("id", "label", "title", "url", "domain", "kind", "status", "published", "content_status", "acquisition", "coverage", "processing")}
             for s in _store(settings, task_id).sources(task_id)]
 
 
@@ -154,3 +158,19 @@ def finish(task_id: str, settings: Config):
     from app.services.task_wakeup import TASK_WORKER_WAKEUP
     TASK_WORKER_WAKEUP.wake()
     return {"task_id": task_id}
+
+
+@router.get("/{task_id}/assets/{asset_id}")
+def retained_asset(task_id: str, asset_id: str, settings: Config):
+    store = _store(settings, task_id)
+    asset = next((a for a in store.assets(task_id) if a["id"] == asset_id), None)
+    if not asset or asset["promotion_state"] != "complete" or not asset["retained_path"]:
+        raise HTTPException(404, "Retained figure not found")
+    try:
+        folder = owned_path(settings.data_dir, "research_kept", task_id)
+        path = owned_path(folder, Path(asset["retained_path"]).name)
+    except ValueError:
+        raise HTTPException(404, "Retained figure not found") from None
+    if not path.is_file():
+        raise HTTPException(404, "Retained figure not found")
+    return FileResponse(path)

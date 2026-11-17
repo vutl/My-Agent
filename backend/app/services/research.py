@@ -5,13 +5,15 @@ import json
 import math
 from pathlib import Path
 import re
-import shutil
 from urllib.parse import urlparse
 import uuid
 
 from app.db.sqlite import connect
 from app.services.tasks import TaskStore, utc_now
 from app.tools.search_providers import canonical_url
+from app.tools.scholarly import scholarly_identity, scholarly_conflict
+from app.services.research_fulltext_store import FIGURE_DEFAULTS, FulltextStoreMixin
+from app.services.research_workspace import atomic_write_text, owned_path, remove_scratch, workspace_lease
 
 DEPTHS = {
     "quick": {"subq": (3, 4), "rounds": 1, "pages": 15, "lead_calls": 10, "worker_calls": 40, "seconds": 600},
@@ -57,7 +59,7 @@ CREATE TABLE IF NOT EXISTS research_source_aliases (
     source_id TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE,
     PRIMARY KEY(task_id, canonical_url)
 );
-INSERT OR IGNORE INTO research_source_aliases SELECT task_id, canonical_url, id FROM research_sources;
+INSERT OR IGNORE INTO research_source_aliases(task_id,canonical_url,source_id) SELECT task_id, canonical_url, id FROM research_sources;
 CREATE TABLE IF NOT EXISTS research_source_redirects (
     alias_id TEXT PRIMARY KEY,
     source_id TEXT NOT NULL REFERENCES research_sources(id) ON DELETE CASCADE
@@ -100,7 +102,7 @@ def budget_ratio(run, budget=None):
     return max(run["usage"].get(key, 0) / budget[key] for key in ("lead_calls", "worker_calls", "pages", "seconds"))
 
 
-class ResearchStore:
+class ResearchStore(FulltextStoreMixin):
     def __init__(self, db_path: Path, data_dir: Path | None = None):
         self.db_path = Path(db_path)
         self.root = (Path(data_dir) if data_dir is not None else self.db_path.parent.parent) / "research"
@@ -112,13 +114,16 @@ class ResearchStore:
         with connect(self.db_path) as connection:
             connection.execute(
                 "INSERT INTO research_runs(task_id,question,depth,budget_json,usage_json,auto_approve,created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?)", (task_id, question, depth, _json(DEPTHS[depth]),
+                "VALUES (?,?,?,?,?,?,?,?)", (task_id, question, depth, _json({**DEPTHS[depth], **FIGURE_DEFAULTS}),
                 _json(dict(lead_calls=0, worker_calls=0, pages=0, seconds=0, cards_rejected=0)), int(auto_approve), now, now))
         return self.get(task_id)
 
     def get(self, task_id):
         with connect(self.db_path) as connection:
-            return _decode(connection.execute("SELECT * FROM research_runs WHERE task_id=?", (task_id,)).fetchone())
+            run = _decode(connection.execute("SELECT * FROM research_runs WHERE task_id=?", (task_id,)).fetchone())
+            if run:
+                run["budget"] = {**FIGURE_DEFAULTS, **run["budget"]}
+            return run
 
     def update(self, task_id, **values):
         allowed = {"language", "depth", "stage", "stage_detail", "brief", "round", "budget", "stop_reason", "user_finish"}
@@ -195,7 +200,7 @@ class ResearchStore:
 
     def record_query(self, task_id, subq_id, round, query, providers, hits):
         with connect(self.db_path) as connection:
-            connection.execute("INSERT OR IGNORE INTO research_queries VALUES (?,?,?,?,?,?,?,?)",
+            connection.execute("INSERT OR IGNORE INTO research_queries(id,task_id,subq_id,round,query,providers_json,hits_json,created_at) VALUES (?,?,?,?,?,?,?,?)",
                 (str(uuid.uuid4()), task_id, subq_id, round, query, _json(providers), _json(hits), utc_now()))
 
     def source(self, task_id, hit):
@@ -203,23 +208,34 @@ class ResearchStore:
         kind = hit.get("kind", "web")
         if kind not in {"web", "pdf", "paper", "wiki", "library"}:
             raise ValueError("invalid source kind")
-        key = url if kind == "library" else canonical_url(url)
+        key = url if kind == "library" else scholarly_identity(url) or canonical_url(url)
         if not key:
             raise ValueError("invalid source URL")
         with connect(self.db_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute("SELECT s.* FROM research_source_aliases a "
-                "JOIN research_sources s ON s.id=a.source_id WHERE a.task_id=? AND a.canonical_url=?",
-                (task_id, key)).fetchone()
+                "JOIN research_sources s ON s.id=a.source_id WHERE a.task_id=? AND a.canonical_url IN (?,?)",
+                (task_id, key, url if kind == "library" else canonical_url(url))).fetchone()
             if existing:
-                return _decode(existing)
+                connection.execute("INSERT OR IGNORE INTO research_source_aliases(task_id,canonical_url,source_id) VALUES (?,?,?)",
+                                   (task_id, key, existing["id"]))
+                connection.execute("INSERT OR IGNORE INTO research_source_urls(task_id,url,source_id) VALUES (?,?,?)",
+                                   (task_id, url, existing["id"]))
+                if hit.get("pdf_url"):
+                    connection.execute("UPDATE research_sources SET pdf_url=? WHERE id=?",
+                                       (hit["pdf_url"], existing["id"]))
+                return self._get_source(connection, existing["id"])
             connection.execute("INSERT OR IGNORE INTO research_sources(id,task_id,canonical_url,url,title,kind,domain,published) "
                 "VALUES (?,?,?,?,?,?,?,?)", (str(uuid.uuid4()), task_id, key, url, (hit.get("title") or url)[:500], kind,
                 "library" if kind == "library" else urlparse(url).netloc.casefold().removeprefix("www."), hit.get("published")))
             source = _decode(connection.execute("SELECT * FROM research_sources WHERE task_id=? AND canonical_url=?",
                                                 (task_id, key)).fetchone())
-            connection.execute("INSERT OR IGNORE INTO research_source_aliases VALUES (?,?,?)", (task_id, key, source["id"]))
-            return source
+            connection.execute("INSERT OR IGNORE INTO research_source_aliases(task_id,canonical_url,source_id) VALUES (?,?,?)", (task_id, key, source["id"]))
+            if hit.get("pdf_url"):
+                connection.execute("UPDATE research_sources SET pdf_url=? WHERE id=?", (hit["pdf_url"], source["id"]))
+            connection.execute("INSERT OR IGNORE INTO research_source_urls(task_id,url,source_id) VALUES (?,?,?)",
+                               (task_id, url, source["id"]))
+            return self._get_source(connection, source["id"])
 
     def sources(self, task_id):
         with connect(self.db_path) as connection:
@@ -234,58 +250,84 @@ class ResearchStore:
         return _decode(connection.execute("SELECT * FROM research_sources WHERE id=COALESCE("
             "(SELECT source_id FROM research_source_redirects WHERE alias_id=?),?)", (source_id, source_id)).fetchone())
 
-    def reconcile_source(self, source_id, final_url):
+    def reconcile_source(self, source_id, final_url, *, owner_fd=None):
         """Resolve redirects before labelling evidence; keep URL and checkpoint aliases.
 
         Concurrent fetches may have reserved distinct source IDs before discovering
         the same destination. Merge them in one transaction, preserving the first
         read label and every card's subquestion associations.
         """
-        key = canonical_url(final_url)
+        key = scholarly_identity(final_url) or canonical_url(final_url)
         if not key:
             raise ValueError("invalid destination URL")
+        if owner_fd is None:
+            source = self.get_source(source_id)
+            with workspace_lease(self.root, source["task_id"]) as descriptor:
+                if descriptor is None:
+                    raise ValueError("research workspace is owned by another writer")
+                return self.reconcile_source(source_id, final_url, owner_fd=descriptor)
         with connect(self.db_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
             source = self._get_source(connection, source_id)
             target = _decode(connection.execute("SELECT s.* FROM research_source_aliases a "
                 "JOIN research_sources s ON s.id=a.source_id WHERE a.task_id=? AND a.canonical_url=?",
                 (source["task_id"], key)).fetchone())
+            def known_urls(item):
+                return [item["url"], *[row[0] for row in connection.execute(
+                    "SELECT url FROM research_source_urls WHERE source_id=?", (item["id"],))]]
+            if any(scholarly_conflict(a, b) for a in known_urls(source)
+                   for b in [final_url, *(known_urls(target) if target else [])]):
+                raise ValueError("conflicting explicit paper versions or identities")
             if target and target["id"] != source["id"]:
                 # An unlabelled reservation always yields to an already read source.
-                winner, loser = sorted((source, target), key=lambda s:
-                    int(s["label"][1:]) if s["label"] else float("inf"))
-                for card in connection.execute("SELECT id,quote FROM research_cards WHERE source_id=?", (loser["id"],)).fetchall():
-                    duplicate = connection.execute("SELECT id FROM research_cards WHERE source_id=? AND quote=?",
+                winner, loser = sorted((source, target), key=lambda s: (
+                    int(s["label"][1:]) if s["label"] else float("inf"),
+                    0 if s.get("processing") in {"parsing", "native_complete"} else 1, s["id"]))
+                self.merge_source_checkpoints(connection, winner, loser)
+                for card in connection.execute("SELECT id,quote,provenance_json FROM research_cards WHERE source_id=?", (loser["id"],)).fetchall():
+                    duplicate = connection.execute("SELECT id,provenance_json FROM research_cards WHERE source_id=? AND quote=?",
                                                    (winner["id"], card["quote"])).fetchone()
                     if duplicate:
-                        connection.execute("INSERT OR IGNORE INTO research_card_subquestions SELECT ?,subq_id "
+                        provenance = json.loads(duplicate["provenance_json"])
+                        provenance.extend(p for p in json.loads(card["provenance_json"]) if p not in provenance)
+                        connection.execute("UPDATE research_cards SET provenance_json=? WHERE id=?",
+                                           (_json(provenance), duplicate["id"]))
+                        connection.execute("INSERT OR IGNORE INTO research_card_subquestions(card_id,subq_id) SELECT ?,subq_id "
                             "FROM research_card_subquestions WHERE card_id=?", (duplicate["id"], card["id"]))
                         connection.execute("DELETE FROM research_cards WHERE id=?", (card["id"],))
                     else:
                         connection.execute("UPDATE research_cards SET source_id=? WHERE id=?", (winner["id"], card["id"]))
+                for card in connection.execute("SELECT id,provenance_json FROM research_cards WHERE source_id=?", (winner["id"],)).fetchall():
+                    provenance = json.loads(card["provenance_json"])
+                    for span in provenance:
+                        if span.get("source_id") == loser["id"]:
+                            span["source_id"] = winner["id"]
+                    connection.execute("UPDATE research_cards SET provenance_json=? WHERE id=?", (_json(provenance), card["id"]))
                 connection.execute("UPDATE research_source_aliases SET source_id=? WHERE source_id=?", (winner["id"], loser["id"]))
                 connection.execute("UPDATE research_source_redirects SET source_id=? WHERE source_id=?", (winner["id"], loser["id"]))
-                connection.execute("INSERT INTO research_source_redirects VALUES (?,?)", (loser["id"], winner["id"]))
+                connection.execute("INSERT INTO research_source_redirects(alias_id,source_id) VALUES (?,?)", (loser["id"], winner["id"]))
+                for table in ("research_assets", "research_dispatches", "research_source_urls"):
+                    connection.execute(f"UPDATE {table} SET source_id=? WHERE source_id=?", (winner["id"], loser["id"]))
                 connection.execute("DELETE FROM research_sources WHERE id=?", (loser["id"],))
                 source = winner
             connection.execute("UPDATE research_sources SET canonical_url=?,url=?,domain=? WHERE id=?",
                 (key, final_url, urlparse(final_url).netloc.casefold().removeprefix("www."), source["id"]))
-            connection.execute("INSERT OR IGNORE INTO research_source_aliases VALUES (?,?,?)", (source["task_id"], key, source["id"]))
+            connection.execute("INSERT OR IGNORE INTO research_source_aliases(task_id,canonical_url,source_id) VALUES (?,?,?)", (source["task_id"], key, source["id"]))
+            connection.execute("INSERT OR IGNORE INTO research_source_urls(task_id,url,source_id) VALUES (?,?,?)",
+                               (source["task_id"], final_url, source["id"]))
             return self._get_source(connection, source["id"])
 
     def mark_source(self, source_id, *, text=None, error=None, title=None, kind=None, published=None, links=None):
         source = self.get_source(source_id)
         source_id = source["id"]
-        path = self.root / source["task_id"] / f"{source_id}.txt"
+        path = owned_path(self.scratch(source["task_id"]), f"{source_id}.txt")
         # Retrieved library passages are the evidence however short they are;
         # web pages under 200 characters are navigation or error shells.
         floor = 1 if source["kind"] == "library" else 200
         readable = text is not None and len(text.strip()) >= floor
         if readable:
             path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(f".{uuid.uuid4()}.tmp")
-            temporary.write_text(text, encoding="utf-8")
-            temporary.replace(path)
+            atomic_write_text(path, text)
         with connect(self.db_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
             label = connection.execute("SELECT label FROM research_sources WHERE id=?", (source_id,)).fetchone()[0]
@@ -301,7 +343,54 @@ class ResearchStore:
         return self.get_source(source_id)
 
     def text(self, source):
-        return Path(source["text_path"]).read_text(encoding="utf-8") if source["status"] == "read" else ""
+        if source["status"] != "read" or not source.get("text_path"):
+            return ""
+        path = owned_path(self.scratch(source["task_id"]), source["id"] + ".txt")
+        if not path.exists() and self.legacy_text_path(source) is not None:
+            with workspace_lease(self.root, source["task_id"]) as descriptor:
+                if descriptor is not None:
+                    self.migrate_legacy_text(source["task_id"])
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    def legacy_text_path(self, source):
+        """Only the exact source-bound filename from the old store is ours."""
+        folder = self.run_folder(source["task_id"])
+        expected = folder / (source["id"] + ".txt")
+        if not source.get("text_path") or Path(source["text_path"]) != expected:
+            return None
+        path = owned_path(folder, source["id"] + ".txt")
+        if path.exists() and not path.is_file():
+            raise ValueError("legacy research text is not a file")
+        return path
+
+    def migrate_legacy_text(self, task_id):
+        """Caller holds the workspace lease. Rename before checkpointing the pointer.
+
+        If a crash occurs after rename, the new reader already finds the text;
+        replay repairs the stale database pointer without re-fetching anything.
+        """
+        for source in self.sources(task_id):
+            legacy = self.legacy_text_path(source)
+            if legacy is None:
+                continue
+            target = owned_path(self.scratch(task_id), source["id"] + ".txt")
+            if legacy.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    legacy.unlink()
+                else:
+                    legacy.replace(target)
+            if target.is_file():
+                with connect(self.db_path) as connection:
+                    connection.execute("UPDATE research_sources SET text_path=? WHERE id=? AND text_path=?",
+                                       (str(target), source["id"], str(legacy)))
+
+    def remove_legacy_text(self, task_id):
+        """Caller holds the workspace lease; never sweep arbitrary run files."""
+        for source in self.sources(task_id):
+            path = self.legacy_text_path(source)
+            if path is not None:
+                path.unlink(missing_ok=True)
 
     def merge_library_chunks(self, source_id, chunks):
         """Append distinct retrieved passages with their document/page headers.
@@ -339,12 +428,14 @@ class ResearchStore:
             if not connection.execute("SELECT 1 FROM research_subquestions WHERE id=? AND task_id=?",
                                       (subq_id, task_id)).fetchone():
                 raise ValueError("subquestion does not belong to run")
-            added = connection.execute("INSERT OR IGNORE INTO research_cards VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            added = connection.execute("INSERT OR IGNORE INTO research_cards "
+                "(id,task_id,subq_id,source_id,round,claim,quote,numbers_json,locator,stance,confidence,created_at,provenance_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (str(uuid.uuid4()), task_id, subq_id, source_id, round, card["claim"], card["quote"],
-                 _json(card.get("numbers", [])), card.get("locator", ""), card["stance"], card["confidence"], utc_now())).rowcount > 0
+                 _json(card.get("numbers", [])), card.get("locator", ""), card["stance"], card["confidence"], utc_now(), _json(card.get("provenance", [])))).rowcount > 0
             card_id = connection.execute("SELECT id FROM research_cards WHERE task_id=? AND source_id=? AND quote=?",
                                          (task_id, source_id, card["quote"])).fetchone()[0]
-            connection.execute("INSERT OR IGNORE INTO research_card_subquestions VALUES (?,?)", (card_id, subq_id))
+            connection.execute("INSERT OR IGNORE INTO research_card_subquestions(card_id,subq_id) VALUES (?,?)", (card_id, subq_id))
             return added
 
     def cards(self, task_id, subq_id=None):
@@ -368,13 +459,18 @@ class ResearchStore:
             cards_rejected=self.get(task_id)["usage"].get("cards_rejected", 0))
 
     def delete(self, task_id):
-        # Resolve the folder from the stored ID, never an unvalidated API path.
+        # Explicit evidence deletion still has to wait for actual writers. API
+        # cancellation never calls this method or races the parser's teardown.
         run = self.get(task_id)
         if run is None:
             return
-        with connect(self.db_path) as connection:
-            connection.execute("DELETE FROM research_runs WHERE task_id=?", (task_id,))
-        shutil.rmtree(self.root / run["task_id"], ignore_errors=True)
+        with workspace_lease(self.root, run["task_id"]) as descriptor:
+            if descriptor is None:
+                raise RuntimeError("research writers are active")
+            self.remove_legacy_text(run["task_id"])
+            remove_scratch(self.root, run["task_id"])
+            with connect(self.db_path) as connection:
+                connection.execute("DELETE FROM research_runs WHERE task_id=?", (task_id,))
 
 
 def start_research(*, question, settings, conversation_id=None, depth="standard", auto_approve=False,

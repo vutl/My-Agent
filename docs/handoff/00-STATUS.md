@@ -1,5 +1,65 @@
 # 00 — Status snapshot (updated 2026-11-14)
 
+## 2026-11-14 — Independent full-text review: five blocking fixes
+
+- Spans/parser/text checkpoints use exclusive no-follow temporary files and
+  directory-relative atomic replacement; pre-existing temporary symlinks cannot
+  overwrite library files.
+- Generated quantitative evidence also rejects spelled-out numbers, fractions
+  and multipliers. Accepted qualitative visual cards retain generated-inference
+  labels in English/Vietnamese reports, including after terminal cleanup.
+- Failed landing-page requests still try supplied open-access PDFs and recognized
+  scholarly patterns through the guarded fetcher; control exceptions propagate.
+- Exact source-bound legacy text files migrate under the ownership lease before
+  resume, with crash replay; terminal cleanup removes them and preserves exports.
+- Terminal sweeps log failures per run, retain incomplete receipts, and continue
+  other cleanup, task execution and report delivery. No model changes or commits.
+- Required six-file command: **384 passed**, 5 dependency deprecation warnings
+  (67.68 s). Additional store regressions: **10 passed**. Test startup explicitly
+  points `APP_DATA_DIR` at temporary storage; Graphify AST/whitespace checks pass.
+
+## 2026-11-14 — Full-text review fixes
+
+- Full-text scratch now lives in `research/<task>/fulltext/`; terminal cleanup
+  preserves reports, evidence, exports and cited images elsewhere in the run folder.
+- Shared verbatim proof matching preserves case (including measurement units),
+  while retrieval/ranking remains case insensitive and typography is normalized.
+- A migrated `research_runs.cleanup_completed` receipt skips completed cleanup;
+  incomplete image-promotion journals remain retryable across worker ticks/restarts.
+- Offline regressions cover all three findings using temporary databases/files.
+  Store/worker checks: **42 passed**. Required three-file gate: **283 passed**
+  (57.47 s, 5 dependency deprecation warnings).
+  No model changes, staging or commits.
+
+## 2026-11-14 — Full-text research executor (R3 remains separate)
+
+- Scholarly landing/PDF acquisition shares SSRF/redirect/30 MB checks; Highwire,
+  arXiv, OpenReview, ACL and PMC helpers are offline and version preserving.
+  Original URLs remain aliases; long/unverified landing pages stay abstract-only.
+- Research calls the existing `parse_document` in supervised subprocesses under
+  per-run scratch. Native pages/tables have no 30/50-page cutoff; optional vision
+  uses the unchanged configured provider/model and shared quality/context filters.
+  OS ownership locks, a parent-death pipe and joined process-group termination
+  prevent late writers after cancellation or cleanup; lease loss keeps checkpoints.
+- Cards retain native-page/table/caption versus vision provenance. Ordered ellipsis
+  matching rejects duplicate/mixed-origin quotes; generated-only numeric claims
+  are conservatively rejected. Reservations are charged before dispatch (defaults:
+  3 figure papers, 4 calls/paper, 8 total); interrupted results remain charged and
+  completed descriptions are reused. Quota stops optional vision without switching.
+- Terminal cleanup removes downloads, full text and caches; journalled promotion
+  keeps only report-linked images in `research_kept/<task>`. The interim writer
+  links `/research/<task>/assets/<id>` and shows abstract/partial/table-fallback
+  warnings. API source coverage contains no temporary paths. Library indexes,
+  exported files and sticky focus are unchanged.
+- Conservative limits: research is native-only; sparse/scanned pages are explicitly
+  partial, fallback table structure is labelled, and vision numbers need native
+  cards instead. R3 synthesis and live/sealed quality acceptance were not run.
+- Validation: final required command **319 passed, 0 failed (60.74 s)**; affected RAG/parser,
+  processing/identity, task-worker and ingest tests **126 passed, 0 failed**.
+  Graphify AST update rebuilt the initially absent graph without an LLM; final
+  AST refresh and `git diff --check` passed. Sealed research-v1
+  and the 22 known missing-data failures were not opened or changed.
+
 ## 2026-11-14 — Deep research step 1 done; harness is now `ah`
 
 - Research model calls carry role instructions; live quick run: 12 on-topic cards, 48%

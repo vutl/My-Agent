@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 from html.parser import HTMLParser
 import ipaddress
 import socket
@@ -266,14 +267,21 @@ class FetchedDocument:
     kind: str
     published: str | None = None
     links: tuple[str, ...] = ()
+    pdf_links: tuple[str, ...] = ()
+    acquisition: str = "unverified_html"
+    content_status: str = "abstract_only"
+    coverage: dict | None = None
+    saved_pdf: Path | None = None
 
 
 async def fetch_document(url: str, *, context: ToolContext, start_page: int = 1,
-                         max_pages: int = 8) -> FetchedDocument:
+                         max_pages: int = 8, research_pdf_path: Path | None = None) -> FetchedDocument:
     current = url
     text, title = "", ""
     is_pdf = False
     links = ()
+    pdf_links = ()
+    saved_pdf = None
     async with httpx.AsyncClient(timeout=25, follow_redirects=False, headers={"User-Agent": _USER_AGENT}) as client:
         for _hop in range(6):
             await asyncio.to_thread(_check_public_url, current)
@@ -286,7 +294,12 @@ async def fetch_document(url: str, *, context: ToolContext, start_page: int = 1,
                     response.raise_for_status()
                     body, is_pdf = await _read_fetch_body(response)
                     content_type = response.headers.get("content-type", "").lower()
-                    if is_pdf:
+                    if is_pdf and research_pdf_path is not None:
+                        # Research owns this path and awaits every writer. Native
+                        # parsing belongs to its supervised subprocess, not a thread.
+                        research_pdf_path.write_bytes(body)
+                        saved_pdf = research_pdf_path
+                    elif is_pdf:
                         text, title = await asyncio.to_thread(_extract_pdf, body,
                             max(1, int(start_page or 1)),
                             max(1, min(50, int(max_pages or 8))), max_chars=_MAX_DOCUMENT_CHARS)
@@ -297,6 +310,8 @@ async def fetch_document(url: str, *, context: ToolContext, start_page: int = 1,
                             parser = _PageLinks(current)
                             parser.feed(raw)
                             links = tuple(parser.links)
+                            from app.tools.scholarly import scholarly_pdf_links
+                            pdf_links = scholarly_pdf_links(current, raw)
                         else:
                             text = raw
             break
@@ -323,7 +338,12 @@ async def fetch_document(url: str, *, context: ToolContext, start_page: int = 1,
         if not text and response.is_error:
             response.raise_for_status()
     return FetchedDocument(url, current, title or urlparse(current).hostname or current,
-                           text.strip()[:_MAX_DOCUMENT_CHARS], "pdf" if is_pdf else "web", links=links)
+                           text.strip()[:_MAX_DOCUMENT_CHARS], "pdf" if is_pdf else "web", links=links,
+                           pdf_links=pdf_links, saved_pdf=saved_pdf,
+                           acquisition="pdf_download" if is_pdf else "unverified_html",
+                           content_status="partial" if is_pdf else "abstract_only",
+                           coverage={"complete": False, "reason": "pending_parse" if saved_pdf else "paged_fetch"}
+                           if is_pdf else None)
 
 
 async def web_fetch(arguments: dict[str, Any], context: ToolContext) -> ToolResult:

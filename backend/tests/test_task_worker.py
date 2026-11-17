@@ -736,3 +736,64 @@ def test_second_report_after_resume_streams_from_its_first_word(env):
     deltas = "".join(d["text"] for n, d in events if n == "answer.delta")
     assert deltas == "First report.Second report begins."
 
+
+@pytest.mark.parametrize("failure", ["permission", "symlink"])
+def test_failed_research_cleanup_does_not_block_other_runs_or_tasks(env, tmp_path, monkeypatch, caplog, failure):
+    import httpx
+    from app.services.research import ResearchStore
+    from app.services import research_fulltext_store as fulltext
+
+    def blocked(*args, **kwargs):
+        pytest.fail("No network in cleanup scheduling regression")
+    monkeypatch.setattr(httpx.Client, "send", blocked)
+    monkeypatch.setattr(httpx.AsyncClient, "send", blocked)
+    research = ResearchStore(env.store.db_path, tmp_path)
+    terminal = []
+    for _ in range(2):
+        task = env.store.create("Completed research", None, kind="research")
+        research.create(task.id, "Completed research")
+        env.store.transition(task.id, "cancelled")
+        terminal.append(task.id)
+    bad, good = terminal
+    outside = tmp_path / "private-library"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("private library data")
+    research.run_folder(bad).mkdir(parents=True)
+    if failure == "symlink":
+        (research.run_folder(bad) / "fulltext").symlink_to(outside, target_is_directory=True)
+    else:
+        research.scratch(bad).mkdir()
+        (research.scratch(bad) / "checkpoint.txt").write_text("retry me")
+        original = fulltext.remove_scratch
+        def remove(root, tid):
+            if tid == bad:
+                raise PermissionError("cache permission denied")
+            return original(root, tid)
+        monkeypatch.setattr(fulltext, "remove_scratch", remove)
+    research.scratch(good).mkdir(parents=True)
+    (research.scratch(good) / "checkpoint.txt").write_text("discard me")
+    client = Client(["Unrelated task completed"], [status(), status()])
+    runnable = start(env, client)
+    completed = start(env, Client())
+    env.store.save_report(completed, dict(text="Previously completed report", sources=[]), "done")
+    delivered = []
+    async def deliver(reminder):
+        delivered.append(reminder.id)
+    async def exercise():
+        worker = TaskWorker(env.store, lambda cid: task_deps(env, client), deliverers=[deliver], data_dir=tmp_path)
+        await worker.tick()
+        assert runnable in worker.executing and completed in worker.executing
+        await drain(worker)
+        await worker.tick()
+        await drain(worker)
+    asyncio.run(exercise())
+    assert research.get(bad)["cleanup_completed"] == 0
+    assert research.get(good)["cleanup_completed"] == 1
+    assert not research.scratch(good).exists()
+    assert env.store.get(runnable).status == "done"
+    assert sorted(delivered) == sorted([runnable, completed])
+    assert "research_cleanup_failed" in caplog.text and bad in caplog.text
+    assert (outside / "keep.txt").read_text() == "private library data"
+    if failure == "permission":
+        assert (research.scratch(bad) / "checkpoint.txt").read_text() == "retry me"
+

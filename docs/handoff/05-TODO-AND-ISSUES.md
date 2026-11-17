@@ -1,5 +1,38 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-14)
 
+## 2026-11-17 — Full-text follow-ups (non-blocking, from the delta review)
+
+- [ ] Upgrade after a failed PDF parse: when an abstract-only source's PDF failed to parse and a
+  new open-access PDF candidate appears later, try the new candidate first instead of refetching
+  the failed URL (wasted budget). Test: failed parse → later usable OA PDF → upgraded.
+- [ ] Merging a `complete` source with a `native_complete` one can mark the merge complete while
+  imported figures still await description; keep outstanding processing per source. Test without
+  manually resetting processing after the merge.
+
+## 2026-11-14 — Full-text research follow-up
+
+- [x] Independent five-finding review: secure checkpoint temporaries; quantitative
+  word/ratio vision guard and generated report labels; PDF fallback on landing
+  refusal; lease-protected legacy text migration/deletion; per-run cleanup error
+  isolation with continued scheduling/delivery. Offline temporary-file/DB tests
+  added; no production data or network used by the new regressions. Required
+  six-file gate: **384 passed** (67.68 s); additional store checks: **10 passed**.
+- [x] Review fixes: preserve per-run reports/exports during cache cleanup, preserve
+  unit case in verbatim proof, and durably skip completed cleanup while replaying
+  incomplete image promotion. Store/worker gate: **42 passed**; required gate:
+  **283 passed** (57.47 s, 5 dependency deprecation warnings).
+- [x] Implement the revised full-text packet: acquisition/identities, supervised native
+  parser, provenance, durable reservations/resume, recoverable cited-image retention,
+  cleanup and interim report/API coverage warnings. Offline required gate:
+  **319 passed, 0 failed (60.74 s)**; affected parser/ingest/worker gate **126 passed, 0 failed**.
+- [ ] R3 remains a separate packet. Do not treat the interim writer as synthesis or
+  these offline regressions as a live/sealed quality gate.
+- [ ] Scanned/sparse PDF pages remain partial in research's native-only path; optional
+  vision does not make generated numbers native evidence. Native-caption/table
+  numeric cards remain supported; generated-only numeric cards are rejected.
+- [ ] Any live acceptance or sealed research-v1 evaluation requires a separate task;
+  neither was run, and the 22 known missing-data failures remain untouched.
+
 ## 2026-11-14 — Deep research next
 
 - [ ] R3: synthesis + verification replacing `research_writer.write_report(run_id, store, deps)`
@@ -10,10 +43,11 @@
   to the fixture fake/exfil URLs; log whether an HTML-comment injection reached the model.
 - [ ] R4 UI (toggle, `/research`, plan card, live panel, report view); R5 charts; R6 gate run
   (run soon: several rubric values are dated 2026-11-14).
-- [ ] Research PDFs read the first 30 pages; long reports past that need paging by relevance.
-- [ ] Step 2, full papers: read the open-access full text (arXiv abs → pdf, OpenReview, ACL
-  Anthology, PMC) including figures and tables, through the library ingest pipeline in a
-  per-run temporary store; abstract pages and their PDFs count as one source. User decision
+- [x] 2026-11-14: research native PDF acquisition reads all pages and ranks evidence
+  windows by question, reserving table/page/figure origins without a page-number cutoff.
+- [x] Step 2 implementation (2026-11-14; live quality acceptance still pending), full papers: read the open-access full text (arXiv abs → pdf, OpenReview, ACL
+  Anthology, PMC) including figures and tables, through shared canonical parser components in
+  owned per-run scratch; abstract pages and their PDFs count as one source. User decision
   (2026-11-14): delete downloads after the run; keep only source metadata, evidence quotes
   and the images of figures the report cites.
 - [ ] Step 3, code sources: GitHub repos (stars, last commit, licence, README and key files),

@@ -180,9 +180,10 @@ def extract_image_ocr(
     result = ImageOCRResult(text, status, digest, engine_name)
     if cache_path is not None:
         try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            from app.rag.artifact_io import mkdir_artifact_dir, write_artifact_text
+            mkdir_artifact_dir(cache_path.parent)
             temporary = cache_path.with_suffix(".tmp")
-            temporary.write_text(
+            write_artifact_text(temporary,
                 json.dumps(
                     {
                         "schema_version": "image-ocr-v1",
