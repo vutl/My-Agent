@@ -17,6 +17,7 @@ from app.llm.scheduler import LLM_SCHEDULER, ResearchDeadline, ResearchFinished,
 from app.llm.scheduler import ResearchHalted as _Halted
 from app.services.numeric_grounding import _number_candidates
 from app.services.research import ANGLES, DEPTHS, HINTS, ResearchStore, budget_ratio
+from app.tools.search_providers import setting
 from app.tools.web import fetch_document, search_hits
 from app.tools.research_sources import find_papers
 
@@ -120,11 +121,28 @@ def neutralise_wrapper(text):
     return re.sub(r"(?i)<(/?)(tool_output)", lambda m: "<" + m.group(1) + "\u200b" + m.group(2), text)
 
 
+WINDOW_CHARS, WINDOW_STEP, WINDOWS_PER_PAGE = 3000, 2700, 3
+RESEARCH_PROVIDERS = "searxng,tavily,serper,decodo,exa,brave,jina,codex,duckduckgo"
+
+
 def page_windows(text, question):
+    """The few passages of a page most likely to answer ``question``, in page order.
+
+    Extraction cost scales with the text sent, so a page contributes at most
+    three ~3,000-character windows (not whole 12,000-character blocks). Windows
+    are ranked by how many distinct question terms they contain, then by term
+    frequency.
+    """
     terms = set(re.findall(r"\w{3,}", question.casefold()))
-    chunks = [text[i:i + 12000] for i in range(0, len(text), 11000)]
-    ranked = sorted(enumerate(chunks), key=lambda item: (-sum(item[1].casefold().count(t) for t in terms), item[0]))
-    return sorted(ranked[:3])
+    chunks = [text[i:i + WINDOW_CHARS] for i in range(0, max(1, len(text) - WINDOW_CHARS + WINDOW_STEP), WINDOW_STEP)]
+
+    def score(item):
+        lowered = item[1].casefold()
+        counts = [lowered.count(term) for term in terms]
+        return (-sum(1 for c in counts if c), -sum(counts), item[0])
+
+    ranked = sorted(enumerate(chunks), key=score)
+    return sorted(ranked[:WINDOWS_PER_PAGE])
 
 
 def stop_reason(run, subquestions, cards_before, cards_after, budget=None):
@@ -368,8 +386,11 @@ class _Runner:
         hits, used = [], []
         if not hints or set(hints) & {"web", "news", "official", "forums"}:
             try:
+                # Free and local providers first; hosted model search only fills gaps.
+                order = [p.strip() for p in str(setting(self.settings, "research_search_providers", RESEARCH_PROVIDERS)).split(",") if p.strip()]
                 result, providers, _ = await self.source_call(lambda: search_hits(query, max_results=8, lang=self.run()["language"],
-                    recency_days=30 if subq["angle"] == "recent_news" else None, context=self.context, model_call=self.model_call))
+                    recency_days=30 if subq["angle"] == "recent_news" else None, providers=order,
+                    context=self.context, model_call=self.model_call))
                 hits.extend(result)
                 used.extend(providers)
             except (ResearchDeadline, _Halted):

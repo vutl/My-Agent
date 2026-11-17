@@ -55,6 +55,8 @@ class Settings(BaseModel):
     research_worker_model: str = ""
     research_max_concurrency: int = Field(default=2, ge=1)
     research_workers: int = Field(default=3, ge=1)
+    # Research searches many queries: free/local providers first, hosted model search last.
+    research_search_providers: str = "searxng,tavily,serper,decodo,exa,brave,jina,codex,duckduckgo"
 
     @model_validator(mode="after")
     def research_models(self):
@@ -346,6 +348,7 @@ def get_settings() -> Settings:
         research_worker_model=os.getenv("RESEARCH_WORKER_MODEL", ""),
         research_max_concurrency=int(os.getenv("RESEARCH_MAX_CONCURRENCY", "2")),
         research_workers=int(os.getenv("RESEARCH_WORKERS", "3")),
+        research_search_providers=os.getenv("RESEARCH_SEARCH_PROVIDERS") or Settings.model_fields["research_search_providers"].default,
         default_model=os.getenv("DEFAULT_MODEL", DEFAULT_9ROUTER_MODEL),
         # Router follows main LLM (9router/GPT) unless explicitly overridden.
         router_model=os.getenv("ROUTER_MODEL", DEFAULT_9ROUTER_ROUTER_MODEL),

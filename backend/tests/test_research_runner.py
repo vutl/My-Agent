@@ -561,6 +561,7 @@ def test_hosted_search_obeys_chat_priority_concurrency_accounting_and_backoff(en
     tid = start(env, auto_approve=True)
     env.store.replace_subquestions(tid, QUESTIONS)
     monkeypatch.setenv("AYA_SEARCH_PROVIDERS", "codex")
+    monkeypatch.setenv("RESEARCH_SEARCH_PROVIDERS", "codex")
     monkeypatch.setenv("OPENAI_API_BASE", "https://gateway.example/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "private-test-key")
     # Research must use its worker model even when ordinary search uses the lead.
@@ -1323,3 +1324,20 @@ def test_report_cites_only_used_sources_and_quotes_fallback_claims(env):
     assert report.startswith("# " + run["question"])
     assert "Unrelated page" not in report
     assert f"“{card['quote']}”" in report
+
+
+def test_page_windows_send_little_text_and_keep_the_answer():
+    filler = "General background about unrelated topics in the field. " * 400
+    evidence = "The proposed scheduler cut semantic age of information by 31 percent under UAV mobility."
+    page = filler + evidence + filler
+    windows = runner.page_windows(page, "How much does the scheduler reduce semantic age of information for UAV?")
+    assert len(windows) <= 3 and sum(len(w) for _, w in windows) <= 3 * 3000
+    assert any(evidence in w for _, w in windows)
+    assert [i for i, _ in windows] == sorted(i for i, _ in windows)
+
+
+def test_research_search_prefers_free_providers(env):
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    orders = [kwargs["providers"] for _, kwargs in env.calls["search"]]
+    assert orders and all(order[0] == "searxng" and order.index("codex") > order.index("tavily") for order in orders)
