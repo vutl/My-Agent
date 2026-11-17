@@ -1,5 +1,19 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
 
+## 2026-11-18 — Offline suite environment resolved
+
+- [x] Full backend exits successfully with temporary DB/workspace, authored
+  catalog/evaluator fixtures and in-process HTTP handlers: **2789 passed,
+  0 failed, 0 errors, 13 skipped** (322.50 s). Replaces the earlier unresolved
+  default-suite environment finding below; no production snapshot is needed.
+- [ ] Ten frozen external-data checks still need a separately supplied
+  `--eval-fixture-root` snapshot; three nested Seatbelt tests need a host that
+  permits that sandbox. Do not count these skips as executed acceptance.
+- [x] R3 measured acceptance: **8 passed**; twelve reviewed sections, 31/40
+  lead calls, complete requests below 250k chars; Graphify and diff checks pass.
+- [ ] Public research and independent content review remain separate rollout
+  gates. The authored offline records do not reconstruct deleted benchmarks.
+
 ## 2026-11-18 — R3 review follow-up
 
 - [x] Async publication-lock retries with heartbeat/cancellation contention tests;

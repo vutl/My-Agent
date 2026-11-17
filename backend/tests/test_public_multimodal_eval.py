@@ -29,8 +29,8 @@ def _load_script(name: str) -> ModuleType:
     return module
 
 
-def test_public_multimodal_loaders_flatten_real_question_units() -> None:
-    library = _load_script("public_multimodal_eval_lib")
+def test_public_multimodal_loaders_flatten_real_question_units(public_release_library) -> None:
+    library = public_release_library
     mmlong = library.load_mmlong_cases()
     spiqa = library.load_spiqa_test_c_cases()
 
@@ -41,8 +41,8 @@ def test_public_multimodal_loaders_flatten_real_question_units() -> None:
     assert all(case.source_path and case.source_path.is_file() for case in mmlong)
 
 
-def test_mmlong_v2_loader_uses_corrected_release_without_changing_v1_default() -> None:
-    library = _load_script("public_multimodal_eval_lib")
+def test_mmlong_v2_loader_uses_corrected_release_without_changing_v1_default(public_release_library) -> None:
+    library = public_release_library
     v1 = library.load_mmlong_cases()
     v2 = library.load_mmlong_cases(version="v2")
 
@@ -53,8 +53,36 @@ def test_mmlong_v2_loader_uses_corrected_release_without_changing_v1_default() -
     assert {(case.document_id, case.question) for case in v2}.__len__() == len(v2)
 
 
-def test_public_multimodal_sampling_is_order_independent_and_balanced() -> None:
-    library = _load_script("public_multimodal_eval_lib")
+def test_multimodal_loaders_preserve_authored_question_and_evidence_units(multimodal_library) -> None:
+    library = multimodal_library
+    v1 = library.load_mmlong_cases()
+    v2 = library.load_mmlong_cases(version="v2")
+    spiqa = library.load_spiqa_test_c_cases()
+    assert len(v1) == 4 and len(v2) == 3 and len(spiqa) == 2
+    assert all(case.source_path.is_file() for case in v1 + v2)
+    assert v1[0].case_id.startswith("mmlongbench-doc-v1:")
+    assert v2[0].case_id.startswith("mmlongbench-doc-v2:")
+    assert [case.question for case in v2] == [case.question for case in v1[:-1]]
+    assert len({case.case_id for case in v1 + v2 + spiqa}) == 9
+    assert [case.evidence_pages for case in v1] == [(1,), (2,), (3,), (4,)]
+    assert {case.evidence_sources for case in v1} == {("Text",), ("Table",), ("Figure",), ("Chart",)}
+    assert len({case.document_id for case in spiqa}) == 1
+    assert all(len(case.artifacts) == 2 and len(case.referred_artifacts) == 1 for case in spiqa)
+    assert spiqa[0].referred_artifacts != spiqa[1].referred_artifacts
+    assert all(case.answers[0] not in case.full_text for case in spiqa)
+
+
+def test_mmlong_loader_fails_closed_for_missing_source_and_version(multimodal_library) -> None:
+    library = multimodal_library
+    library.load_mmlong_cases()[0].source_path.unlink()
+    with pytest.raises(ValueError, match="document is missing"):
+        library.load_mmlong_cases()
+    with pytest.raises(ValueError, match="unsupported.*version"):
+        library.load_mmlong_cases(version="future")
+
+
+def test_public_multimodal_sampling_is_order_independent_and_balanced(multimodal_library) -> None:
+    library = multimodal_library
     cases = library.load_mmlong_cases()
     forward = library.stable_balanced_sample(cases, limit=12)
     reverse = library.stable_balanced_sample(reversed(cases), limit=12)
@@ -984,8 +1012,8 @@ def test_token_bounded_context_reports_windowed_long_context() -> None:
     assert "WINDOWED" in bounded.text
 
 
-def test_spiqa_zip_reader_rejects_traversal_and_returns_exact_member() -> None:
-    library = _load_script("public_multimodal_eval_lib")
+def test_spiqa_zip_reader_rejects_traversal_and_returns_exact_member(multimodal_library) -> None:
+    library = multimodal_library
     case = next(case for case in library.load_spiqa_test_c_cases() if case.referred_artifacts)
     name = case.referred_artifacts[0]
     images = library.read_spiqa_images(case, [name])
@@ -1033,8 +1061,8 @@ def test_spiqa_default_archive_is_original_resolution() -> None:
     assert library.SPIQA_TEST_C_IMAGES.name == "SPIQA_testC_Images.zip"
 
 
-def test_official_mmlong_scorer_wrapper_matches_upstream_contract() -> None:
-    library = _load_script("public_multimodal_eval_lib")
+def test_official_mmlong_scorer_wrapper_matches_upstream_contract(public_release_library) -> None:
+    library = public_release_library
 
     assert library.official_mmlong_score(gold="18.29%", prediction="18.29", answer_format="Float") == 1.0
     assert library.official_mmlong_score(gold="42", prediction="42.0", answer_format="Int") == 1.0
@@ -1686,8 +1714,8 @@ def test_public_retrieval_reports_artifact_support_separately_from_ocr() -> None
     assert hits == {"table.png": True, "figure.png": False}
 
 
-def test_spiqa_adapter_markdown_has_source_but_not_gold_answer() -> None:
-    library = _load_script("public_multimodal_eval_lib")
+def test_spiqa_adapter_markdown_has_source_but_not_gold_answer(multimodal_library) -> None:
+    library = multimodal_library
     case = library.load_spiqa_test_c_cases()[0]
 
     assert case.title in case.full_text
@@ -1699,14 +1727,14 @@ def test_spiqa_adapter_markdown_has_source_but_not_gold_answer() -> None:
 
 
 def test_spiqa_visual_adapter_indexes_all_artifacts_without_gold_selection(
-    tmp_path: Path,
+    tmp_path: Path, multimodal_library,
 ) -> None:
     import sqlite3
 
     from app.db.sqlite import init_db
     from app.services.indexing_service import IndexingService
 
-    library = _load_script("public_multimodal_eval_lib")
+    library = multimodal_library
     runner = _load_script("evaluate_public_multimodal_three_mode")
     case = next(
         item

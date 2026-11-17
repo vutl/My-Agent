@@ -1,5 +1,22 @@
 # 00 — Status snapshot (updated 2026-11-18)
 
+## 2026-11-18 — Reproducible offline full-suite environment
+
+- Removed the session fixture's installed-library snapshot. Tests disable dotenv
+  before app imports and isolate both runtime storage and assistant workspace;
+  the database guard also rejects encoded SQLite production-file URIs.
+- Catalog/focus and evaluator contracts use authored temporary fixtures. HTTP
+  audit, redirect and SSE tests run their actual handlers through an in-process
+  HTTPX transport, without sandbox-denied loopback binds.
+- Full backend: **2789 passed, 0 failed, 0 errors, 13 skipped** (322.50 s).
+  Ten frozen external-data checks require `--eval-fixture-root`; three existing
+  nested Seatbelt tests remain skipped. This is an offline suite pass, not a
+  claim that the external release checks or independent quality gates ran.
+- R3 measurement gate: **8 passed** (12.98 s); twelve reviewed primary sections,
+  31/40 lead calls (27 report), 7.07 s recorded execution; complete requests
+  30,489 / 93,372 / 93,426 chars. Graphify and whitespace checks pass.
+  Count reconciliation and reproduction instructions are in takeover.
+
 ## 2026-11-18 — R3 review fixes
 
 - Publication lock retries now yield asynchronously; the short transaction still

@@ -2,6 +2,8 @@ import asyncio
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("isolated_catalog")
+
 from app.api.agent import (
     _compose_accumulated_retrieval,
     _curate_figure_sources,

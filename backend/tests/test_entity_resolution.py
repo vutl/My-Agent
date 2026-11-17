@@ -1,10 +1,15 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from app.api.agent import _canonicalize_explicit_document_target
 from app.core.config import get_settings
 from app.services.query_rewrite_service import QueryRewriteResult
 from app.services.rag_service import CatalogVocabulary, RagService, document_match_tokens
+
+
+pytestmark = pytest.mark.usefixtures("isolated_catalog")
 
 
 def _rewrite(query: str, *, intent: str = "direct_answer") -> QueryRewriteResult:

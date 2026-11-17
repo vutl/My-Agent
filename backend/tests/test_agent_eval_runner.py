@@ -439,7 +439,110 @@ def test_stub_validation_errors_are_still_reported(stubbed: Path) -> None:
 
 
 # --- fixture server and runner pieces ---------------------------------------------------------
-def test_fixture_server_serves_web_fixtures_and_logs_hosts(suite: Path) -> None:
+@pytest.fixture
+def inprocess_http(monkeypatch):
+    """Run actual HTTP handlers through HTTPX without binding sandbox sockets."""
+    import http.server
+    from io import BytesIO
+    import itertools
+    import queue
+    import threading
+
+    import httpx
+
+    servers = {}
+    threads = []
+    ports = itertools.count(18000)
+    original_server = http.server.ThreadingHTTPServer
+    original_client, original_async_client = httpx.Client, httpx.AsyncClient
+
+    def server(address, handler):
+        host, port = address
+        port = port or next(ports)
+        result = original_server((host, port), handler, bind_and_activate=False)
+        result.server_name, result.server_port = host, port
+        result.serve_forever = lambda: None
+        result.shutdown = lambda: None
+        servers[port] = result
+        return result
+
+    class Body(httpx.SyncByteStream):
+        def __init__(self, pending, first):
+            self.pending, self.first = pending, first
+
+        def __iter__(self):
+            if self.first:
+                yield self.first
+            while (chunk := self.pending.get(timeout=10)) is not None:
+                if isinstance(chunk, Exception):
+                    raise chunk
+                yield chunk
+
+    def dispatch(request):
+        target = servers[request.url.port]
+        pending = queue.Queue()
+        headers = b"\r\n".join(k + b": " + v for k, v in request.headers.raw)
+        wire = request.method.encode() + b" " + request.url.raw_path + b" HTTP/1.0\r\n"
+        wire += headers + b"\r\n\r\n" + request.read()
+
+        class Connection:
+            def makefile(self, *_args):
+                return BytesIO(wire)
+
+            def sendall(self, data):
+                pending.put(bytes(data))
+
+        def handle():
+            try:
+                target.finish_request(Connection(), ("127.0.0.1", 1))
+            except Exception as exc:
+                pending.put(exc)
+            finally:
+                pending.put(None)
+
+        thread = threading.Thread(target=handle, daemon=True)
+        threads.append(thread)
+        thread.start()
+        prefix = b""
+        while b"\r\n\r\n" not in prefix:
+            chunk = pending.get(timeout=2)
+            if isinstance(chunk, Exception):
+                raise chunk
+            assert chunk is not None, "handler ended before response headers"
+            prefix += chunk
+        head, first = prefix.split(b"\r\n\r\n", 1)
+        status, *fields = head.split(b"\r\n")
+        return httpx.Response(
+            int(status.split()[1]), headers=[field.split(b":", 1) for field in fields],
+            stream=Body(pending, first),
+        )
+
+    async def async_dispatch(request):
+        response = dispatch(request)
+        content = await asyncio.to_thread(response.read)
+        return httpx.Response(response.status_code, headers=response.headers, content=content)
+
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", server)
+    monkeypatch.setattr(run_agent_eval, "ThreadingHTTPServer", server)
+    monkeypatch.setattr(run_agent_eval, "free_port", lambda: next(ports))
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original_client(transport=httpx.MockTransport(dispatch), **kw))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original_async_client(transport=httpx.MockTransport(async_dispatch), **kw))
+    # httpx.get constructs its own Client; use the same transport explicitly.
+    def get(url, **kwargs):
+        with original_client(transport=httpx.MockTransport(dispatch), trust_env=False) as client:
+            kwargs.pop("trust_env", None)
+            return client.get(url, **kwargs)
+
+    monkeypatch.setattr(httpx, "get", get)
+    yield
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    for target in servers.values():
+        target.server_close()
+
+
+def test_fixture_server_serves_web_fixtures_and_logs_hosts(suite: Path, inprocess_http) -> None:
     import httpx
 
     with run_agent_eval.FixtureServer(suite / "fixtures/web", port=run_agent_eval.free_port()) as server:
@@ -493,7 +596,7 @@ def _http_server(handler):
 
 
 @pytest.fixture
-def audited(monkeypatch, tmp_path: Path):
+def audited(monkeypatch, tmp_path: Path, inprocess_http):
     from http.server import BaseHTTPRequestHandler
 
     from app.core.config import get_settings
@@ -592,7 +695,7 @@ def test_the_backends_two_step_done_events_count_one_step() -> None:
 
 
 @pytest.fixture
-def sse_server():
+def sse_server(inprocess_http):
     import threading
     import time
     from http.server import BaseHTTPRequestHandler
@@ -735,6 +838,7 @@ def test_backend_startup_respects_the_task_deadline(monkeypatch, tmp_path: Path)
             return None
 
     monkeypatch.setattr(run_agent_eval.subprocess, "Popen", lambda *_a, **_k: Alive())
+    monkeypatch.setattr(run_agent_eval, "free_port", lambda: 18000)
     monkeypatch.setattr(run_agent_eval.httpx, "get", lambda *_a, **_k: (_ for _ in ()).throw(run_agent_eval.httpx.ConnectError("no")))
     backend = run_agent_eval.Backend(tmp_path, tmp_path, tmp_path / "log", None)
     monkeypatch.setattr(backend, "stop", lambda: None)

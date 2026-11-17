@@ -1,5 +1,23 @@
 # 04 — Already done (updated 2026-11-18)
 
+## 2026-11-18 — Full-suite isolation and offline acceptance
+
+- Replaced implicit personal-library dependencies with temporary authored catalog
+  metadata and release-shaped evaluator fixtures. Preserved catalog-wide alias,
+  correction, ambiguity, sticky-focus, adapter and source-identity assertions.
+- Removed production snapshot reads; disabled dotenv before app imports; added
+  direct/encoded-URI production database rejection regressions. Frozen release
+  counts/checksums remain unchanged and require an explicit external fixture root.
+- Exercised actual static HTTP, redirect/audit and SSE handlers with an in-process
+  transport. Socket permissions no longer fail those tests; streaming deadline
+  and child-thread teardown checks remain active.
+- Full backend **2789 passed, 0 failed, 0 errors, 13 skipped** (322.50 s).
+  Eight R3 acceptance checks passed (12.98 s), including 8→12 expansion,
+  300/341-card request bounds, contextual extraction, complete source register,
+  promoted-asset metadata and checkpoint reuse. Graphify/whitespace checks pass.
+- No runtime product/model changes, production data/services, PDF/Typst output,
+  sealed research evaluation, staging or commits in this correction.
+
 ## 2026-11-18 — R3 independent review fixes
 
 - Removed the blocking publication-lock retry loop. Async lock retries retain

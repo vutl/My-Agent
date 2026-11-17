@@ -12,6 +12,8 @@ import asyncio
 from types import SimpleNamespace
 import pytest
 
+pytestmark = pytest.mark.usefixtures("isolated_catalog")
+
 
 class _Msg:
     def __init__(self, role: str, content: str):

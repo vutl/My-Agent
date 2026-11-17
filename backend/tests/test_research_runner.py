@@ -26,6 +26,27 @@ PAGE = QUOTE + "\n" + "Independent observations and methodology provide supporti
 QUESTIONS = [dict(text=f"Question number {i} about evidence", angle="numbers", source_hints=["web"]) for i in range(3)]
 
 
+@pytest.mark.parametrize("uri", [False, True])
+def test_test_environment_rejects_production_database_before_opening(tmp_path, uri):
+    from pathlib import Path
+    import sqlite3
+
+    checkout = Path(__file__).resolve().parents[2]
+    production = checkout / "data/sqlite/app.db"
+    database = production.as_uri() + "?mode=ro" if uri else production
+    with pytest.raises(AssertionError, match="production database"):
+        sqlite3.connect(database, uri=uri)
+    # The guard permits real isolated databases and SQLite's memory URI.
+    database = tmp_path / "isolated.db"
+    with sqlite3.connect(database.as_uri() if uri else database, uri=uri) as connection:
+        assert connection.execute("SELECT 1").fetchone() == (1,)
+    with sqlite3.connect("file::memory:?cache=shared" if uri else ":memory:", uri=uri) as connection:
+        assert connection.execute("SELECT 1").fetchone() == (1,)
+    settings = get_settings()
+    assert not settings.data_dir.resolve().is_relative_to(checkout / "data")
+    assert settings.assistant_workspace.resolve().is_relative_to(settings.data_dir.resolve())
+
+
 class ScriptedClient:
     def __init__(self):
         self.seen = []

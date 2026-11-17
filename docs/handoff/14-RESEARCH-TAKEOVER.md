@@ -1,5 +1,92 @@
 # Deep research takeover — 2026-11-18
 
+## 2026-11-18 — Offline full-suite correction and remaining external gates
+
+The default backend command now exits successfully without a production-library
+snapshot: **2789 passed, 0 failed, 0 errors, 13 skipped, 7 warnings** in
+**322.50 s**. The skips are explicit prerequisites, not passing assertions:
+ten frozen external-data checks need a supplied evaluation snapshot, and three
+existing code-sandbox tests cannot nest Seatbelt in this host sandbox.
+
+- Session setup disables dotenv before importing app settings and creates fresh
+  temporary runtime/workspace roots. It no longer reads/copies an installed DB
+  or WAL. The connection guard rejects direct and percent-encoded production
+  SQLite paths; isolated files and memory URIs have positive controls.
+- Catalog tests use authored navigation metadata, including ambiguous names,
+  shared topic words, method aliases and separate collection membership. Their
+  corpus-wide and sticky-focus assertions remain active. The compact-name test
+  helper decomposes accented characters before removing separators.
+- Small authored MTRAG/MMLong/SPIQA/other adapter inputs exercise actual loaders,
+  positive/zero qrel handling, version/source failures, native ZIP pixels, full
+  artifact membership, deterministic catalog generation and unscoped routing.
+  They contain no reconstructed paper results or downloaded benchmark claims.
+- Socket-bound tests use an in-process HTTPX transport around the real HTTP
+  handlers. Redirect hops, declined/forbidden requests, host auditing, SSE
+  events and timeout/teardown assertions still execute. No app server started.
+- Exact upstream counts/checksums, the upstream scorer and corpus-dependent
+  qrel resolution retain their assertions behind `--eval-fixture-root`.
+  Source-independent proposal/audit checks continue to execute by default.
+  Requesting an invalid or production fixture root fails instead of skipping.
+
+Count reconciliation:
+
+- This checkout reproduced **2699 passed, 90 failed, 2 errors, 4 skipped** in
+  **267.29 s** before the fixture corrections: **2795 collected**.
+  Failures/errors were 65 catalog, 4 history/focus, 17 evaluator-data and
+  6 socket cases (4 failures + 2 setup errors).
+- The supplied **2772 passed, 22 failed, 1 skipped** also totals **2795**.
+  Its summary alone has no per-test IDs, so an exact ID-level comparison cannot
+  be asserted. The 90-failure run additionally exposes catalog availability,
+  parametrized cases and socket restrictions; neither old run was green.
+- Of this checkout's 92 original failures/errors, **84 now pass** and **8
+  frozen-release checks are explicitly skipped** pending external inputs.
+  Seven added cases comprise six passes and one additional corpus-resolution
+  gate. Thus **2802 collected = 2789 passed + 13 skipped**. This records the
+  narrower offline pass honestly; it does not attest execution of every gate.
+
+Reproduce from `backend` with `PYTHONPATH=..` and the approved existing Python:
+
+```bash
+AYA_R3_TEST_ROOT=$(mktemp -d /tmp/aya-r3-tests.XXXXXX)
+export APP_DATA_DIR="$AYA_R3_TEST_ROOT/runtime"
+export ASSISTANT_WORKSPACE="$AYA_R3_TEST_ROOT/workspace"
+export PYTHONDONTWRITEBYTECODE=1 DOTENV_DISABLED=1
+PYTHONPATH=.. '/Users/vutl2004/Documents/My Agent/backend/.venv/bin/python' \
+  -m pytest -q -p no:cacheprovider
+```
+
+For the external checks, add `--eval-fixture-root=/path/to/isolated/retrieval_eval`.
+That root holds the frozen conversational files, optional read-only
+`catalog.sqlite`, and the pinned `public/raw` release trees. It must not point
+into production `data/`. Missing required files still fail when the option is
+provided; the default run does not silently manufacture release-sized corpora.
+
+R3 measurement gate: **8 passed** in **12.98 s**. Real scripted synthesis expands
+eight questions to twelve reviewed primary sections, preserves the reservation
+of 31 calls, and records 31/40 total lead calls (27 report), 100 worker calls,
+24 pages and **7.074 s** execution. Captured complete-request maxima:
+**30,489 chars** (expansion), **93,372** (300 cards / 80 sources), **93,426**
+(341 cards / 89 sources), all below 250,000.
+
+Rendered contextual-overview capture preserves the exact approved headings:
+
+```markdown
+### Pump A in cold weather
+Consumption was 42 watts. [W1]
+### Pump B in warm weather
+Consumption was 42 watts. [W2]
+```
+
+Those are authored test measurements. Source-register captures include linked
+full-text, abstract-only, legacy/partial-unknown, unreadable and zero-card library
+entries, marked cited/uncited honestly. Service/runner assertions verify durable
+`report_status`, `verification.coverage`, all three export paths, cited card IDs,
+promoted `retained_asset_ids`, portable/application asset links, and reuse of
+completed checkpoints without new calls. Logs/XML and rendered examples were
+captured under `/tmp/aya-r3-*`; no production data was used. Graphify AST refresh
+and `git diff --check` pass. Runtime models, report implementation, production
+services, PDF/Typst and independent/sealed quality gates remain unchanged.
+
 ## 2026-11-18 — R3 review corrections
 
 - Publication uses async lock retries outside the synchronous short transaction;
