@@ -222,7 +222,7 @@ class ResearchStore(FulltextStoreMixin):
                 connection.execute("INSERT OR IGNORE INTO research_source_urls(task_id,url,source_id) VALUES (?,?,?)",
                                    (task_id, url, existing["id"]))
                 if hit.get("pdf_url"):
-                    connection.execute("UPDATE research_sources SET pdf_url=COALESCE(pdf_url,?) WHERE id=?",
+                    connection.execute("UPDATE research_sources SET pdf_url=? WHERE id=?",
                                        (hit["pdf_url"], existing["id"]))
                 return self._get_source(connection, existing["id"])
             connection.execute("INSERT OR IGNORE INTO research_sources(id,task_id,canonical_url,url,title,kind,domain,published) "
@@ -250,7 +250,7 @@ class ResearchStore(FulltextStoreMixin):
         return _decode(connection.execute("SELECT * FROM research_sources WHERE id=COALESCE("
             "(SELECT source_id FROM research_source_redirects WHERE alias_id=?),?)", (source_id, source_id)).fetchone())
 
-    def reconcile_source(self, source_id, final_url):
+    def reconcile_source(self, source_id, final_url, *, owner_fd=None):
         """Resolve redirects before labelling evidence; keep URL and checkpoint aliases.
 
         Concurrent fetches may have reserved distinct source IDs before discovering
@@ -260,23 +260,38 @@ class ResearchStore(FulltextStoreMixin):
         key = scholarly_identity(final_url) or canonical_url(final_url)
         if not key:
             raise ValueError("invalid destination URL")
+        if owner_fd is None:
+            source = self.get_source(source_id)
+            with workspace_lease(self.root, source["task_id"]) as descriptor:
+                if descriptor is None:
+                    raise ValueError("research workspace is owned by another writer")
+                return self.reconcile_source(source_id, final_url, owner_fd=descriptor)
         with connect(self.db_path) as connection:
             connection.execute("BEGIN IMMEDIATE")
             source = self._get_source(connection, source_id)
-            if scholarly_conflict(source["url"], final_url):
-                raise ValueError("conflicting explicit paper versions or identities")
             target = _decode(connection.execute("SELECT s.* FROM research_source_aliases a "
                 "JOIN research_sources s ON s.id=a.source_id WHERE a.task_id=? AND a.canonical_url=?",
                 (source["task_id"], key)).fetchone())
+            def known_urls(item):
+                return [item["url"], *[row[0] for row in connection.execute(
+                    "SELECT url FROM research_source_urls WHERE source_id=?", (item["id"],))]]
+            if any(scholarly_conflict(a, b) for a in known_urls(source)
+                   for b in [final_url, *(known_urls(target) if target else [])]):
+                raise ValueError("conflicting explicit paper versions or identities")
             if target and target["id"] != source["id"]:
                 # An unlabelled reservation always yields to an already read source.
                 winner, loser = sorted((source, target), key=lambda s: (
                     int(s["label"][1:]) if s["label"] else float("inf"),
                     0 if s.get("processing") in {"parsing", "native_complete"} else 1, s["id"]))
-                for card in connection.execute("SELECT id,quote FROM research_cards WHERE source_id=?", (loser["id"],)).fetchall():
-                    duplicate = connection.execute("SELECT id FROM research_cards WHERE source_id=? AND quote=?",
+                self.merge_source_checkpoints(connection, winner, loser)
+                for card in connection.execute("SELECT id,quote,provenance_json FROM research_cards WHERE source_id=?", (loser["id"],)).fetchall():
+                    duplicate = connection.execute("SELECT id,provenance_json FROM research_cards WHERE source_id=? AND quote=?",
                                                    (winner["id"], card["quote"])).fetchone()
                     if duplicate:
+                        provenance = json.loads(duplicate["provenance_json"])
+                        provenance.extend(p for p in json.loads(card["provenance_json"]) if p not in provenance)
+                        connection.execute("UPDATE research_cards SET provenance_json=? WHERE id=?",
+                                           (_json(provenance), duplicate["id"]))
                         connection.execute("INSERT OR IGNORE INTO research_card_subquestions(card_id,subq_id) SELECT ?,subq_id "
                             "FROM research_card_subquestions WHERE card_id=?", (duplicate["id"], card["id"]))
                         connection.execute("DELETE FROM research_cards WHERE id=?", (card["id"],))

@@ -69,9 +69,8 @@ def main():
         from app.services.figure_enrich_service import _is_rate_limit_error
         result = {"error_type": type(exc).__name__, "quota_exhausted": _is_rate_limit_error(str(exc))}
     output = folder / request["output"]
-    temporary = output.with_suffix(".tmp")
-    temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(output)
+    from app.services.research_workspace import atomic_write_text
+    atomic_write_text(output, json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

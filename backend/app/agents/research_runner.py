@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from decimal import Decimal, DecimalException
 import hashlib
 import json
@@ -241,6 +241,35 @@ class _Runner:
         finally:
             self.require_owner()
 
+    @asynccontextmanager
+    async def vision_slot(self):
+        """Scheduler queue time belongs to the run and observes durable stops."""
+        self.check_step()
+        manager = LLM_SCHEDULER.background()
+        acquire = asyncio.create_task(manager.__aenter__())
+        stop = asyncio.create_task(self.wait_for_stop())
+        try:
+            timeout = asyncio.timeout(max(0, self.deadline - time.monotonic()))
+            try:
+                async with timeout:
+                    done, _ = await asyncio.wait((acquire, stop), return_when=asyncio.FIRST_COMPLETED)
+                    if stop in done:
+                        await stop
+                    await acquire
+            except TimeoutError as exc:
+                if timeout.expired():
+                    raise ResearchDeadline from exc
+                raise
+            self.check_step()
+            yield
+        finally:
+            for job in (acquire, stop):
+                if not job.done():
+                    job.cancel()
+            await asyncio.gather(acquire, stop, return_exceptions=True)
+            if not acquire.cancelled() and acquire.exception() is None:
+                await manager.__aexit__(None, None, None)
+
     async def emit(self, payload):
         self.require_owner(done=payload.get("stage") == "done")
         if payload["type"] == "waiting_quota":
@@ -451,9 +480,11 @@ class _Runner:
         folder.mkdir(parents=True, exist_ok=True)
         pdf_path = owned_path(folder, "download.pdf")
         landing_error = None
-        if pdf_path.is_file() and source.get("revision"):
+        if pdf_path.is_file() and source.get("revision") and not self.pdf_upgrade(source):
             document = FetchedDocument(source["url"], source["url"], source["title"], "", "pdf", saved_pdf=pdf_path)
         else:
+            if source["url"] in {hit.get("pdf_url"), source.get("pdf_url")}:
+                self.store.attempt_pdf_candidate(source["id"], source["url"])
             try:
                 document = await self.source_call(lambda: fetch_document(source["url"], context=self.context,
                     research_pdf_path=pdf_path), started=True)
@@ -462,6 +493,8 @@ class _Runner:
             except Exception as exc:
                 landing_error = exc
                 document = FetchedDocument(source["url"], source["url"], source["title"], "", "web")
+        if document.kind == "pdf":
+            self.store.attempt_pdf_candidate(source["id"], document.url)
         landing = document
         research_title = (landing.title if landing.kind != "pdf" else
                           source["title"] if source["title"] != source["url"] else document.title)
@@ -473,6 +506,8 @@ class _Runner:
                 if candidate in {document.url, document.final_url}:
                     continue
                 self.check_retry()
+                if not self.store.attempt_pdf_candidate(source["id"], candidate):
+                    continue
                 try:
                     fetched = await self.source_call(lambda: fetch_document(candidate, context=self.context,
                         research_pdf_path=pdf_path), started=True)
@@ -494,16 +529,16 @@ class _Runner:
             return self.store.get_source(source["id"])
         if landing_error is not None and not getattr(document, "saved_pdf", None):
             raise landing_error
-        source = self.store.reconcile_source(source["id"], landing.final_url)
+        source = self.store.reconcile_source(source["id"], landing.final_url, owner_fd=self.owner_fd)
         if getattr(document, "saved_pdf", None):
-            source = self.store.reconcile_source(source["id"], document.url)
+            source = self.store.reconcile_source(source["id"], document.url, owner_fd=self.owner_fd)
             # Reconciliation uses the fetched identity/redirect only. Explicit
             # conflicting revisions remain separate even when HTML points at one.
-            source = self.store.reconcile_source(source["id"], document.final_url)
+            source = self.store.reconcile_source(source["id"], document.final_url, owner_fd=self.owner_fd)
             async with self.processing_locks[source["id"]]:
                 self.require_owner()
                 source = self.store.get_source(source["id"])
-                if source["status"] == "read":
+                if source["status"] == "read" and source["content_status"] not in {"abstract_only", "excerpt"}:
                     return source
                 return await self.parse_acquired_pdf(source, document, landing, pdf_path, research_title)
         source = self.store.mark_source(source["id"], text=document.text, title=document.title,
@@ -583,7 +618,7 @@ class _Runner:
                         _is_unanchored_review(metadata=metadata, caption=asset["caption"]) or
                         is_low_signal_figure_asset(caption=asset["caption"], extraction_method=figure["extraction_method"])):
                     continue
-                async with LLM_SCHEDULER.background():
+                async with self.vision_slot():
                     self.check_step()
                     if not self.store.reserve_asset(self.task_id, asset["id"], self.settings.vision_model):
                         continue
@@ -616,19 +651,24 @@ class _Runner:
                     spans.append(span)
                 self.store.save_spans(source, spans)
 
+    @staticmethod
+    def pdf_upgrade(source):
+        return (source["content_status"] in {"abstract_only", "excerpt"} and source.get("pdf_url")
+                and source["pdf_url"] not in source["pdf_attempts"])
+
     async def read(self, hit):
         self.check()
         source = self.store.source(self.task_id, hit)
         async with self.source_locks[source["id"]]:
             self.require_owner()
             source = self.store.get_source(source["id"])
-            if source["status"] != "found":
+            if source["status"] != "found" and not self.pdf_upgrade(source):
                 if source.get("processing") == "native_complete":
                     folder = self.store.source_folder(source)
                     manifest = owned_path(folder, "parsed.json")
                     if manifest.is_file():
                         parsed = json.loads(manifest.read_text(encoding="utf-8"))
-                        figures = {self.store.add_asset(source, source["revision"], figure)["id"]: figure
+                        figures = {self.store.add_asset(source, figure.get("_research_revision") or source["revision"], figure)["id"]: figure
                                    for figure in parsed.get("figures") or []}
                         await self.describe_assets(source, figures, self.store.spans(source), owned_path(folder, "download.pdf"))
                         self.store.content_metadata(source["id"], content_status=source["content_status"],

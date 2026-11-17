@@ -1031,3 +1031,193 @@ def test_legacy_migration_never_reads_or_deletes_unowned_text(env, tmp_path, inv
             assert pointer.read_text() == ("private library data" if invalid == "outside" else "Saved report")
     assert outside.read_text() == "private library data"
     assert not env.store.scratch(tid).exists()
+
+
+@pytest.mark.parametrize("symlink", ["file", "directory"])
+def test_parser_artifact_symlinks_never_overwrite_outside_cache(tmp_path, monkeypatch, symlink):
+    import fitz
+    from app.rag import parsers
+    monkeypatch.setattr(parsers, "_parse_pdf_with_docling", lambda **kwargs: None)
+    monkeypatch.setattr(parsers, "_page_drawing_count", lambda page: 40)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    pdf = cache / "download.pdf"
+    with fitz.open() as document:
+        page = document.new_page()
+        page.insert_text((50, 50), "Native methodology provides independent evidence. " * 3)
+        document.save(pdf)
+    outside = tmp_path / "library"
+    outside.mkdir()
+    target = outside / "page_001.png"
+    target.write_bytes(b"private library image")
+    pages = cache / "artifacts" / "pages"
+    pages.parent.mkdir()
+    if symlink == "directory":
+        pages.symlink_to(outside, target_is_directory=True)
+    else:
+        pages.mkdir()
+        (pages / target.name).symlink_to(target)
+    with pytest.raises(OSError):
+        parse_pdf(pdf, cache)
+    assert target.read_bytes() == b"private library image"
+    assert list(outside.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_unversioned_alias_cannot_bridge_known_explicit_revisions(env, reverse):
+    tid = start(env)
+    v1 = env.store.source(tid, dict(url="https://arxiv.org/abs/2401.12345v1"))
+    latest_url = "https://arxiv.org/abs/2401.12345"
+    latest = env.store.source(tid, dict(url=latest_url))
+    v2 = env.store.reconcile_source(latest["id"], "https://arxiv.org/pdf/2401.12345v2")
+    # Also replace its current URL with the unversioned alias: the durable URL
+    # history, rather than only s.url, must protect the known explicit revision.
+    env.store.reconcile_source(v2["id"], latest_url)
+    with pytest.raises(ValueError, match="versions"):
+        if reverse:
+            env.store.reconcile_source(v2["id"], v1["url"])
+        else:
+            env.store.reconcile_source(v1["id"], latest_url)
+    assert len(env.store.sources(tid)) == 2
+    assert env.store.get_source(v1["id"])["id"] != env.store.get_source(v2["id"])["id"]
+
+
+@pytest.mark.parametrize("duplicate_card", [False, True])
+def test_merge_read_sources_keeps_fulltext_checkpoints_and_promotable_figures(env, monkeypatch, duplicate_card):
+    tid = start(env)
+    env.store.replace_subquestions(tid, [dict(text="Question about the shared encoder")])
+    abstract = env.store.mark_source(env.store.source(tid, dict(url="https://resolver.example/abstract", kind="paper"))["id"],
+                                     text="Original abstract observation. " * 12)
+    env.store.save_spans(abstract, [dict(span("Original abstract observation."), source_id=abstract["id"])])
+    calls = install_pdf(env, monkeypatch)
+    with owned_runner(env, tid) as instance:
+        pdf = asyncio.run(instance.read(dict(url="https://publisher.example/landing", kind="paper")))
+        asset = env.store.assets(tid, pdf["id"])[0]
+        assert pdf["label"] == "W2" and pdf["content_status"] == "full_text"
+        if duplicate_card:
+            env.store.add_card(tid, env.store.subquestions(tid)[0]["id"], abstract["id"], 1,
+                dict(claim="The diagram has a shared encoder.", quote=asset["description"], stance="supports", confidence="high",
+                     provenance=[dict(origin="native_page", source_id=abstract["id"], page=1, asset_id=None)]))
+        env.store.add_card(tid, env.store.subquestions(tid)[0]["id"], pdf["id"], 1,
+            dict(claim="The diagram has a shared encoder.", quote=asset["description"], stance="supports", confidence="high",
+                 provenance=[dict(origin="vision", source_id=pdf["id"], page=1, asset_id=asset["id"])]))
+        merged = env.store.reconcile_source(pdf["id"], abstract["url"], owner_fd=instance.owner_fd)
+        assert merged["id"] == abstract["id"] and merged["label"] == "W1"
+        assert merged["content_status"] == "full_text" and merged["acquisition"] == "parsed_pdf"
+        assert merged["coverage"] == pdf["coverage"] and merged["revision"] == pdf["revision"]
+        assert "Original abstract observation" in env.store.text(merged)
+        assert "Late native evaluation" in env.store.text(merged)
+        spans = env.store.spans(merged)
+        assert {s["source_id"] for s in spans} == {merged["id"]}
+        assert any(s["origin"] == "native_table" and s["page"] == 56 for s in spans)
+        transferred = env.store.assets(tid)[0]
+        assert Path(transferred["image_path"]).is_relative_to(env.store.source_folder(merged))
+        assert Path(transferred["image_path"]).read_bytes() == b"retained-image"
+        assert len(env.store.cards(tid)) == 1
+        assert {p["source_id"] for p in env.store.cards(tid)[0]["provenance"]} == {merged["id"]}
+        assert any(p.get("asset_id") == asset["id"] for p in env.store.cards(tid)[0]["provenance"])
+        # Simulate a resume between native checkpoint and optional vision. Asset
+        # IDs and descriptions must be reused after moving the manifest.
+        env.store.content_metadata(merged["id"], content_status="full_text", acquisition="parsed_pdf",
+                                   coverage=merged["coverage"], processing="native_complete")
+        before = len(calls)
+        resumed = asyncio.run(instance.read(merged))
+        assert len(calls) == before and len(env.store.assets(tid)) == 1
+        report = asyncio.run(write_report(tid, env.store, env.deps))
+        assert f"/assets/{asset['id']}" in report
+        assert "[W1]" in report and "[W2]" not in report
+        env.tasks.save_report(tid, dict(text=report, sources=[]), "done")
+        assert env.store.finalise(tid)
+    assert not env.store.scratch(tid).exists()
+    assert env.store.get(tid)["cleanup_completed"] == 1
+    kept = env.store.assets(tid)[0]
+    assert Path(kept["retained_path"]).read_bytes() == b"retained-image"
+    assert env.store.get_source(pdf["id"])["spans_path"] is None
+    assert resumed["id"] == abstract["id"]
+
+
+@pytest.mark.parametrize("initial_status", ["abstract_only", "excerpt"])
+def test_later_pdf_candidate_upgrades_once_preserving_identity_and_budget(env, monkeypatch, initial_status):
+    tid = start(env)
+    install_pdf(env, monkeypatch)
+    landing_url = "https://journal.example/article"
+    paywall = "https://publisher.example/paywall.pdf"
+    open_pdf = "https://repository.example/open.pdf"
+    calls = []
+    async def fetch(url, **kwargs):
+        calls.append(url)
+        if url == open_pdf:
+            kwargs["research_pdf_path"].write_bytes(b"%PDF-open-access")
+            return FetchedDocument(url, url, "Full study", "", "pdf", saved_pdf=kwargs["research_pdf_path"])
+        return FetchedDocument(url, url, "Landing", "Only abstract evidence. " * 30, "web",
+                               pdf_links=(paywall,) if url == landing_url else ())
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url=landing_url, kind="paper")))
+        env.store.content_metadata(source["id"], content_status=initial_status, acquisition="unverified_html")
+        assert env.store.get(tid)["usage"]["pages"] == 1
+        # Rediscovering a paywall must not spend another page or fetch it again.
+        asyncio.run(instance.read(dict(url=landing_url, kind="paper", pdf_url=paywall)))
+        assert calls == [landing_url, paywall]
+        # Candidate persistence happens in source(), as with a later paper search.
+        env.store.source(tid, dict(url=landing_url, kind="paper", pdf_url=open_pdf))
+    # New runner/store proves attempt checkpoints and the new candidate survive resume.
+    with owned_runner(env, tid) as instance:
+        upgraded = asyncio.run(instance.read(dict(url=landing_url, kind="paper")))
+        assert upgraded["id"] == source["id"] and upgraded["label"] == source["label"]
+        assert upgraded["content_status"] == "full_text"
+        assert env.store.get(tid)["usage"]["pages"] == 2
+        assert upgraded["pdf_attempts"] == [paywall, open_pdf]
+        assert calls == [landing_url, paywall, landing_url, open_pdf]
+        asyncio.run(instance.read(upgraded))
+        assert calls == [landing_url, paywall, landing_url, open_pdf]
+        assert env.store.get(tid)["usage"]["pages"] == 2
+        assert len(env.store.sources(tid)) == 1
+
+
+@pytest.mark.parametrize("stop", ["deadline", "finish", "cancel", "ownership"])
+def test_vision_scheduler_wait_observes_deadline_finish_and_cancellation(env, monkeypatch, stop):
+    from app.llm.scheduler import LLMScheduler
+    tid = start(env)
+    asset = make_asset(env, tid)
+    source = env.store.get_source(asset["source_id"])
+    figure = dict(image_path=asset["image_path"], caption=asset["caption"], metadata=asset["metadata"],
+                  extraction_method="pymupdf_caption_crop", page_number=1)
+    scheduler = LLMScheduler(max_concurrency=1)
+    monkeypatch.setattr(runner, "LLM_SCHEDULER", scheduler)
+    dispatched = []
+    async def forbidden(*args, **kwargs):
+        dispatched.append(args)
+        raise AssertionError("Vision must not dispatch while waiting for a permit")
+    monkeypatch.setattr(runner, "run_pdf_operation", forbidden)
+    async def exercise(instance):
+        async with scheduler.background():
+            job = asyncio.create_task(instance.describe_assets(source, {asset["id"]: figure}, [],
+                                      env.store.source_folder(source) / "download.pdf"))
+            # Let it enter the occupied scheduler before triggering the stop.
+            await asyncio.sleep(0.02)
+            assert not job.done()
+            if stop == "deadline":
+                instance.deadline = runner.time.monotonic() + 0.02
+                expected = runner.ResearchDeadline
+            elif stop == "finish":
+                env.store.update(tid, user_finish=1)
+                expected = runner.ResearchFinished
+            elif stop == "ownership":
+                env.deps.lease_valid = lambda: False
+                expected = runner._Halted
+            else:
+                job.cancel()
+                expected = asyncio.CancelledError
+            with pytest.raises(expected):
+                await asyncio.wait_for(job, 1)
+        # No abandoned acquisition task can steal a permit after stopping.
+        async with asyncio.timeout(1):
+            async with scheduler.background():
+                pass
+    with owned_runner(env, tid) as instance:
+        asyncio.run(exercise(instance))
+    assert dispatched == []
+    assert env.store.assets(tid)[0]["state"] == "pending"
+    with connect(env.store.db_path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM research_dispatches WHERE task_id=?", (tid,)).fetchone()[0] == 0

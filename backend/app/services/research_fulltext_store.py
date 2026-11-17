@@ -48,11 +48,87 @@ def migrate_fulltext(connection):
         "acquisition": "TEXT NOT NULL DEFAULT 'unverified_html'",
         "coverage_json": "TEXT NOT NULL DEFAULT '{}'",
         "processing": "TEXT NOT NULL DEFAULT 'pending'", "revision": "TEXT", "spans_path": "TEXT", "pdf_url": "TEXT",
+        "pdf_attempts_json": "TEXT NOT NULL DEFAULT '[]'",
     })
     _add_missing_columns(connection, "research_cards", {"provenance_json": "TEXT NOT NULL DEFAULT '[]'"})
 
 
 class FulltextStoreMixin:
+    def merge_source_checkpoints(self, connection, winner, loser):
+        """Caller holds the workspace lease and DB transaction; keep citation IDs.
+
+        Copy before changing pointers, leaving originals until terminal cleanup so
+        a failed transaction can be replayed. Namespace imported files to avoid
+        collisions between independently parsed sources.
+        """
+        from app.rag.artifact_io import write_artifact_bytes
+        old_folder, folder = self.source_folder(loser), self.source_folder(winner)
+        imported = owned_path(folder, "merged-" + loser["id"])
+
+        def relocated(value):
+            if not value:
+                return value
+            original = Path(value)
+            relative = original.relative_to(old_folder)
+            owned_path(old_folder, *relative.parts)
+            return str(owned_path(imported, *relative.parts))
+
+        if old_folder.exists():
+            for directory, dirs, files in os.walk(old_folder, followlinks=False):
+                for name in dirs + files:
+                    path = owned_path(old_folder, *(Path(directory) / name).relative_to(old_folder).parts)
+                    if name in files:
+                        write_artifact_bytes(relocated(path), path.read_bytes())
+        spans = self.spans(winner) + self.spans(loser)
+        for span in spans:
+            span["source_id"] = winner["id"]
+        spans = list({json.dumps(s, sort_keys=True): s for s in spans}.values())
+        if spans:
+            folder.mkdir(parents=True, exist_ok=True)
+            path = owned_path(folder, "spans.json")
+            atomic_write_text(path, json.dumps(spans, ensure_ascii=False))
+            connection.execute("UPDATE research_sources SET spans_path=? WHERE id=?", (str(path), winner["id"]))
+        texts = [self.text(s) for s in (winner, loser)]
+        text = texts[0]
+        if texts[1] and texts[1] not in text:
+            text = "\n\n".join(filter(None, (text, texts[1])))
+        if text:
+            path = owned_path(self.scratch(winner["task_id"]), winner["id"] + ".txt")
+            atomic_write_text(path, text)
+            connection.execute("UPDATE research_sources SET text_path=?,chars=?,status='read' WHERE id=?",
+                               (str(path), len(text), winner["id"]))
+        for asset in connection.execute("SELECT id,image_path FROM research_assets WHERE source_id=?", (loser["id"],)).fetchall():
+            connection.execute("UPDATE research_assets SET image_path=? WHERE id=?",
+                               (relocated(asset["image_path"]), asset["id"]))
+        rank = {"abstract_only": 0, "excerpt": 1, "partial": 2, "full_text": 3}
+        richer = max((winner, loser), key=lambda s: (rank[s["content_status"]], s["chars"]))
+        columns = ("content_status", "acquisition", "processing", "revision", "kind", "title", "fetched_at", "error")
+        connection.execute("UPDATE research_sources SET " + ",".join(c + "=?" for c in columns) +
+            ",coverage_json=?,pdf_url=COALESCE(?,pdf_url),links_json=?,pdf_attempts_json=? WHERE id=?",
+            (*(richer[c] for c in columns), json.dumps(richer["coverage"]), richer["pdf_url"],
+             json.dumps(list(dict.fromkeys(winner["links"] + loser["links"]))),
+             json.dumps(list(dict.fromkeys(winner["pdf_attempts"] + loser["pdf_attempts"]))), winner["id"]))
+        # Resume optional vision from both manifests using the original revision
+        # and asset IDs, even when the label winner was only an abstract.
+        manifests = []
+        for item in (winner, loser):
+            path = owned_path(self.source_folder(item), "parsed.json")
+            if path.is_file():
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                for figure in manifest.get("figures") or []:
+                    figure["_research_revision"] = figure.get("_research_revision") or item["revision"]
+                    if item is loser:
+                        figure["image_path"] = relocated(figure.get("image_path"))
+                manifests.append((item, manifest))
+        if manifests:
+            manifest = next((m for s, m in manifests if s is richer), manifests[0][1]).copy()
+            manifest["figures"] = [f for _, m in manifests for f in m.get("figures") or []]
+            atomic_write_text(owned_path(folder, "parsed.json"), json.dumps(manifest, ensure_ascii=False))
+        if richer is loser:
+            download = owned_path(old_folder, "download.pdf")
+            if download.is_file():
+                write_artifact_bytes(owned_path(folder, "download.pdf"), download.read_bytes())
+
     def run_folder(self, task_id):
         """The run directory, shared with reports and exports this feature keeps."""
         if self.get(task_id) is None:
@@ -67,6 +143,18 @@ class FulltextStoreMixin:
 
     def source_folder(self, source):
         return owned_path(self.scratch(source["task_id"]), source["id"])
+
+    def attempt_pdf_candidate(self, source_id, url):
+        """Persist before dispatch, including failed/unknown acquisitions."""
+        with connect(self.db_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            attempts = json.loads(connection.execute("SELECT pdf_attempts_json FROM research_sources WHERE id=?",
+                                                     (source_id,)).fetchone()[0])
+            if url in attempts:
+                return False
+            connection.execute("UPDATE research_sources SET pdf_attempts_json=? WHERE id=?",
+                               (json.dumps([*attempts, url]), source_id))
+            return True
 
     def content_metadata(self, source_id, *, content_status, acquisition, coverage=None, processing="complete", revision=None):
         if content_status not in {"abstract_only", "partial", "full_text", "excerpt"}:
@@ -108,6 +196,12 @@ class FulltextStoreMixin:
                                figure.get("caption"), image_hash], sort_keys=True)
         asset_id = hashlib.sha256(identity.encode()).hexdigest()
         with connect(self.db_path) as connection:
+            existing = connection.execute("SELECT * FROM research_assets WHERE source_id=? AND revision=? "
+                "AND image_path IS ? AND page IS ? AND caption IS ? AND image_hash IS ?",
+                (source["id"], revision, str(path) if path else None, figure.get("page_number"),
+                 figure.get("caption"), image_hash)).fetchone()
+            if existing:
+                return _decode(existing)
             connection.execute("INSERT OR IGNORE INTO research_assets "
                 "(id,task_id,source_id,revision,page,caption,image_path,metadata_json,image_hash) VALUES (?,?,?,?,?,?,?,?,?)",
                 (asset_id, source["task_id"], source["id"], revision, figure.get("page_number"), figure.get("caption"),

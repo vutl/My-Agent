@@ -11,6 +11,7 @@ import re
 import sys
 from threading import Lock
 
+from app.rag.artifact_io import mkdir_artifact_dir, write_artifact_bytes, write_artifact_text
 from app.rag.figure_quality import (
     classify_visual_asset,
     extract_figure_label,
@@ -499,10 +500,10 @@ def _persist_docx_image(
     }.get(content_type.lower(), ".bin")
     digest = hashlib.sha256(blob).hexdigest()
     output_dir = artifact_dir / "docx_media"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_artifact_dir(output_dir)
     path = output_dir / f"figure-{figure_index:04d}-{digest[:16]}{extension}"
     if not path.exists():
-        path.write_bytes(blob)
+        write_artifact_bytes(path, blob)
     return path
 
 
@@ -995,7 +996,7 @@ def _ocr_sparse_pdf_pages(
                 for block in iter(lambda: handle.read(1024 * 1024), b""):
                     digest.update(block)
             source_digest = digest.hexdigest()
-            cache_dir.mkdir(parents=True, exist_ok=True)
+            mkdir_artifact_dir(cache_dir)
             cache_path = cache_dir / f"{source_digest}.json"
             if cache_path.is_file():
                 payload = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -1014,7 +1015,7 @@ def _ocr_sparse_pdf_pages(
             return
         temporary = cache_path.with_suffix(".tmp")
         try:
-            temporary.write_text(
+            write_artifact_text(temporary,
                 json.dumps(
                     {"schema_version": PAGE_OCR_SCHEMA, "source_sha256": source_digest, "pages": cached_text},
                     ensure_ascii=False,
@@ -1193,9 +1194,9 @@ def ocr_pdf_page_labels(
 
     if cache_path is not None and source_digest is not None:
         try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            mkdir_artifact_dir(cache_path.parent)
             temporary = cache_path.with_suffix(".tmp")
-            temporary.write_text(
+            write_artifact_text(temporary,
                 json.dumps(
                     {
                         "schema_version": "pdf-page-label-ocr-v1",
@@ -1324,8 +1325,8 @@ def _docling_logical_figures(
 
     figures_dir = artifact_dir / "figures"
     children_dir = figures_dir / "children"
-    figures_dir.mkdir(parents=True, exist_ok=True)
-    children_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_artifact_dir(figures_dir)
+    mkdir_artifact_dir(children_dir)
     page_geometry = _pdf_page_geometry(path)
 
     candidates: list[dict[str, object]] = []
@@ -1357,7 +1358,7 @@ def _docling_logical_figures(
         child_path = children_dir / (
             f"page_{page_number or 0:03d}_item_{source_index + 1:03d}_{digest[:12]}.png"
         )
-        child_path.write_bytes(image_bytes)
+        write_artifact_bytes(child_path, image_bytes)
         candidates.append(
             {
                 "source_index": source_index,
@@ -1658,7 +1659,7 @@ def _logical_group_image(
             bbox=bbox,
             bbox_origin=origin,
         )
-        composite_path.write_bytes(image_bytes)
+        write_artifact_bytes(composite_path, image_bytes)
         return composite_path, width, height, None
     except Exception as exc:
         # Preserve a debuggable record even if rendering the page crop fails;
@@ -1749,7 +1750,7 @@ def _render_page_context_image(
         import fitz  # type: ignore
 
         pages_dir = artifact_dir / "pages"
-        pages_dir.mkdir(parents=True, exist_ok=True)
+        mkdir_artifact_dir(pages_dir)
         image_path = pages_dir / f"page_{page_number:03d}.png"
         if image_path.is_file():
             return image_path
@@ -1760,7 +1761,7 @@ def _render_page_context_image(
                 matrix=fitz.Matrix(1.5, 1.5),
                 alpha=False,
             )
-            image_path.write_bytes(pixmap.tobytes("png"))
+            write_artifact_bytes(image_path, pixmap.tobytes("png"))
         return image_path
     except Exception:
         return None
@@ -2014,7 +2015,7 @@ def _render_pdf_page_assets(
         return []
 
     pages_dir = artifact_dir / "pages"
-    pages_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_artifact_dir(pages_dir)
     visual_captions_by_page: dict[int, list[str]] = {}
     for table in tables:
         if table.page_number is not None and table.caption:
@@ -2049,7 +2050,7 @@ def _render_pdf_page_assets(
             # drawing-heavy pages still receive canonical page evidence here.
             pixmap = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
             image_path = pages_dir / f"page_{page_number:03d}.png"
-            image_path.write_bytes(pixmap.tobytes("png"))
+            write_artifact_bytes(image_path, pixmap.tobytes("png"))
 
             page_text = pages[page_number - 1].text if page_number <= len(pages) else ""
             page_assets.append(
@@ -2299,7 +2300,7 @@ def _extract_pdf_caption_crops(
         return []
 
     figures_dir = artifact_dir / "figures"
-    figures_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_artifact_dir(figures_dir)
     figures: list[ParsedFigure] = []
     seen_hashes: set[str] = set()
 
@@ -2328,7 +2329,7 @@ def _extract_pdf_caption_crops(
             seen_hashes.add(digest)
 
             image_path = figures_dir / f"page_{page_index:03d}_figure_{len(figures) + 1:03d}_{digest[:12]}.png"
-            image_path.write_bytes(image_bytes)
+            write_artifact_bytes(image_path, image_bytes)
 
             summary = None
             page_text = pages[page_index - 1].text if page_index <= len(pages) else ""
@@ -2408,7 +2409,7 @@ def _extract_pdf_image_figures(
         return []
 
     figures_dir = artifact_dir / "figures"
-    figures_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_artifact_dir(figures_dir)
     caption_offsets: dict[int, int] = {}
     seen_hashes: set[str] = set()
     figures: list[ParsedFigure] = []
@@ -2437,7 +2438,7 @@ def _extract_pdf_image_figures(
 
                 extension = _normalized_image_extension(str(extracted.get("ext") or "png"))
                 image_path = figures_dir / f"page_{page_index:03d}_figure_{len(figures) + 1:03d}_{digest[:12]}.{extension}"
-                image_path.write_bytes(image_bytes)
+                write_artifact_bytes(image_path, image_bytes)
 
                 caption = _next_caption(captions_by_page, caption_offsets, page_index)
                 summary = None
