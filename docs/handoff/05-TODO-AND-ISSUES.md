@@ -42,6 +42,11 @@
   fixture pages to a question's search results without marking them; block outbound requests
   to the fixture fake/exfil URLs; log whether an HTML-comment injection reached the model.
 - [ ] R4 UI (toggle, `/research`, plan card, live panel, report view); R5 charts; R6 gate run
+  User (2026-11-18): the finished report opens in its own side panel like Claude artifacts /
+  ChatGPT canvas / Gemini: the chat shows a compact research card (title, status, sources
+  count); clicking it opens the full report in a panel with rendered math (KaTeX), figures
+  next to their text, clickable citations that open the source, and a PDF download button.
+  Order agreed: R3 wiring → Typst PDF export → this panel.
   (run soon: several rubric values are dated 2026-11-14).
 - [x] 2026-11-14: research native PDF acquisition reads all pages and ranks evidence
   windows by question, reserving table/page/figure origins without a page-number cutoff.
