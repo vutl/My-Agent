@@ -69,15 +69,15 @@ def test_exhausted_outline_budget_exports_only_explicit_partial(env):
     async def no_budget(*args):
         raise SynthesisBudgetExceeded
     report = invoke(env, no_budget)
-    assert report.status == "partial" and not report.sources
-    assert "insufficient" in report.text and "42 watts" not in report.text
+    assert report.status == "interim" and report.sources
+    assert "Interim report" in report.text and "synthesis and support review are incomplete" in report.text
     assert "42 watts" in report.evidence  # retained evidence is available for audit
 
 
 def test_zero_section_allowance_never_dispatches_a_model_call(env):
     model = Model()
     report = invoke(env, model, sections=0)
-    assert report.status == "partial" and not model.calls
+    assert report.status == "interim" and not model.calls
 
 
 def test_cancel_never_exports_or_makes_model_calls(env):
@@ -126,7 +126,7 @@ def test_null_completed_response_is_cached_not_repeated(env, null_role):
     first = invoke(env, nullable)
     previous = list(calls)
     second = invoke(env, nullable)
-    assert first.status == second.status == "partial" and calls == previous
+    assert first.status == second.status == ("partial" if null_role == "report_overview" else "interim") and calls == previous
 
 
 def test_malformed_model_output_is_visible_partial_not_a_fallback(env):
@@ -135,7 +135,7 @@ def test_malformed_model_output_is_visible_partial_not_a_fallback(env):
         calls.append(role)
         return dict(sections=[dict(title="Invented evidence", card_ids=["invented"])])
     report = invoke(env, bad)
-    assert report.status == "partial" and calls == ["report_outline"]
+    assert report.status == "interim" and calls == ["report_outline"]
     assert "Invented evidence" not in report.text
 
 
@@ -159,6 +159,42 @@ def test_malformed_json_replays_as_controlled_partial(env, bad_role, bad_value):
             return bad_value
         return await model(role, data, schema)
     report = invoke(env, malformed)
-    assert report.status == "partial" and "Must not be published" not in report.text
+    assert report.status == "interim" and "Must not be published" not in report.text
     completed = list(calls)
-    assert invoke(env, malformed).status == "partial" and calls == completed
+    assert invoke(env, malformed).status == "interim" and calls == completed
+
+
+def test_service_publication_rejection_removes_staging(env):
+    settings, tid, store = env
+    def reject(prepared, report):
+        assert prepared.staging.is_dir() and not prepared.files.report.exists()
+        raise asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(build_report(task_id=tid, store=store, workspace=settings.assistant_workspace,
+            model_policy=dict(model="approved-lead"), max_sections=2, call=Model(), check=lambda: None, publish=reject))
+    assert not list(settings.assistant_workspace.rglob("manifest.json"))
+    assert not list(settings.assistant_workspace.rglob(".research-report-*"))
+
+
+def test_retained_asset_metadata_identifies_promoted_used_assets(env):
+    from pathlib import Path
+    from app.db.sqlite import connect
+    settings, tid, store = env
+    card = store.cards(tid)[0]
+    source = store.get_source(card["source_id"])
+    folder = store.source_folder(source)
+    folder.mkdir(parents=True, exist_ok=True)
+    image = folder / "diagram.png"
+    image.write_bytes(b"offline diagram bytes")
+    asset = store.add_asset(source, "revision", dict(page_number=1, bbox=[1, 2, 3, 4],
+        caption="Architecture", image_path=str(image), metadata=dict(quality_status="accepted")))
+    with connect(store.db_path) as connection:
+        connection.execute("UPDATE research_cards SET provenance_json=? WHERE id=?",
+            (json.dumps([dict(origin="native_caption", page=1, asset_id=asset["id"])]), card["id"]))
+    report = invoke(env, Model())
+    assert report.retained_asset_ids == {asset["id"]}
+    assert f"/research/{tid}/assets/{asset['id']}" in report.text
+    portable = report.files.report.read_text()
+    assert "](assets/" in portable and "](/research/" not in portable
+    assert json.loads(report.files.manifest.read_text())["provenance"]["retained_asset_ids"] == [asset["id"]]
+    assert Path(store.assets(tid)[0]["retained_path"]).is_file()

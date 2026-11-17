@@ -151,6 +151,7 @@ class TaskWorker:
                     self.store.get(claimed.id).lease_until == lease[0]
                     and datetime.fromisoformat(lease[0]) > self.clock()
                 )
+                deps.current_lease = lambda: lease[0]
                 options = execution_options(self.store, claimed.id)
                 runner = execute_research if claimed.kind == "research" else execute_task
                 async with aclosing(runner(claimed.id, deps)) as events:

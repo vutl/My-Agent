@@ -1,4 +1,19 @@
-# 05 — TODO và vấn đề tồn đọng (2026-11-14)
+# 05 — TODO và vấn đề tồn đọng (2026-11-18)
+
+## 2026-11-18 — R3 integration follow-up
+
+- [x] Wire reviewed synthesis, full-depth reservation, contextual extraction,
+  bounded requests, durable report metadata and publication ownership fence.
+- [x] Scripted 8→12 expansion: twelve reviewed questions, 31/40 lead calls;
+  300/341-card complete requests remain below 250k chars. No live quality claim.
+- [ ] Run bounded public development research and independent report-content
+  review; sealed evaluation and rollout require their separate gates.
+- [ ] Cleanup should consume durable `retained_asset_ids` explicitly. Its current
+  renderer-owned image-link recognition is preserved; full-text cleanup changes
+  are outside the user's allowed R3 files. Preserve manual report exports.
+- [ ] Existing full-suite missing-data and sandbox loopback failures reproduced
+  in an isolated control. focused **650 passed, 0 failed** (150.52 s); full backend **2689 passed, 90 failed, 4 skipped, 2 errors** (227.74 s). Control: **2638 passed, the same 90 failures and 2 errors, 4 skipped**; all 92 failing/error IDs match.
+
 
 ## 2026-11-17 — Full-text follow-ups (non-blocking, from the delta review)
 
@@ -25,8 +40,8 @@
   parser, provenance, durable reservations/resume, recoverable cited-image retention,
   cleanup and interim report/API coverage warnings. Offline required gate:
   **319 passed, 0 failed (60.74 s)**; affected parser/ingest/worker gate **126 passed, 0 failed**.
-- [ ] R3 remains a separate packet. Do not treat the interim writer as synthesis or
-  these offline regressions as a live/sealed quality gate.
+- [x] R3 integrated on 2026-11-18 (see current entry). Live/independent/sealed
+  quality gates remain separate from these offline implementation regressions.
 - [ ] Scanned/sparse PDF pages remain partial in research's native-only path; optional
   vision does not make generated numbers native evidence. Native-caption/table
   numeric cards remain supported; generated-only numeric cards are rejected.

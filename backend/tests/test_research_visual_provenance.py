@@ -54,7 +54,8 @@ def test_quantities_without_digits_require_native_evidence_through_report(env, s
     if origin == "vision":
         assert not cards and statement not in report
         assert env.store.get(tid)["usage"]["cards_rejected"] >= 1
-        assert "No verified evidence found" in report
+        assert "No usable retained evidence found" in report
+        assert "synthesis and support review are incomplete" in report
     else:
         assert len(cards) == 1 and cards[0]["provenance"][0]["origin"] == origin
         assert "“" + statement + "” [W1]" in report

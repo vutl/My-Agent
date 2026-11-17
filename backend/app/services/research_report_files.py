@@ -6,6 +6,7 @@ exported. All files are committed together outside research scratch storage.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
@@ -22,6 +23,20 @@ class ReportFiles:
     report: Path
     evidence: Path
     manifest: Path
+
+
+@dataclass
+class PreparedReport:
+    files: ReportFiles
+    publish_callback: Callable[[], ReportFiles]
+    staging: Path | None = None
+
+    def publish(self):
+        return self.publish_callback()
+
+    def discard(self):
+        if self.staging is not None and self.staging.exists():
+            shutil.rmtree(self.staging)
 
 
 def _digest(text: str) -> str:
@@ -44,13 +59,13 @@ def _owned_directory(path: Path, root: Path) -> Path:
     return path
 
 
-def export_report(
+def prepare_report(
     *, workspace: Path, task_id: str, report: str, evidence: str,
     status: str, created_at: datetime | None = None, assets: dict[str, bytes] | None = None,
     provenance: dict | None = None,
     revision: str | None = None,
-) -> ReportFiles:
-    """Publish a report pair atomically; never overwrite a different report.
+) -> PreparedReport:
+    """Prepare a report pair atomically; never overwrite a different report.
 
     task_id is an internal durable identity, never a question-derived path.
     Status is explicit: an interim/partial export must not masquerade as a
@@ -114,8 +129,20 @@ def export_report(
                 raise FileExistsError("Retained report asset is unsafe or damaged")
         return paths
 
+    paths = ReportFiles(target / "report.md", target / "evidence.md", target / "manifest.json")
     if target.exists():
-        return existing()
+        existing()  # Hash orphaned/existing revisions before entering the DB lock.
+        checked = [paths.report, paths.evidence, paths.manifest] + [target / "assets" / name for name in assets]
+        def signature(path):
+            stat = path.lstat()
+            return (stat.st_dev, stat.st_ino, stat.st_mode, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        signatures = {path: signature(path) for path in checked}
+        def unchanged():
+            _owned_directory(target, root)
+            if any(path.is_symlink() or signature(path) != saved for path, saved in signatures.items()):
+                raise FileExistsError("Validated report revision changed before publication")
+            return paths
+        return PreparedReport(paths, unchanged)
     staging = Path(tempfile.mkdtemp(prefix=".research-report-", dir=parent))
     try:
         metadata = {**expected, "created_at": (created_at or datetime.now(UTC)).isoformat()}
@@ -134,16 +161,35 @@ def export_report(
                 stream.flush()
                 os.fsync(stream.fileno())
         _sync_directory(staging)
-        # The destination is absent or a concurrent publisher has completed a
-        # nonempty directory. Never replace its individual files piecemeal.
-        try:
+        def publish():
+            # Explicit no-overwrite check, including empty directories/symlinks.
+            _owned_directory(parent, root)
+            _owned_directory(staging, root)
+            if target.exists() or target.is_symlink():
+                raise FileExistsError("Report revision appeared after preparation; revalidate before publication")
             staging.rename(target)
             _sync_directory(parent)
-        except OSError:
-            if target.exists():
-                return existing()
-            raise
-        return existing()
-    finally:
+            return paths
+        return PreparedReport(paths, publish, staging)
+    except BaseException:
         if staging.exists():
             shutil.rmtree(staging)
+        raise
+
+
+def export_report(**kwargs):
+    """Compatibility entry point for standalone exports without task publication."""
+    prepared = prepare_report(**kwargs)
+    try:
+        try:
+            return prepared.publish()
+        except FileExistsError:
+            # A concurrent standalone export may have won the rename. Hash it
+            # outside any task transaction before adopting an exact match.
+            retry = prepare_report(**kwargs)
+            try:
+                return retry.publish()
+            finally:
+                retry.discard()
+    finally:
+        prepared.discard()

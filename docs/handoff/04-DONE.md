@@ -1,4 +1,23 @@
-# 04 — Already done (updated 2026-11-14)
+# 04 — Already done (updated 2026-11-18)
+
+## 2026-11-18 — R3 report integration
+
+- Wired the reviewed service to existing scheduler/client/model policy, durable
+  report metadata and atomic answer/status/research-stage persistence.
+- Added persistent full-depth call/time reservations, funded question admission,
+  independent collection/report controls, finish/backoff handling and cached resume.
+- Added compact question outlines, bounded evidence selection, primary-first parallel
+  write/review pairs, accepted-only deep overview and context-fingerprinted extracts.
+- Registered survey-depth role instructions: cross-source comparison and evaluation,
+  evidence limitations, research gaps and labelled experiment proposals. Renderer
+  owns citations, safe links and the complete read/unreadable source register.
+- Staged immutable revisions before the lease/deadline transaction; preserved orphan
+  recovery, no-overwrite validation, staging cleanup and portable retained assets.
+- Scripted 8→12: twelve reviewed sections, 31 total lead calls / 27 report calls,
+  100 worker calls, 24 pages, 7.84 s. Complete-request maxima: 30,489 chars;
+  300 cards/80 sources: 93,372; 341 cards/89 sources: 93,432. Not quality scores.
+- focused **650 passed, 0 failed** (150.52 s); full backend **2689 passed, 90 failed, 4 skipped, 2 errors** (227.74 s). Control: **2638 passed, the same 90 failures and 2 errors, 4 skipped**; all 92 failing/error IDs match. Isolated database/workspace fixtures and production-DB
+  connection rejection; Graphify AST refresh and whitespace checks completed.
 
 ## 2026-11-14 — Five independent full-text blocking findings
 

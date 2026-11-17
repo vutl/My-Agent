@@ -1,4 +1,42 @@
-# Deep research takeover — 2026-11-14
+# Deep research takeover — 2026-11-18
+
+## 2026-11-18 — R3 runner integration (offline implementation)
+
+- Runner uses `build_report` through the existing scheduled, pinned 9router lead
+  callback. Durable answers include report status/reason, export paths, cited card
+  IDs, promoted asset IDs and verification coverage; live delivery follows commit.
+- Persisted policy reserves all 4/8/12 primary slots before collection, plus deep
+  comparisons when funded. Default reservations: 8/17/31 calls and 330/705/1305 s
+  at concurrency two. Finish stops collection and still synthesises; cancellation,
+  lease loss and hard deadlines cannot publish. Section write/review pairs reserve
+  together; completed checkpoints, including JSON null, never get fresh allowance.
+- Question-led compact outlines, deterministic restoration, 24-card/65k section
+  packets, concurrent primary sections before comparisons, and bounded deep
+  overviews preserve support review. Quick/standard extracts carry exact reviewed
+  titles/fingerprints. Prompts require source synthesis, comparisons, evaluation,
+  research gaps and grounded `inference`/`proposal` experiment ideas.
+- Staged immutable exports pass a current-lease/status/deadline fence under
+  `BEGIN IMMEDIATE`; answer, terminal status and final research events commit
+  together. Existing/orphaned revisions are hashed before the lock and rechecked;
+  rejection removes staging. No PDF/Typst, model switch or production restart.
+- Appendix independently registers every read/unreadable source, including
+  uncited/zero-card/library entries, safe links, dates and honest unknown coverage.
+  Interim reports prominently disclose incomplete synthesis/support review.
+- Measured scripted eight-to-twelve run: twelve reviewed primary sections,
+  31 total lead calls (27 report), 100 worker calls, 24 pages, 7.84 s wall usage;
+  reservation remains 31. Complete request maxima: 30,489 chars for expansion,
+  93,372 for 300 cards/80 sources, 93,432 for 341 cards/89 sources (<250,000).
+  These measure bounded execution, not independent report quality.
+- Validation: focused **650 passed, 0 failed** (150.52 s); full backend **2689 passed, 90 failed, 4 skipped, 2 errors** (227.74 s). Control: **2638 passed, the same 90 failures and 2 errors, 4 skipped**; all 92 failing/error IDs match. Fixtures isolate DB and assistant workspace;
+  test connection guard rejects production database paths. Graphify was absent
+  initially; AST-only refresh regenerated it without model/API calls.
+- Rollout gates remain public development research, independent content review
+  and separately authorised sealed evaluation. Cleanup's explicit consumption of
+  retained asset IDs remains outside this file-limited integration packet (the
+  existing cleanup still recognises renderer-owned asset links).
+
+The historical implementation boundary below predates this integration.
+
 
 ## Scope and safety
 
@@ -11,7 +49,7 @@ library, start/restart the production worker, or open the sealed research suite
 as part of this packet. The backend on :7777 was checked: it has no auto-reload.
 No source/runtime model defaults were changed.
 
-## Current implementation boundary
+## Historical implementation boundary (2026-11-14)
 
 The new R3 core is implemented and tested, **but not yet wired into the runner**:
 
@@ -88,7 +126,7 @@ is code review, **not** independent evaluation of real report quality.
 The core reviewer findings were fixed with paired tests but have not received a
 new independent approval after the last fixes. Do not call this packet released.
 
-## Remaining integration and acceptance
+## Historical remaining integration and acceptance (2026-11-14)
 
 1. Complete/review the full-text packet and its isolated tests before merge.
 2. Attach the R3 service to a pinned, scheduled lead callback with the reserved

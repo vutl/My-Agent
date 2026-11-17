@@ -70,7 +70,7 @@ class Client:
 
 @pytest.fixture
 def env(tmp_path):
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, assistant_workspace=tmp_path / "workspace")
     init_db(settings.sqlite_db_path)
     store = TaskStore(settings.sqlite_db_path)
     conversation = ChatHistory(store.db_path).ensure_conversation(None, "Tasks")

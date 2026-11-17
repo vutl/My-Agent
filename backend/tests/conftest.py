@@ -1,6 +1,7 @@
 """Keep import-time app initialization away from the user's runtime data."""
 from pathlib import Path
 import shutil
+import sqlite3
 from tempfile import TemporaryDirectory
 
 import pytest
@@ -26,6 +27,18 @@ def pytest_configure(config):
             shutil.copyfile(journal, target.with_name(target.name + "-wal"))
     patch = pytest.MonkeyPatch()
     patch.setenv("APP_DATA_DIR", directory.name)
+    patch.setenv("ASSISTANT_WORKSPACE", str(Path(directory.name) / "workspace"))
+    original_connect = sqlite3.connect
+    checkout = Path(__file__).resolve().parents[2]
+
+    def isolated_connect(database, *args, **kwargs):
+        if str(database) != ":memory:":
+            path = Path(database).resolve()
+            if path.is_relative_to(checkout / "data") or "/My Agent/data/" in str(path):
+                raise AssertionError("Tests must never open the production database")
+        return original_connect(database, *args, **kwargs)
+
+    patch.setattr(sqlite3, "connect", isolated_connect)
     get_settings.cache_clear()
 
     def cleanup():

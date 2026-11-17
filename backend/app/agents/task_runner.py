@@ -124,6 +124,7 @@ class TaskDeps:
     audit: Callable[..., Any] | None = None
     configure: Callable[[dict[str, Any]], None] | None = None
     lease_valid: Callable[[], bool] | None = None
+    current_lease: Callable[[], str | None] | None = None
     library_searcher: Callable[..., Awaitable[list[dict[str, Any]]]] | None = None
 
 

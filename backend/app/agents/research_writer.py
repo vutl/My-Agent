@@ -2,15 +2,18 @@
 from collections import defaultdict
 import re
 
+from app.agents.research_report_render import escape, _url
+from app.agents.research_synthesis import Synthesis
+
 
 LABELS = {
-    "vi": {"assumptions": "Giả định", "none": "Chưa tìm được bằng chứng đã kiểm chứng.",
+    "vi": {"assumptions": "Giả định", "none": "Chưa có bằng chứng phù hợp được giữ lại.",
            "further": "Hướng tìm hiểu tiếp", "sources": "Nguồn", "accessed": "truy cập",
            "web": "Trang web", "pdf": "PDF", "paper": "Bài báo khoa học", "wiki": "Wikipedia",
            "library": "Thư viện của cậu", "abstract_only": "Chỉ truy cập được trang giới thiệu/tóm tắt",
            "partial": "Phạm vi đọc chưa đầy đủ", "coverage": "Phạm vi đọc", "interim": "Báo cáo tạm thời",
            "visual_inference": "Suy luận từ hình ảnh (mô tả do mô hình tạo)"},
-    "en": {"assumptions": "Assumptions", "none": "No verified evidence found.",
+    "en": {"assumptions": "Assumptions", "none": "No usable retained evidence found.",
            "further": "Further directions", "sources": "Sources", "accessed": "accessed",
            "web": "Web pages", "pdf": "PDFs", "paper": "Papers", "wiki": "Wikipedia", "library": "Your library", "abstract_only": "Abstract/landing page only",
            "partial": "Partial coverage", "coverage": "Coverage", "interim": "Interim report",
@@ -19,7 +22,7 @@ LABELS = {
 
 
 def _plain(value):
-    return re.sub(r"\[([WS]\d+)\]", "", str(value))
+    return escape(re.sub(r"\[([WS]\d+)\]", "", str(value)))
 
 
 def _claim(card, labels):
@@ -31,12 +34,21 @@ def _claim(card, labels):
     return _plain(card["claim"])
 
 
-async def write_report(run_id, store, deps) -> str:
+async def write_report(run_id, store, deps=None, *, structured=False, reason="synthesis_incomplete"):
+    if structured:
+        sources = {s["id"] for s in store.sources(run_id) if s["status"] == "read" and s["label"]}
+        sections = []
+        for q in store.subquestions(run_id):
+            blocks = [dict(text=c["quote"], kind="inference" if any(p.get("origin") == "vision"
+                for p in c.get("provenance", [])) else "finding", card_ids=[c["id"]])
+                for c in store.cards(run_id, q["id"]) if c["source_id"] in sources]
+            sections.append(dict(id=q["id"], title=q["text"], blocks=blocks, tables=[]))
+        return Synthesis(sections, [], [dict(id="report", reason=reason)], "interim", dict(reason=reason))
     run = store.get(run_id)
     brief = run["brief"]
     text = LABELS["vi" if str(run.get("language") or "vi").casefold().startswith("vi") else "en"]
     # The user's question is the title; the objective is its restatement.
-    lines = ["# " + _plain(run["question"]), "", "*" + text["interim"] + "*"]
+    lines = ["# " + _plain(run["question"]), "", "**" + text["interim"] + " — " + ("tổng hợp và kiểm chứng chưa hoàn tất." if run["language"].startswith("vi") else "synthesis and support review are incomplete.") + "**", "", "Stop: " + escape(run.get("stop_reason") or "unknown") + "; synthesis: " + escape(reason)]
     assets = {a["id"]: a for a in store.assets(run_id)}
     if brief.get("objective") and _plain(brief["objective"]).strip() != _plain(run["question"]).strip():
         lines += ["", _plain(brief["objective"])]
@@ -80,5 +92,5 @@ async def write_report(run_id, store, deps) -> str:
             if coverage.get("pages_total") is not None:
                 warnings.append(f"{text['coverage']}: {coverage.get('pages_parsed', 0)}/{coverage['pages_total']}")
             suffix = " — " + "; ".join(warnings) if warnings else ""
-            lines.append(f"- [{source['label']}] {_plain(source['title'])} — {_plain(source['url'])} ({text['accessed']} {source['fetched_at'][:10]}){suffix}")
+            lines.append(f"- [{source['label']}] {_plain(source['title'])} — {_url(source['url'])} ({text['accessed']} {source['fetched_at'][:10]}){suffix}")
     return "\n".join(lines)

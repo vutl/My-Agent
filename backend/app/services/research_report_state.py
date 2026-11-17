@@ -4,9 +4,12 @@ import json
 from app.db.sqlite import connect
 
 
+STATE_VERSION = "research-report-state-v2"
+
+
 class ReportCheckpoint:
     def __init__(self, db_path, task_id, policy_fingerprint):
-        self.db_path, self.task_id, self.policy = db_path, task_id, policy_fingerprint
+        self.db_path, self.task_id, self.policy = db_path, task_id, STATE_VERSION + ":" + policy_fingerprint
         with connect(db_path) as connection:
             connection.execute("CREATE TABLE IF NOT EXISTS research_report_steps ("
                 "task_id TEXT NOT NULL REFERENCES research_runs(task_id) ON DELETE CASCADE,"
