@@ -1221,3 +1221,36 @@ def test_vision_scheduler_wait_observes_deadline_finish_and_cancellation(env, mo
     assert env.store.assets(tid)[0]["state"] == "pending"
     with connect(env.store.db_path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM research_dispatches WHERE task_id=?", (tid,)).fetchone()[0] == 0
+
+
+def test_artifact_writes_follow_trusted_ancestor_links_only(tmp_path, monkeypatch):
+    """Library ingest keeps working under a symlinked data directory and under
+    root-owned system links (macOS /tmp, /var); other links are still refused."""
+    import os
+    from types import SimpleNamespace
+    from app.rag import artifact_io
+
+    real = tmp_path / "real-data"
+    real.mkdir()
+    data_link = tmp_path / "data"
+    data_link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setattr("app.core.config.get_settings", lambda: SimpleNamespace(data_dir=data_link))
+    artifact_io.write_artifact_bytes(data_link / "visual" / "doc" / "page_001.png", b"png")
+    assert (real / "visual" / "doc" / "page_001.png").read_bytes() == b"png"
+
+    # A user-owned link below the data directory is not configuration: refused.
+    outside = tmp_path / "library"
+    outside.mkdir()
+    (real / "visual" / "evil").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(OSError):
+        artifact_io.write_artifact_bytes(data_link / "visual" / "evil" / "x.png", b"x")
+    assert list(outside.iterdir()) == []
+
+    if os.path.islink("/tmp") and os.lstat("/tmp").st_uid == 0:
+        target = Path("/tmp") / f"aya-artifact-io-{os.getpid()}" / "a.txt"
+        try:
+            artifact_io.write_artifact_text(target, "ok")
+            assert target.read_text() == "ok"
+        finally:
+            target.unlink(missing_ok=True)
+            target.parent.rmdir()

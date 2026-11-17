@@ -1,5 +1,14 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-14)
 
+## 2026-11-17 — Full-text follow-ups (non-blocking, from the delta review)
+
+- [ ] Upgrade after a failed PDF parse: when an abstract-only source's PDF failed to parse and a
+  new open-access PDF candidate appears later, try the new candidate first instead of refetching
+  the failed URL (wasted budget). Test: failed parse → later usable OA PDF → upgraded.
+- [ ] Merging a `complete` source with a `native_complete` one can mark the merge complete while
+  imported figures still await description; keep outstanding processing per source. Test without
+  manually resetting processing after the merge.
+
 ## 2026-11-14 — Full-text research follow-up
 
 - [x] Independent five-finding review: secure checkpoint temporaries; quantitative
