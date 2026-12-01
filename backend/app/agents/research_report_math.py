@@ -23,6 +23,13 @@ cdot times div pm mp circ bullet star ast oplus otimes perp parallel mid
 ldots cdots vdots ddots dots left right big Big bigg Bigg
 hat widehat bar overline vec dot ddot tilde widetilde underbrace overbrace
 begin end
+mathrm mathbf mathit mathsf mathtt mathcal mathbb mathfrak mathscr boldsymbol bm text textrm textbf textit
+mbox operatorname Pr arg argmax argmin mathop limits nolimits displaystyle textstyle
+langle rangle lvert rvert lVert rVert Vert vert lfloor rfloor lceil rceil
+quad qquad top dagger prime odot otimes oslash triangleq coloneqq leqslant geqslant prec succ preceq succeq
+bigcup bigcap bigoplus bigotimes sqcup sqcap aleph check breve acute grave underline overrightarrow
+overset underset stackrel xrightarrow uparrow downarrow updownarrow longrightarrow longleftarrow
+varPhi varPsi varOmega varGamma varDelta varTheta varLambda varPi varSigma varUpsilon varXi
 """.split())
 ENVIRONMENTS = frozenset("matrix pmatrix bmatrix vmatrix Vmatrix cases aligned gathered split".split())
 COMMAND = re.compile(r"\\([A-Za-z]+|[^A-Za-z])")

@@ -1,4 +1,9 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
+- 2026-12-02 PDF report polish (from a rendered demo):
+  - the figure caption is generic, not the paper's own caption;
+  - a figure repeats in every section that cites it;
+  - the status label ("verified") is not localised;
+  - text after display math starts with a stray space.
 
 ## 2026-11-18 — Offline suite environment resolved
 

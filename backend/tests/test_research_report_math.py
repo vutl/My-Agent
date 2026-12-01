@@ -43,3 +43,21 @@ def test_controls_are_never_admitted(body):
 
 def test_typst_string_uses_quoted_values_and_escapes_controls():
     assert typst_string('`"\\\n\t\x00') == '"`\\"\\\\\\u{a}\\u{9}\\u{0}"'
+
+
+@pytest.mark.parametrize("formula", [
+    r"r_t = \alpha \, \mathrm{SR}_t - \beta P_t",
+    r"h_k \sim \mathcal{CN}(0, \beta_0 d_k^{-2})",
+    r"\Pr[\tau_k > \tau_{\max}] \le \epsilon",
+    r"\max_{\mathbf{q}} \sum_{k=1}^{K} \log_2\left(1 + \frac{p_k |h_k|^2}{\sigma^2}\right)",
+    r"\mathbb{E}\left[\sum_t \gamma^t r_t\right] \text{ s.t. } \lVert \mathbf{q} \rVert \le 1",
+    r"\operatorname{argmax}_a Q(s, a) = \langle \boldsymbol{w}, \phi(s) \rangle",
+])
+def test_common_paper_notation_is_admitted(formula):
+    # Papers write fonts, operators and delimiters constantly; rejecting them turned every formula into raw LaTeX.
+    assert admit(formula)
+
+
+@pytest.mark.parametrize("formula", [r"\text{#read(x)}", r"\input{x}", r'\text{"x"}', r"\def\x{y}"])
+def test_text_cannot_carry_typst_code_or_unknown_commands(formula):
+    assert not admit(formula)
