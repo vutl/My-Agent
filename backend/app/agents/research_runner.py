@@ -125,6 +125,33 @@ WINDOW_CHARS, WINDOW_STEP, WINDOWS_PER_PAGE = 3000, 2700, 3
 RESEARCH_PROVIDERS = "searxng,tavily,serper,decodo,exa,brave,jina,codex,duckduckgo"
 
 
+# Library retrieval always returns its top passages, even when nothing in the library is about the
+# question. Embedding distances near sqrt(2) mean orthogonal (unrelated) passages; on-topic passages sit
+# well below 1. 1.25 is cosine similarity of about 0.2.
+LIBRARY_MAX_DISTANCE = 1.25
+
+
+def relevant_library_hits(results, max_distance):
+    """Drop library passages unrelated to the question: a vector distance above ``max_distance``, or a
+    keyword-only match in a document with no close passage. Passages without scores are kept."""
+    def document(item):
+        return str(item.get("document_id") or item.get("filename") or "document")
+    close = {document(item) for item in results
+             if item.get("raw_vector_score") is not None and float(item["raw_vector_score"]) <= max_distance}
+    kept = []
+    for item in results:
+        distance = item.get("raw_vector_score")
+        if distance is not None:
+            if float(distance) <= max_distance:
+                kept.append(item)
+        elif item.get("raw_lexical_score") is not None:
+            if document(item) in close:
+                kept.append(item)
+        else:
+            kept.append(item)
+    return kept
+
+
 def page_windows(text, question):
     """The few passages of a page most likely to answer ``question``, in page order.
 
@@ -571,6 +598,8 @@ class _Runner:
                 # Library retrieval is optional; vendor errors must neither expose
                 # credentials nor discard successful web/academic candidates.
                 results = []
+            results = relevant_library_hits(results, float(setting(self.settings, "research_library_max_distance",
+                                                                   LIBRARY_MAX_DISTANCE)))
             grouped = {}
             for item in results:
                 doc = str(item.get("document_id") or item.get("filename") or "document")

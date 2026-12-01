@@ -1769,3 +1769,18 @@ def test_runner_interim_fallback_is_labelled(env, monkeypatch, failure):
     assert payload["report_status"] == "interim" and "Interim report" in payload["text"]
     assert "synthesis and support review are incomplete" in payload["text"] and payload["report_reason"]
     assert "private-provider" not in str(env.tasks.events(tid))
+
+
+def test_library_passages_unrelated_to_the_question_are_dropped():
+    results = [
+        dict(document_id="gateway-doc", raw_vector_score=1.4583, text="An LLM gateway"),        # orthogonal
+        dict(document_id="emotion", raw_vector_score=1.4074, text="Emotion recognition"),
+        dict(document_id="uav", raw_vector_score=0.83, text="UAV semantic communication"),
+        dict(document_id="uav", raw_lexical_score=12.0, text="UAV keyword-only passage"),        # same doc: kept
+        dict(document_id="kst", raw_lexical_score=38.0, text="Keyword-only, no close passage"),  # dropped
+        dict(document_id="unscored", text="Passage without scores"),
+    ]
+    kept = runner.relevant_library_hits(results, runner.LIBRARY_MAX_DISTANCE)
+    assert [(i["document_id"], i["text"]) for i in kept] == [
+        ("uav", "UAV semantic communication"), ("uav", "UAV keyword-only passage"), ("unscored", "Passage without scores")]
+    assert runner.relevant_library_hits(results[:2], runner.LIBRARY_MAX_DISTANCE) == []
