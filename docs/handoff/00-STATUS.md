@@ -1,4 +1,21 @@
-# 00 — Status snapshot (updated 2026-11-18)
+# 00 — Status snapshot (updated 2026-12-02)
+
+## 2026-12-02 — Research report as PDF (Typst)
+
+- R4a is merged (`2bb567e1`). The research report exports `report.typ` and `report.pdf` with:
+  - LaTeX math through MiTeX 0.2.6, probed one formula at a time; a failing formula stays literal;
+  - figures, tables with a sources column, and linked [W#] citations to the Sources list.
+- Typst compiles offline with `--root` set to the export folder; text is escaped.
+- If Typst is missing or fails, the Markdown report is still published, with the PDF marked
+  unavailable and the reason recorded.
+- The math allow-list was extended to common paper notation (\mathrm, \mathbf, \mathcal, \text,
+  \Pr, delimiters) after a rendered demo showed every formula as raw LaTeX.
+- Full backend: **2991 passed, 10 skipped**. Frontend `tsc` is clean.
+- Next:
+  - restart the production backend (ask the user first);
+  - R4b side panel;
+  - one standard research run, which needs the user's OK.
+- Polish items are in 05-TODO.
 
 ## 2026-11-18 — Reproducible offline full-suite environment
 
