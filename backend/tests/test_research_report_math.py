@@ -1,0 +1,36 @@
+import pytest
+
+from app.agents.research_report_math import admit, scan, typst_string
+
+
+@pytest.mark.parametrize("value,originals,kinds", [
+    (r"cost \$5; $a < b$ and $c > d$", ["$a < b$", "$c > d$"], ["inline", "inline"]),
+    ("$a$$b$", ["$a$", "$b$"], ["inline", "inline"]),
+    ("$$a\n< b$$ $c$", ["$$a\n< b$$", "$c$"], ["display", "inline"]),
+    ("before $unclosed", ["$unclosed"], ["inline"]),
+    ("$$a$$$b$", ["$$a$$", "$b$"], ["display", "inline"]),
+])
+def test_lossless_scanner_offsets(value, originals, kinds):
+    spans = scan(value)
+    assert [span.original for span in spans] == originals
+    assert [span.kind for span in spans] == kinds
+    assert all(value[span.start:span.end] == span.original for span in spans)
+    assert spans[-1].balanced == (value != "before $unclosed")
+
+
+@pytest.mark.parametrize("body", [r"a < b", r"c > d", r"\frac{x_1}{\sqrt{y}}", r"\sum_{i=1}^n x_i",
+                                      r"\begin{pmatrix}a & b \\ c & d\end{pmatrix}", r"|x| \leq 2"])
+def test_mathematical_allowlist(body):
+    assert admit(body)
+
+
+@pytest.mark.parametrize("body", [r'\newcommand{\x}{a}', r'\iftypst #read("x")\fi', r'\input{secret}',
+    r'\include{secret}', r'\label{x}', r'\cite{x}', r'\textcolor{red}{x}', r'\href{https://evil}{x}',
+    r'\begin{document}x\end{document}', r'\begin{matrix}x\end{cases}', '<b>x</b>', '#import "x"',
+    '@x', '`#read`', 'x % comment', 'x\x00', r'\unknown{x}', r'\frac{x}{', r'\begin{matrix}x', r'\$x'])
+def test_controls_are_never_admitted(body):
+    assert not admit(body)
+
+
+def test_typst_string_uses_quoted_values_and_escapes_controls():
+    assert typst_string('`"\\\n\t\x00') == '"`\\"\\\\\\u{a}\\u{9}\\u{0}"'

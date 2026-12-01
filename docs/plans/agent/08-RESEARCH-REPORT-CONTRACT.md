@@ -6,11 +6,34 @@ readable exported report with an evidence appendix. This contract supplements
 
 ## Product output
 
-Produce two complementary artifacts:
+Publish one immutable export after synthesis and retained-asset selection:
 
-1. `report.md`: a readable, question-specific research report, not a concatenation of cards.
-2. `evidence.md`: a compact audit appendix containing source metadata, retained quotes,
+1. `report.pdf`: the primary portable report, compiled from structured accepted content.
+2. `report.typ`: the final Typst source, including the same literal math fallbacks used in PDF.
+3. `report.md`: the readable app representation and compiler-unavailable fallback.
+4. `evidence.md`: a compact audit appendix containing source metadata, retained quotes,
    locators, card-to-claim links, access/provenance limitations, and retained cited figures.
+5. Retained `assets/` and a hashed `manifest.json` covering every exported artifact.
+
+Inline `$...$` and display `$$...$$` LaTeX explicitly supported by cited evidence survive
+validation and remain unchanged in Markdown. A shared syntax allowlist admits mathematical
+input to cached, pinned MiTeX 0.2.6; admission never establishes evidentiary support. Unsupported,
+unbalanced, converter-failing or unprobed formulas display literally. Prose and evidence
+checks still apply, and table cells cannot establish math spans across cell boundaries.
+
+Both renderers traverse the same accepted content, retaining English/Vietnamese labels,
+coverage warnings, finding/inference/proposal labels, tables, adjacent cited figures with
+source-label captions, and links to final cited-source entries. Untrusted fields are data,
+never Typst markup or code. Compilation uses the export staging root, embedded Libertinus
+Serif/New Computer Modern Math, explicit language and no system fonts or package downloads.
+
+Missing Typst, compilation failure, timeout or invalid PDF output preserves the Markdown
+export with `pdf_status="unavailable"` and a bounded `pdf_reason`. This does not alter synthesis
+verification status. Cancellation, ownership loss and filesystem errors propagate. Compile
+before the existing lease/deadline publication transaction; publish by atomic rename after
+fsync. The v2 manifest records rendering/math policies, input/final Typst hashes, optional PDF
+hash and PDF outcome. Reuse validated immutable exports and their recorded outcomes without
+recompiling; v1 Markdown-only exports remain supported.
 
 Preserve the question and report language. Choose the outline from the question and actual
 evidence; do not hardcode academic-survey sections, UAV/RL terms, filenames or paper names.

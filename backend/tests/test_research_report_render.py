@@ -90,7 +90,7 @@ def test_model_markdown_cannot_override_server_owned_citation_target(example):
     example["result"].sections[0]["blocks"] = [item]
     report, _, _ = render(**example)
     assert "\n[W1 ]:" not in report and "\\[W1 \\]:" in report
-    assert "[W1]: <https://example.org/one>" in report
+    assert "[W1]: #source-" in report
 
 
 def test_same_quote_contexts_both_reach_appendix(example):
@@ -106,7 +106,7 @@ def test_library_reference_destination_is_stable_not_set_iteration_order(example
     example["result"].sections[0]["blocks"][0]["card_ids"] = ["a"]
     report, _, used = render(**example)
     assert used == {"a", "c"}
-    assert "[S1]: evidence.md#" + anchor("a") in report
+    assert "[S1]: #source-" in report
 
 
 def test_appendix_lists_all_read_and_unreadable_sources_with_links(example):

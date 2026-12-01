@@ -1205,7 +1205,10 @@ class _Runner:
                 report = await build_report(task_id=self.task_id, store=self.store,
                     workspace=self.settings.assistant_workspace, model_policy=allowance.model_policy,
                     max_sections=allowance.sections, call=report_call, check=self.check,
-                    allowance=allowance, reserve_calls=self.reserve_report_calls, publish=publish)
+                    allowance=allowance, reserve_calls=self.reserve_report_calls, publish=publish,
+                    typst_binary=self.settings.research_typst_binary,
+                    pdf_timeout_seconds=self.settings.research_pdf_timeout_seconds,
+                    deadline=min(self.report_deadline, self.deadline - 30))
             finally:
                 self.require_owner(done=self.report_saved)
             if self.report_saved:

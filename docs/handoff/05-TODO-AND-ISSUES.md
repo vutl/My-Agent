@@ -362,3 +362,8 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
   hosted search works only through `/v1/responses` (chat/completions + web_search crashed 9router).
   Decodo (search + scrape fallback) to be added after R1 merges.
 - Harness: `*_c5` roles on the user's "Claude 500" reseller (dev agents only, never Aya).
+
+## 2026-12-01 — Research report export follow-up
+
+- Typst/PDF export implementation and isolated regression checks are complete; compiler errors retain Markdown and explicit PDF outcome metadata without changing synthesis verification status.
+- **R4b pending:** independent real-output review of coverage, attribution, synthesis usefulness and uncertainty. Passing export/validator tests is not a report-quality score. UI/download controls, `.tex`/`.bib` and live research runs remain outside this implementation.

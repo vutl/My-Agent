@@ -306,3 +306,17 @@ def isolated_catalog(tmp_path_factory):
     finally:
         patch.undo()
         get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def offline_report_compiler(request, monkeypatch):
+    """Only the dedicated PDF suite invokes Typst; other suites stay offline."""
+    if request.node.path.name == "test_research_report_pdf.py":
+        return
+    from app.services import research_report_files
+    from app.services.research_report_pdf import PDFOutcome
+    def compile_stub(*, staging, typst, **kwargs):
+        (staging / "report.typ").write_text(typst, encoding="utf-8")
+        (staging / "report.pdf").write_bytes(b"%PDF offline test compiler")
+        return PDFOutcome("available")
+    monkeypatch.setattr(research_report_files, "compile_report", compile_stub)

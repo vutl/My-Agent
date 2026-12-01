@@ -5,10 +5,12 @@ never constructs an alternate model client, touches library indexes or deletes
 source scratch. It is intentionally separate from the interim writer.
 """
 from dataclasses import dataclass, field
+import asyncio
 import hashlib
+import threading
 import inspect
 
-from app.agents.research_report_render import render, safe_source_url
+from app.agents.research_report_render import RENDER_POLICY, render, render_typst, safe_source_url
 from app.agents.research_synthesis import (
     VERSION, Synthesis, SynthesisBudgetExceeded, SynthesisContractError, fingerprint, synthesize,
 )
@@ -34,12 +36,16 @@ class ResearchReport:
     def answer_payload(self, stop_reason):
         return dict(text=self.text, sources=self.sources, report_status=self.status,
                     report_reason=self.reason, stop_reason=stop_reason,
-                    exports=dict(report=str(self.files.report), evidence=str(self.files.evidence), manifest=str(self.files.manifest)),
+                    exports=dict(report=str(self.files.report), evidence=str(self.files.evidence), manifest=str(self.files.manifest),
+                                 typst=str(self.files.typst) if self.files.typst else None,
+                                 pdf=str(self.files.pdf) if self.files.pdf else None),
+                    pdf_status=self.files.pdf_status, pdf_reason=self.files.pdf_reason,
                     used_card_ids=sorted(self.used_card_ids), retained_asset_ids=sorted(self.retained_asset_ids),
                     verification=dict(policy_version=self.policy_version, rejected=self.rejected, coverage=self.coverage))
 
 
-async def build_report(*, task_id, store, workspace, model_policy, max_sections, call, check, allowance=None, reserve_calls=None, publish=None):
+async def build_report(*, task_id, store, workspace, model_policy, max_sections, call, check, allowance=None, reserve_calls=None, publish=None,
+                       typst_binary="typst", pdf_timeout_seconds=20, deadline=None):
     check()
     run = store.get(task_id)
     cards = store.cards(task_id)
@@ -92,15 +98,36 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
                                     asset_ids=sorted(wanted - images.keys())))
     text, evidence, used = render(run=run, result=result, cards=cards, sources=sources,
                                  subquestions=subquestions, images=images)
+    typst = render_typst(run=run, result=result, cards=cards, sources=sources,
+                         subquestions=subquestions, images=images)
     check()
     provenance = dict(synthesis_version=VERSION,
         policy_sha256=fingerprint(model_policy), evidence_sha256=fingerprint(cards),
         model=model_policy.get("model") if isinstance(model_policy, dict) else None,
         used_card_ids=sorted(used), retained_asset_ids=sorted(images))
-    revision = fingerprint(dict(report=text, evidence=evidence, status=result.status,
+    revision = fingerprint(dict(report=text, evidence=evidence, typst=typst, renderer_policy=RENDER_POLICY, status=result.status,
                                 provenance=provenance, assets=sorted(assets)))
-    prepared = prepare_report(workspace=workspace, task_id=task_id, report=text, evidence=evidence,
-        status=result.status, assets=assets, provenance=provenance, revision=revision)
+    cancel = threading.Event()
+    preparation = asyncio.create_task(asyncio.to_thread(prepare_report, workspace=workspace, task_id=task_id,
+        report=text, evidence=evidence, typst=typst, typst_binary=typst_binary,
+        pdf_timeout_seconds=pdf_timeout_seconds, deadline=deadline, cancel=cancel,
+        status=result.status, assets=assets, provenance=provenance, revision=revision))
+    try:
+        prepared = await asyncio.shield(preparation)
+    except asyncio.CancelledError:
+        cancel.set()
+        # The thread owns staging until it exits. Drain even repeated cancellation
+        # before discarding files, so no compiler can outlive its preparation.
+        while not preparation.done():
+            try:
+                await asyncio.shield(preparation)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        if not preparation.cancelled() and preparation.exception() is None:
+            preparation.result().discard()
+        raise
     try:
         # The app view and the portable Markdown have different asset roots.
         for asset_id, relative in images.items():
