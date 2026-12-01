@@ -20,11 +20,19 @@ interface SourceEntry {
 }
 type SourceMap = Map<string, SourceEntry>;
 
+type ReportCellPart =
+  | { type: "text"; content: string }
+  | { type: "math"; content: string; display: boolean }
+  | { type: "link"; content: string; target: string }
+  | { type: "anchor"; target: string };
+type TableCell = string | ReportCellPart[];
+
 type Block =
+  | { type: "anchor"; target: string }
   | { type: "heading"; level: number; content: string }
   | { type: "ul"; items: string[] }
   | { type: "ol"; items: string[] }
-  | { type: "table"; headers: string[]; rows: string[][] }
+  | { type: "table"; headers: TableCell[]; rows: TableCell[][] }
   | { type: "code"; lang: string; content: string }
   | { type: "math"; content: string }
   | { type: "paragraph"; content: string };
@@ -60,6 +68,20 @@ function parseBlocks(content: string, options: { isStreaming?: boolean } = {}): 
     }
 
     const line = lines[index];
+    const anchor = reportAnchor(line);
+    if (anchor) {
+      blocks.push({ type: "anchor", target: anchor });
+      index += 1;
+      continue;
+    }
+    if (line === "<table>") {
+      const table = parseReportTable(lines, index);
+      if (table) {
+        blocks.push(table.block);
+        index = table.nextIndex;
+        continue;
+      }
+    }
     if (line.startsWith("```")) {
       const lang = line.slice(3).trim().toLowerCase();
       index += 1;
@@ -153,6 +175,8 @@ function parseBlocks(content: string, options: { isStreaming?: boolean } = {}): 
         current.startsWith("```") ||
         /^(\$\$|\\\[)/.test(current.trim()) ||
         /^(#{1,4})\s+/.test(current) ||
+        reportAnchor(current) !== null ||
+        (current === "<table>" && parseReportTable(lines, index) !== null) ||
         isTableStart(lines, index) ||
         /^\s*(-|\*)\s+/.test(current) ||
         /^\s*\d+\.\s+/.test(current)
@@ -224,8 +248,106 @@ function splitTableRow(line: string): string[] {
   return trimmed.split("|").map((cell) => cell.trim());
 }
 
+// Only the research renderer's table grammar is accepted. No HTML is mounted:
+// escaped prose becomes React text, formulas go to KaTeX, and the only links
+// and anchors use server-generated source/claim destinations.
+function reportAnchor(value: string): string | null {
+  return value.match(/^<a id="(source-[a-f0-9]{16}|claim-\d+)"><\/a>$/)?.[1] ?? null;
+}
+
+function parseReportTable(lines: string[], start: number): { block: Block; nextIndex: number } | null {
+  const end = lines.indexOf("</table>", start + 1);
+  if (end < 0) return null;
+  const source = lines.slice(start + 1, end).join("\n");
+  const matches = [...source.matchAll(/<tr>([\s\S]*?)<\/tr>/g)];
+  if (!matches.length || matches.map((row) => row[0]).join("\n") !== source) return null;
+  const rows: ReportCellPart[][][] = [];
+  for (const [index, row] of matches.entries()) {
+    const pattern = index === 0 ? /<th>([\s\S]*?)<\/th>/g : /<td(?: id="(claim-\d+)")?>([\s\S]*?)<\/td>/g;
+    const cells = [...row[1].matchAll(pattern)];
+    if (!cells.length || cells.map((cell) => cell[0]).join("") !== row[1]) return null;
+    const parts = cells.map((cell) => {
+      const parts = parseReportCell(cell[index === 0 ? 1 : 2], index > 0);
+      if (parts && index > 0 && cell[1]) parts.unshift({ type: "anchor", target: cell[1] });
+      return parts;
+    });
+    if (parts.some((cell) => cell === null)) return null;
+    rows.push(parts as ReportCellPart[][]);
+  }
+  const [headers, ...body] = rows;
+  if (body.some((row) => row.length !== headers.length)) return null;
+  return { block: { type: "table", headers, rows: body }, nextIndex: end + 1 };
+}
+
+function parseReportCell(value: string, math = true): ReportCellPart[] | null {
+  const parts: ReportCellPart[] = [];
+  let index = 0;
+  let plain = "";
+  const escaped = (at: number) => {
+    let previous = at - 1;
+    while (previous >= 0 && value[previous] === "\\") previous -= 1;
+    return (at - previous - 1) % 2 === 1;
+  };
+  const flush = () => {
+    if (plain) parts.push({ type: "text", content: decodeReportText(plain) });
+    plain = "";
+  };
+  while (index < value.length) {
+    if (math && value[index] === "$" && !escaped(index)) {
+      const delimiter = value.startsWith("$$", index) ? "$$" : "$";
+      let end = index + delimiter.length;
+      while (end < value.length && !(value.startsWith(delimiter, end) && !escaped(end))) end += 1;
+      if (end < value.length) {
+        flush();
+        parts.push({ type: "math", content: value.slice(index + delimiter.length, end), display: delimiter === "$$" });
+        index = end + delimiter.length;
+        continue;
+      }
+    }
+    if (value[index] === "<") {
+      flush();
+      const link = value.slice(index).match(/^<a href="#(source-[a-f0-9]{16})">\[([WS]\d+)\]<\/a>/);
+      const anchor = value.slice(index).match(/^<a id="(claim-\d+)"><\/a>/);
+      if (link) {
+        parts.push({ type: "link", content: link[2], target: link[1] });
+        index += link[0].length;
+      } else if (anchor) {
+        parts.push({ type: "anchor", target: anchor[1] });
+        index += anchor[0].length;
+      } else {
+        return null;
+      }
+      continue;
+    }
+    if (value[index] === ">") return null;
+    plain += value[index];
+    index += 1;
+  }
+  flush();
+  return parts;
+}
+
+function decodeReportText(value: string): string {
+  const entities: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#x27;": "'", "&#36;": "$" };
+  return value.replace(/&(?:amp|lt|gt|quot|#x27|#36);/g, (entity) => entities[entity]);
+}
+
+function renderTableCell(cell: TableCell, sourceMap: SourceMap): ReactNode {
+  if (typeof cell === "string") return renderInline(cell, sourceMap);
+  return cell.map((part, index) => {
+    switch (part.type) {
+      case "text": return <Fragment key={index}>{part.content}</Fragment>;
+      case "math": return <span key={index} dangerouslySetInnerHTML={{ __html: renderLatex(part.content, part.display) }} />;
+      case "link": return <a key={index} href={`#${part.target}`}>[{part.content}]</a>;
+      case "anchor": return <a key={index} id={part.target} />;
+    }
+  });
+}
+
 function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNode {
   switch (block.type) {
+    case "anchor":
+      return <a key={index} id={block.target} />;
     case "heading":
       return renderHeading(block.level, block.content, index, sourceMap);
     case "ul":
@@ -251,7 +373,7 @@ function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNo
             <thead>
               <tr>
                 {block.headers.map((header, headerIndex) => (
-                  <th key={headerIndex}>{renderInline(header, sourceMap)}</th>
+                  <th key={headerIndex}>{renderTableCell(header, sourceMap)}</th>
                 ))}
               </tr>
             </thead>
@@ -259,7 +381,7 @@ function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNo
               {block.rows.map((row, rowIndex) => (
                 <tr key={rowIndex}>
                   {row.map((cell, cellIndex) => (
-                    <td key={cellIndex}>{renderInline(cell, sourceMap)}</td>
+                    <td key={cellIndex}>{renderTableCell(cell, sourceMap)}</td>
                   ))}
                 </tr>
               ))}

@@ -1,4 +1,8 @@
 from copy import deepcopy
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -10,7 +14,7 @@ from app.agents.research_synthesis import Synthesis
 @pytest.fixture
 def report_input():
     card = dict(id="c", source_id="s", quote="Original evidence", locator="page", provenance=[dict(asset_id="asset", origin="native_caption")])
-    block = dict(text=r"Relation $a < b$ and $x_1 = \frac{a}{b}$", kind="finding", card_ids=["c"])
+    block = dict(text=r"Relation $a < b$ and $a<b \land c>d$ and $x_1 = \frac{a}{b}$", kind="finding", card_ids=["c"])
     return dict(run=dict(question="Báo cáo nghiên cứu", language="vi", stop_reason="budget"),
         result=Synthesis([dict(title="Kết quả nguồn", blocks=[block], tables=[dict(columns=["Quan hệ", "Bối cảnh"],
             rows=[dict(cells=[r"$$c > d$$", "Nguồn gốc"], card_ids=["c"])])])], [deepcopy(block)], [], "partial"),
@@ -62,11 +66,98 @@ def test_only_safe_source_urls_become_typst_links(report_input, url):
     assert "secret" not in typ and "/etc/passwd" not in typ and "/tmp/cache" not in typ
 
 
-def test_math_pipes_and_newlines_survive_markdown_tables(report_input):
-    formula = "$$|x_1| < y\n+ z$$"
+class AppReport(HTMLParser):
+    def __init__(self, markup):
+        super().__init__()
+        self.tags, self.links, self.anchors, self.formulas, self.text = [], [], [], [], []
+        self.formula = None
+        self.feed(markup)
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append(tag)
+        attrs = dict(attrs)
+        if tag == "a":
+            self.links.append(attrs.get("href"))
+            self.anchors.append(attrs.get("id"))
+        if tag == "annotation" and attrs.get("encoding") == "application/x-tex":
+            self.formula = ""
+
+    def handle_data(self, data):
+        self.text.append(data)
+        if self.formula is not None:
+            self.formula += data
+
+    def handle_endtag(self, tag):
+        if tag == "annotation" and self.formula is not None:
+            self.formulas.append(self.formula)
+            self.formula = None
+
+
+def render_in_app(content):
+    """Execute the actual TSX component and React renderer, without a live app."""
+    desktop = Path(__file__).resolve().parents[2] / "apps/desktop"
+    script = r"""
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const ts = require("typescript");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const filename = path.resolve("src/components/chat/MarkdownBlock.tsx");
+const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
+});
+const component = new Module(filename);
+component.filename = filename;
+component.paths = Module._nodeModulePaths(path.dirname(filename));
+component._compile(compiled.outputText, filename);
+process.stdout.write(renderToStaticMarkup(React.createElement(component.exports.MarkdownBlock, {
+  content: JSON.parse(fs.readFileSync(0, "utf8"))
+})));
+"""
+    result = subprocess.run(["node", "-e", script], cwd=desktop, input=json.dumps(content),
+                            text=True, capture_output=True, check=True, timeout=20)
+    return result.stdout
+
+
+@pytest.mark.parametrize("formula", ["$|x|$", "$$|x_1| < y\n+ z$$", r"$a<b \land c>d$ and $|z|$",
+                                      "$$a<b\\land\nc>d$$", r"$|x|$ $y$", r"$\|x\|$", r"$x\!+y$ $|z|$"])
+def test_math_pipes_and_newlines_survive_markdown_tables(report_input, formula):
     report_input["result"].sections[0]["tables"][0]["rows"][0]["cells"][0] = formula
+    # Force the generated table representation even for comparison-only cells.
+    report_input["result"].sections[0]["tables"][0]["rows"][0]["cells"][1] = '$|z|$ & <script> "quoted"'
     md, _, _ = render(**report_input)
     assert "<table>" in md and formula in md
+    markup = render_in_app(md)
+    app = AppReport(markup)
+    assert app.tags.count("table") == 1 and app.tags.count("th") == 3 and app.tags.count("td") == 3
+    from app.agents.research_report_math import scan
+    assert all(span.body in app.formulas for span in scan(formula))
+    assert "script" not in app.tags and '<script> "quoted"' in "".join(app.text)
+    target = source_anchor("s")
+    assert "#" + target in app.links and target in app.anchors and "claim-3" in app.anchors
+
+
+@pytest.mark.parametrize("cell", ['<img src="x" onerror="alert(1)">', '<script>alert(1)</script>',
+                                  '<a href="javascript:alert(1)">click</a>', '<a href="https://evil">click</a>',
+                                  '<span style="color:red">text</span>', '<table><tr><td>nested</td></tr></table>'])
+def test_app_report_table_rejects_arbitrary_html(cell):
+    md = '<table>\n<tr><th>Column</th></tr>\n<tr><td>' + cell + '</td></tr>\n</table>'
+    app = AppReport(render_in_app(md))
+    assert "table" not in app.tags and "script" not in app.tags and "img" not in app.tags
+    assert not any(app.links)
+
+
+def test_app_generated_table_decodes_prose_without_changing_math_or_running_html():
+    md = ('<table>\n<tr><th>A &amp; B $metadata$</th></tr>\n<tr><td>'
+          '&lt;img src=x&gt; &#36;literal &#x27;text&#x27; '
+          '$$\\begin{matrix}a &amp; b \\\\ c & d\\end{matrix}$$'
+          '</td></tr>\n</table>')
+    markup = render_in_app(md)
+    app = AppReport(markup)
+    assert app.tags.count("table") == 1 and "img" not in app.tags
+    assert '$literal' in markup and '$metadata$' in markup and '&lt;img src=x&gt;' in markup
+    assert app.formulas == [r'\begin{matrix}a &amp; b \\ c & d\end{matrix}']
 
 
 def test_unsupported_and_unbalanced_math_is_literal(report_input):

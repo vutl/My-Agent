@@ -8,7 +8,7 @@ import re
 import unicodedata
 
 
-POLICY = "research-math-v1-mitex-0.2.6"
+POLICY = "research-math-v2-mitex-0.2.6"
 COMMANDS = frozenset("""
 alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda
 mu nu xi pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega
@@ -26,7 +26,9 @@ begin end
 """.split())
 ENVIRONMENTS = frozenset("matrix pmatrix bmatrix vmatrix Vmatrix cases aligned gathered split".split())
 COMMAND = re.compile(r"\\([A-Za-z]+|[^A-Za-z])")
-HTML = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*|/?)|![^<>]*|\?[^<>]*)>")
+# Attributes must have HTML syntax. In particular, a comparison such as
+# a<b \land c>d contains a LaTeX command, not an attribute on a b element.
+HTML = re.compile(r"""<(?:/?[A-Za-z][A-Za-z0-9:-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*/?|![^<>]*|\?[^<>]*)>""")
 
 
 @dataclass(frozen=True)

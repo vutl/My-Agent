@@ -59,7 +59,7 @@ def safe_source_url(value):
 
 
 
-RENDER_POLICY = "research-render-v2-typst-" + POLICY
+RENDER_POLICY = "research-render-v3-typst-" + POLICY
 
 
 def source_anchor(identity):
@@ -320,8 +320,16 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None):
         elif kind == "claim":
             lines.append('#strong[' + typst_text(event["prefix"]) + '] ' + typst_text(event["text"], math=True) + ' ' + refs(event))
         elif kind == "figure":
-            lines.append('#figure(image(' + typst_string(event["path"]) + ', width: 90%), caption: [' +
-                         typst_text(event["text"]) + '], numbering: none, placement: none)')
+            # Measure the caption at the figure width and reserve its gap plus
+            # flow spacing. Contain fits the entire image in both dimensions.
+            lines.append('#layout(size => {\n'
+                         '  let caption = [' + typst_text(event["text"]) + ']\n'
+                         '  let width = size.width * 0.9\n'
+                         '  let natural = measure(image(' + typst_string(event["path"]) + ', width: width))\n'
+                         '  let height = calc.min(natural.height, size.height - measure(caption, width: width).height - (2em).to-absolute())\n'
+                         '  [#figure(image(' + typst_string(event["path"]) + ', width: width, height: height, fit: "contain"), '
+                         'caption: caption, gap: 0.65em, numbering: none, placement: none)]\n'
+                         '})')
         elif kind == "table":
             cells = ['[' + typst_text(c) + ']' for c in event["columns"]]
             for row in event["rows"]:

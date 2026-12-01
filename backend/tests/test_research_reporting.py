@@ -277,6 +277,35 @@ def test_pdf_unavailability_does_not_change_verification(env, monkeypatch):
     assert report.files.report.exists() and report.files.typst.exists()
 
 
+@pytest.mark.parametrize("formula", [r"$|x|$ and $a<b \land c>d$", "$$|x_1| < y\n+ z$$"])
+def test_build_report_table_markdown_fallback_renders_in_app(env, monkeypatch, formula):
+    from app.db.sqlite import connect
+    from app.services import research_report_files
+    from app.services.research_report_pdf import PDFOutcome
+    from app.agents.research_report_math import scan
+    from test_research_report_typst import AppReport, render_in_app
+    _, tid, store = env
+    with connect(store.db_path) as connection:
+        connection.execute("UPDATE research_cards SET quote=? WHERE task_id=?", (formula, tid))
+    def unavailable(*, staging, typst, **kwargs):
+        (staging / "report.typ").write_text(typst)
+        return PDFOutcome("unavailable", "missing_binary")
+    monkeypatch.setattr(research_report_files, "compile_report", unavailable)
+    async def model(role, data, schema):
+        if role in {"report_section", "report_overview"}:
+            refs = [data["evidence"][0]["id"]]
+            return dict(blocks=[dict(text=formula, kind="finding", card_ids=refs)], tables=[dict(
+                columns=["Relation", "Context"], rows=[dict(cells=[formula, "Source relation"], card_ids=refs)])]
+                if role == "report_section" else [])
+        return await Model()(role, data, schema)
+    report = invoke(env, model)
+    assert report.status == "verified" and report.files.pdf_status == "unavailable"
+    assert formula in report.text and formula in report.files.report.read_text()
+    app = AppReport(render_in_app(report.text))
+    assert app.tags.count("table") == 1 and app.tags.count("td") == 3
+    assert all(span.body in app.formulas for span in scan(formula))
+
+
 def test_cancel_during_preparation_drains_worker_and_removes_staging(env, monkeypatch):
     import threading
     from app.services import research_report_files

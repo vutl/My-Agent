@@ -403,6 +403,8 @@ def test_primary_sections_precede_optional_comparisons():
 
 
 @pytest.mark.parametrize("formula", [r"$a < b$ and $c > d$", r"$a<b$ and $c>d$", r"$$a < b$$ and $$c > d$$",
+                                      r"$a<b \land c>d$", r"$$a<b\land c>d$$", r"$a<b<c$", r"$$a<b<=c>d$$",
+                                      r"$a<b+c>d$", r"$a<b\leq c>d$",
                                       r"$x_1 = \frac{a}{b}$", "$$x_1 =\n a + b$$"])
 @pytest.mark.parametrize("overview_mode", ["model", "extract"])
 def test_math_survives_section_overview_and_table_pipeline(formula, overview_mode):
@@ -430,7 +432,9 @@ def test_math_survives_section_overview_and_table_pipeline(formula, overview_mod
 
 
 @pytest.mark.parametrize("text", ["$a < b$ https://evil.example", "$[W1]$", "$<b>unsafe</b>$",
-    "$![x](evil)$", "$a$\n# injected", "$a$\n```inject", "$x=99$", "$<b>$ and $</b>$", "<img $a$ src=x>", "<b $a$>text</b>"])
+    "$![x](evil)$", "$a$\n# injected", "$a$\n```inject", "$x=99$", "$<b>$ and $</b>$", "<img $a$ src=x>", "<b $a$>text</b>",
+    '$<input disabled>$', '$<img src=x>$', '$<b title="x">text</b>$', '$<!-- comment -->$',
+    r'$a<b \land c>d$ <img src=x>', '$a<b \\land c>d$\n# control', r'$a<b \land c>d$ [W1]'])
 def test_math_does_not_bypass_prose_or_evidence_checks(text):
     from app.agents.research_synthesis import validate_item
     with pytest.raises(SynthesisContractError):

@@ -367,3 +367,7 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
 
 - Typst/PDF export implementation and isolated regression checks are complete; compiler errors retain Markdown and explicit PDF outcome metadata without changing synthesis verification status.
 - **R4b pending:** independent real-output review of coverage, attribution, synthesis usefulness and uncertainty. Passing export/validator tests is not a report-quality score. UI/download controls, `.tex`/`.bib` and live research runs remain outside this implementation.
+
+## 2026-12-01 — After export review fixes
+
+- Comparison/conjunction admission, uncropped portrait figures and app-rendered math tables are covered by isolated regressions, including Markdown fallback delivery. **R4b remains pending**; independent report-quality review and live research runs were not performed.

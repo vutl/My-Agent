@@ -47,6 +47,7 @@ def test_compiles_complete_vietnamese_report(tmp_path, cached_typst, report_inpu
     assert files.pdf_status == "available" and files.pdf_reason is None
     assert files.pdf.read_bytes().startswith(b"%PDF")
     assert "#mi(" in files.typst.read_text() and "#mitex(" in files.typst.read_text()
+    assert '#mi(' + typst_string(r'a<b \land c>d') + ')' in files.typst.read_text()
     document = fitz.open(files.pdf)
     text = "".join(page.get_text() for page in document)
     for expected in ["Báo cáo nghiên cứu", "Nguồn Việt", "Quan hệ", "Nguồn được trích dẫn", "[W1]"]:
@@ -62,6 +63,31 @@ def test_compiles_complete_vietnamese_report(tmp_path, cached_typst, report_inpu
     for field, path in [("typst_sha256", files.typst), ("pdf_sha256", files.pdf)]:
         assert manifest[field] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert not list(files.report.parent.glob(".math-probe*"))
+
+
+@pytest.mark.parametrize("dimensions", [(100, 400), (400, 100), (100, 1600)])
+def test_compiled_portrait_figure_fits_page_with_caption(tmp_path, cached_typst, report_input, dimensions):
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    width, height = dimensions
+    pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, width, height), False)
+    pixmap.clear_with(255)
+    pixmap.save(assets / "aa.png")
+    outcome = compile_report(staging=tmp_path, typst=render_typst(**report_input), package_cache=cached_typst)
+    assert outcome.status == "available"
+    with fitz.open(tmp_path / "report.pdf") as document:
+        figures = [(page, info) for page in document for info in page.get_image_info()]
+        assert len(figures) == 1
+        page, info = figures[0]
+        bounds = fitz.Rect(info["bbox"])
+        margin = 22 * 72 / 25.4
+        assert bounds.x0 >= margin - 1 and bounds.x1 <= page.rect.width - margin + 1
+        assert bounds.y0 >= margin - 1 and bounds.y1 <= page.rect.height - margin + 1
+        assert bounds.width / bounds.height == pytest.approx(width / height, rel=0.001)
+        captions = page.search_for("Hình được trích dẫn đã giữ lại")
+        assert len(captions) == 1 and captions[0].y0 >= bounds.y1
+        assert captions[0].y1 <= page.rect.height - margin + 1
+        assert "[W1]" in page.get_text()
 
 
 def test_malformed_failing_and_injected_math_display_literally(tmp_path, cached_typst, report_input):

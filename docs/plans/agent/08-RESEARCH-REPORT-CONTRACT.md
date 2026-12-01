@@ -26,6 +26,10 @@ coverage warnings, finding/inference/proposal labels, tables, adjacent cited fig
 source-label captions, and links to final cited-source entries. Untrusted fields are data,
 never Typst markup or code. Compilation uses the export staging root, embedded Libertinus
 Serif/New Computer Modern Math, explicit language and no system fonts or package downloads.
+Figures fit both page-body dimensions with measured caption space and preserve their aspect
+ratio without cropping. Markdown tables with formula pipes or newlines use the generated
+table grammar; the app parses that restricted grammar into React text, math and source links,
+without mounting arbitrary HTML or rewriting the original formula bodies.
 
 Missing Typst, compilation failure, timeout or invalid PDF output preserves the Markdown
 export with `pdf_status="unavailable"` and a bounded `pdf_reason`. This does not alter synthesis

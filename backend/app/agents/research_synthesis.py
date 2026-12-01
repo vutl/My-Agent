@@ -17,7 +17,7 @@ import unicodedata
 from app.agents.research_report_math import HTML as HTML_TAG, prose_parts
 
 
-VERSION = "research-synthesis-v3-math"
+VERSION = "research-synthesis-v4-math"
 KINDS = {"finding", "inference", "proposal"}
 NUMBER = re.compile(r"(?<!\w)[+−-]?\d+(?:[.,]\d+)*(?:[eE][+−-]?\d+)?")
 UNSAFE = re.compile(r"https?://|\[[WS]\d+\]|!\[|\]\(", re.I)
@@ -88,7 +88,8 @@ def plain(value, *, limit=10000, math=False):
     if not isinstance(value, str) or not value.strip() or len(value) > limit or UNSAFE.search(value):
         raise SynthesisContractError("Invalid model prose or model-authored citation/link")
     # Actual tags may straddle admitted spans (e.g. a dollar-wrapped attribute).
-    if HTML_TAG.search(value) or any(HTML.search(part) for part in (prose_parts(value) if math else [value])):
+    prose = " ".join(prose_parts(value)) if math else value
+    if HTML_TAG.search(value) or HTML.search(prose):
         raise SynthesisContractError("Invalid model HTML")
     if any(line.lstrip().startswith(("#", "```")) for line in value.splitlines()):
         raise SynthesisContractError("Model prose must not control report structure")

@@ -19,6 +19,8 @@ def test_lossless_scanner_offsets(value, originals, kinds):
 
 
 @pytest.mark.parametrize("body", [r"a < b", r"c > d", r"\frac{x_1}{\sqrt{y}}", r"\sum_{i=1}^n x_i",
+                                      r"a<b \land c>d", r"a<b\land c>d", r"a<b<c", r"a<b<=c>d",
+                                      r"a<b+c>d", r"a<b\leq c>d", r"a<b \lor c>d",
                                       r"\begin{pmatrix}a & b \\ c & d\end{pmatrix}", r"|x| \leq 2"])
 def test_mathematical_allowlist(body):
     assert admit(body)
@@ -27,7 +29,9 @@ def test_mathematical_allowlist(body):
 @pytest.mark.parametrize("body", [r'\newcommand{\x}{a}', r'\iftypst #read("x")\fi', r'\input{secret}',
     r'\include{secret}', r'\label{x}', r'\cite{x}', r'\textcolor{red}{x}', r'\href{https://evil}{x}',
     r'\begin{document}x\end{document}', r'\begin{matrix}x\end{cases}', '<b>x</b>', '#import "x"',
-    '@x', '`#read`', 'x % comment', 'x\x00', r'\unknown{x}', r'\frac{x}{', r'\begin{matrix}x', r'\$x'])
+    '@x', '`#read`', 'x % comment', 'x\x00', r'\unknown{x}', r'\frac{x}{', r'\begin{matrix}x', r'\$x',
+    '<img src=x>', '<input disabled>', '<b title="x">y</b>', '<!-- comment -->', '<?control?>',
+    r'a<b \land c>d #read("x")', r'a<b \land c>d \input{x}'])
 def test_controls_are_never_admitted(body):
     assert not admit(body)
 
