@@ -19,6 +19,11 @@ QUANTITATIVE_WORDS = re.compile(
     r"triệu|tỷ|nửa|gấp|phần\s+trăm|tỉ\s+lệ|tỷ\s+lệ)\b", re.IGNORECASE)
 
 
+@lru_cache(maxsize=64)
+def _keyed(normal_text):
+    return proof_key(normal_text)
+
+
 def quantitative_visual_claim(card):
     text = unicodedata.normalize("NFKC", card["claim"] + " " + card["quote"])
     return bool(card.get("numbers") or re.search(r"\d|[%‰¼½¾⅓⅔]", text) or QUANTITATIVE_WORDS.search(text))
@@ -39,12 +44,39 @@ def normalise(text):
     return " ".join(text.split())
 
 
+def proof_key(text):
+    """(key, index) for matching normalised text across PDF extraction gaps inside words.
+
+    PDF text layers split words: "th e terrestrial", "networ k", "UA V", "mul- ti". The key drops a
+    space between two letters and a hyphen (with an optional space) between two letters, on the quote
+    and the page alike, so a verbatim quote still matches. Only letters are joined: digits keep their
+    spaces, so "1 0.5" (table 1, value 0.5) never becomes "10.5". Case is kept. ``index[k]`` is the
+    position in ``text`` of key character ``k``.
+    """
+    key, index = [], []
+    length = len(text)
+    i = 0
+    while i < length:
+        char = text[i]
+        if char in " -" and key and key[-1].isalpha():
+            j = i + 1 if char == " " else i + 1 + (i + 1 < length and text[i + 1] == " ")
+            if j < length and text[j].isalpha() and (char == "-" or text[j] != " "):
+                i = j
+                continue
+        key.append(char)
+        index.append(i)
+        i += 1
+    return "".join(key), index
+
+
 def quote_matches(quote, text):
-    """Return ordered [start,end] spans, including every ellipsis fragment."""
-    parts = [p.strip() for p in normalise(quote).split("...") if p.strip()]
-    if not parts:
+    """Return ordered [start,end] spans (in normalised text), including every ellipsis fragment."""
+    raw_parts = [p.strip() for p in normalise(quote).split("...") if p.strip()]
+    if not raw_parts:
         return []
-    haystack = normalise(text)
+    normal_text = normalise(text)
+    haystack, index = _keyed(normal_text)
+    parts = [proof_key(part)[0] for part in raw_parts]
     if len(parts) > 20:
         return [[], []]  # fail closed on pathological quote expressions
     positions = []
@@ -54,7 +86,7 @@ def quote_matches(quote, text):
             position = haystack.find(part, offset)
             if position < 0:
                 break
-            found.append((position, position + len(part)))
+            found.append((index[position], index[position + len(part) - 1] + 1))
             offset = position + 1
         if not found:
             return []

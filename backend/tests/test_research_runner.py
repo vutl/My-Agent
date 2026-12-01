@@ -1784,3 +1784,25 @@ def test_library_passages_unrelated_to_the_question_are_dropped():
     assert [(i["document_id"], i["text"]) for i in kept] == [
         ("uav", "UAV semantic communication"), ("uav", "UAV keyword-only passage"), ("unscored", "Passage without scores")]
     assert runner.relevant_library_hits(results[:2], runner.LIBRARY_MAX_DISTANCE) == []
+
+
+@pytest.mark.parametrize("quote", [
+    "communication services for terrestrial mobiles/devices in a multitude of applications",
+    "Typical UAV communication applications in 5G network.",
+    "data backhaul/offloading, cached-content multicasting",
+])
+def test_quotes_match_pdf_text_with_split_words(quote):
+    # PDF text layers split words ("i n a", "networ k", "UA V", "mul- ticasting"); a verbatim quote
+    # from the paper was rejected as quote_not_on_page.
+    page = ("Fig. 1. Typical UA V communication applications in 5G networ k. communication services for "
+            "terrestrial mobiles/devices i n a multitude of applications, aerial helpers for data backh aul/"
+            "ofﬂoading, cached-content mul- ticasting.")
+    assert runner.check_card(dict(claim="c", quote=quote, numbers=[]), page)[1] is None
+
+
+@pytest.mark.parametrize("quote, page", [
+    ("value 10.5 dB", "value 1 0.5 dB"),       # digits are never joined: table 1, value 0.5
+    ("a 5 MW link", "a 5 mW link"),             # case stays evidence
+])
+def test_joining_split_words_never_changes_numbers_or_case(quote, page):
+    assert runner.check_card(dict(claim="c", quote=quote, numbers=[]), page)[1] == "quote_not_on_page"
