@@ -24,6 +24,11 @@ def pytest_configure(config):
     patch.setenv("DOTENV_DISABLED", "1")
     patch.setenv("APP_DATA_DIR", directory.name)
     patch.setenv("ASSISTANT_WORKSPACE", str(Path(directory.name) / "workspace"))
+    # The research parser takes a host-wide lock in $TMPDIR. Sharing it with a running Aya made tests
+    # wait on live parses (and could stall live research behind a test).
+    tmp = Path(directory.name) / "tmp"
+    tmp.mkdir()
+    patch.setenv("TMPDIR", str(tmp))
     from app.core.config import get_settings
     original_connect = sqlite3.connect
     checkout = Path(__file__).resolve().parents[2]
