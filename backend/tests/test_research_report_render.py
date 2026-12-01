@@ -24,7 +24,7 @@ def example():
 def test_render_keeps_kinds_coverage_and_bidirectional_audit(example):
     report, evidence, used = render(**example)
     assert "**Interpretation:**" in report and "**Proposal:**" in report
-    assert "abstract\\_only" in report and "budget" in report and "not a complete answer" in report
+    assert "(accessed 2026-11-14; abstract only)" in report and "budget" in report and "not a complete answer" in report
     assert "report.md#claim-1" in evidence and "report.md#claim-2" in evidence
     assert "Native passage." in evidence and "native\\_caption" in evidence and "contradicts" in evidence
     assert "Native passage." not in report and "[Evidence appendix](evidence.md)" in report

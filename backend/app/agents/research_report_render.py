@@ -16,14 +16,18 @@ WORDS = {
         finding="Finding", figure="Retained cited figure",
         no_answer="The retained evidence is insufficient for a verified synthesis.", inference="Interpretation",
         visual="Visual inference (model-generated description)", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
-        accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions"),
+        accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions",
+        read_full="full text", read_abstract="abstract only", read_excerpt="excerpt", read_partial="partial text",
+        read_unknown="coverage unknown", pages="pages"),
     "vi": dict(summary="Trả lời ngắn và kết luận", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
         partial="Một số nhận định hoặc mục chưa được kiểm chứng đầy đủ; đây chưa phải câu trả lời hoàn chỉnh.",
         finding="Kết quả", figure="Hình được trích dẫn đã giữ lại",
         no_answer="Bằng chứng đã giữ lại chưa đủ để tổng hợp câu trả lời được kiểm chứng.", inference="Diễn giải",
         visual="Suy luận từ hình ảnh (mô tả do mô hình tạo)", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
-        accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu"),
+        accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu",
+        read_full="toàn văn", read_abstract="chỉ tóm tắt", read_excerpt="trích đoạn", read_partial="một phần",
+        read_unknown="chưa rõ phạm vi đọc", pages="trang"),
 }
 
 
@@ -90,6 +94,20 @@ def typst_text(value, *, math=False):
         previous = span.end
     parts.append(typst_text(value[previous:]))
     return "".join(parts)
+
+
+def source_reading(source, words):
+    """What was read and when, for readers: "(accessed 2026-12-01; full text, 6/6 pages)".
+    The machine-readable coverage stays in the evidence appendix."""
+    coverage = source.get("coverage") or {}
+    status = source.get("content_status")
+    kind = {"full_text": words["read_full"], "fulltext": words["read_full"], "abstract_only": words["read_abstract"],
+            "excerpt": words["read_excerpt"], "partial": words["read_partial"]}.get(status, words["read_unknown"])
+    total, parsed = coverage.get("pages_total"), coverage.get("pages_parsed")
+    if isinstance(total, int) and isinstance(parsed, int) and total and status not in {"abstract_only", "excerpt"}:
+        kind += f", {parsed}/{total} {words['pages']}"
+    date = str(source.get("fetched_at") or "")[:10] or "?"
+    return f"({words['accessed']} {date}; {kind})"
 
 
 def report_content(*, run, result, cards, sources, subquestions=(), images=None):
@@ -206,10 +224,7 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None)
     heading(2, words["sources"])
     for source in sorted((sources[x] for x in cited_sources), key=lambda s: s["label"]):
         events.append(dict(type="source", source=source, destination=source_anchor(source["id"]),
-            text=f"[{source['label']}] {source['title']}",
-            coverage=f"({words['accessed']} {source.get('fetched_at') or 'unknown'}). "
-                     f"{source.get('content_status') or 'coverage unknown'}; "
-                     + json.dumps(source.get('coverage') or {}, ensure_ascii=False)))
+            text=f"[{source['label']}] {source['title']}", coverage=source_reading(source, words)))
     return events, words, cards, sources, used, claim_map, cited_sources
 
 
