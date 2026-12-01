@@ -1,4 +1,10 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
+- 2026-12-02 research quality, from live runs:
+  - the overview repeats section paragraphs (extract mode);
+  - figure crops include neighbouring text columns;
+  - run 1 stalled 11 minutes without model calls (cause unknown; a SIGUSR1 stack-dump watchdog is
+    ready if it recurs);
+  - triage still admits some off-topic venue hits.
 - 2026-12-02 PDF report polish (from a rendered demo):
   - the figure caption is generic, not the paper's own caption;
   - a figure repeats in every section that cites it;

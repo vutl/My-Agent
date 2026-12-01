@@ -1,5 +1,38 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-02 — First live standard research runs, and the bugs they exposed
+
+Question: UAV + RL + semantic communication, Vietnamese, standard depth. Three runs.
+
+| | Run 1 (`52e07bb8`) | Run 3 (`27968d8b`) |
+|---|---|---|
+| Sources read | 12, all abstract-only | 21, full-text PDFs |
+| Cards | 18 | 120 (14 rejected) |
+| Sections | thin | 8 of 8 reviewed |
+| PDF | — | 14 pages, 5 figures |
+
+Fixed, with tests:
+- **PDF parser subprocess.** `python -m app...` could not import `app` when uvicorn runs from the
+  repository root, so every paper fell back to its abstract. The parser now gets `PYTHONPATH`.
+- **Search queries** were Vietnamese sentences, which returned off-topic arXiv hits. They are now
+  English keywords.
+- **Library passages** with no relation to the question were read. Passages with vector distance
+  above 1.25 (orthogonal ≈ 1.41) are now dropped.
+- **Quote matching** failed on PDF text with words split by the text layer ("th e", "networ k",
+  "mul- ti"). Letters are now joined across those gaps; digits are never joined.
+- **Worker calls** went first-come, so four of the eight subquestions were never searched. Each
+  subquestion now gets a fair share.
+- **Report details:**
+  - sources read as "(accessed …; full text, 6/6 pages)";
+  - labels sort numerically.
+- **Tests** use their own `TMPDIR`; the parser's host-wide lock was shared with live Aya.
+
+Open:
+- Run 1 stalled 11 minutes with no model calls; this has not recurred since the fixes.
+- Overview paragraphs repeat section text.
+- Figure crops include neighbouring text, and figure captions are generic.
+- Status stays "partial".
+
 ## 2026-12-02 — Research report as PDF (Typst)
 
 - R4a is merged (`2bb567e1`). The research report exports `report.typ` and `report.pdf` with:
