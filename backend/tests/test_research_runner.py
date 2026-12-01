@@ -1806,3 +1806,17 @@ def test_quotes_match_pdf_text_with_split_words(quote):
 ])
 def test_joining_split_words_never_changes_numbers_or_case(quote, page):
     assert runner.check_card(dict(claim="c", quote=quote, numbers=[]), page)[1] == "quote_not_on_page"
+
+
+def test_every_subquestion_gets_a_share_of_worker_calls(env, monkeypatch):
+    # A live standard run spent all 120 worker calls on its first four subquestions; the other four
+    # (algorithms, results, limitations, open problems) were never searched.
+    from app.services import research
+    monkeypatch.setitem(research.DEPTHS["quick"], "worker_calls", 9)
+    env.settings.research_workers = 1          # sequential: the first worker would otherwise take everything
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    assert env.tasks.get(tid).status == "done"
+    searched = {q["id"]: bool(env.store.queries(tid, q["id"], 1)) for q in env.store.subquestions(tid)}
+    assert len(searched) == 3 and all(searched.values()), searched
+    assert env.store.get(tid)["usage"]["worker_calls"] <= 9

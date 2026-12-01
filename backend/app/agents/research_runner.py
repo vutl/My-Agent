@@ -48,6 +48,10 @@ class _CountBudget(_Halted):
     """Stop starting steps, while allowing other workers' current steps to finish."""
 
 
+class _ShareSpent(_CountBudget):
+    """This subquestion's share of worker calls is used up; other subquestions continue."""
+
+
 def _numeric_values(raw):
     text = str(raw).strip().replace("−", "-")
     if not re.fullmatch(NUMERIC_EXPRESSION, text):
@@ -244,6 +248,10 @@ class _Runner:
         self.report_deadline = float("inf")
         self.reserved_report_calls = 0
         self.call_reservation = ContextVar("report_call_reservation", default=None)
+        # Each subquestion worker gets a fair share of the remaining worker calls; without it the first
+        # workers spent the whole budget and later subquestions were never searched.
+        self.subq_share = ContextVar("research_subq_share", default=None)
+        self.open_subqs = set()
         self.accounting = RunAccounting(self.tasks.db_path, task_id)
         self.accounting_initialized = False
         self.last_clock = time.monotonic()
@@ -430,6 +438,11 @@ class _Runner:
                         persist_allowance(self.store, self.task_id, self.allowance)
                     else:
                         self.check_step(counter)
+                        share = self.subq_share.get() if counter == "worker_calls" else None
+                        if share is not None:
+                            if share["used"] >= share["limit"]:
+                                raise _ShareSpent
+                            share["used"] += 1
                     self.store.add_usage(self.task_id, **{counter: 1})
                     charged = True
                 try:
@@ -905,7 +918,28 @@ class _Runner:
             await self.emit(dict(type="cards", subq_id=subq["id"], added=added, rejected=rejected,
                                  reasons=dict(reasons)))
 
+    def start_share(self, subq):
+        """This worker's part of the remaining worker calls: an equal split among the subquestions of
+        the round that have not finished, so calls left by early finishers go to later ones."""
+        run = self.run()
+        limits = collection_budget(run) if self.allowance else run["budget"]
+        remaining = max(0, limits["worker_calls"] - run["usage"].get("worker_calls", 0))
+        waiting = max(1, len(self.open_subqs))
+        return self.subq_share.set(dict(limit=max(3, remaining // waiting), used=0))
+
+    def share_spent(self):
+        share = self.subq_share.get()
+        return share is not None and share["used"] >= share["limit"]
+
     async def worker(self, subq, round):
+        token = self.start_share(subq)
+        try:
+            await self._worker(subq, round)
+        finally:
+            self.open_subqs.discard(subq["id"])
+            self.subq_share.reset(token)
+
+    async def _worker(self, subq, round):
         self.check()
         state = subq["state"]
         if state.get("round") != round:
@@ -917,7 +951,7 @@ class _Runner:
             if "queries" not in state:
                 for _ in range(2):
                     result = await self.llm("queries", dict(question=subq["text"], language=self.run()["language"], angle=subq["angle"]),
-                        '{"queries": [3-6 search strings in user language, English and relevant local language]}')
+                        '{"queries": [3-6 short keyword search strings, mostly English]}')
                     queries = list(dict.fromkeys(q.strip()[:300] for q in result.get("queries", []) if isinstance(q, str) and q.strip()))[:6]
                     if len(queries) >= 3:
                         break
@@ -952,6 +986,8 @@ class _Runner:
                     state[rank_key] = list(dict.fromkeys(ids or sources))[:6]
                     self.store.checkpoint(subq["id"], state=state)
                 for source_id in state[rank_key]:
+                    if self.share_spent():
+                        break
                     source = self.store.get_source(source_id)
                     if source is None:
                         continue
@@ -973,6 +1009,8 @@ class _Runner:
                     state.setdefault("hops_used", []).extend(chosen)
                     self.store.checkpoint(subq["id"], state=state)
                 for link in state[hop_key]:
+                    if self.share_spent():
+                        break
                     source = await self.read(dict(url=link, title=link))
                     await self.extract(subq, source, state, round)
                 reflect_key = f"reflect_{iteration}"
@@ -1114,8 +1152,10 @@ class _Runner:
                 async with slots:
                     await self.worker(q, round)
 
-            jobs = [asyncio.create_task(work(q)) for q in self.store.subquestions(self.task_id)
+            todo = [q for q in self.store.subquestions(self.task_id)
                     if q["status"] in {"pending", "active"} and q["round_added"] < round]
+            self.open_subqs = {q["id"] for q in todo}
+            jobs = [asyncio.create_task(work(q)) for q in todo]
             try:
                 await asyncio.gather(*jobs)
             finally:
