@@ -143,3 +143,10 @@ def test_generated_qualitative_claim_keeps_visible_provenance(example, language,
     example["cards"][0]["provenance"] = [dict(origin="vision", page=2)]
     report, _, _ = render(**example)
     assert label in report
+
+
+def test_sources_are_listed_in_numeric_label_order():
+    from app.agents.research_report_render import label_order
+    labels = ["W10", "W2", "S1", "W1", "W11"]
+    assert [x["label"] for x in sorted(({"label": label} for label in labels), key=label_order)] == [
+        "S1", "W1", "W2", "W10", "W11"]

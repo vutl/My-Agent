@@ -96,6 +96,12 @@ def typst_text(value, *, math=False):
     return "".join(parts)
 
 
+def label_order(source):
+    """W1, W2, ..., W10 (numeric), web before library (S#)."""
+    match = re.fullmatch(r"([A-Z]+)(\d+)", str(source.get("label") or ""))
+    return (match[1], int(match[2])) if match else (str(source.get("label")), 0)
+
+
 def source_reading(source, words):
     """What was read and when, for readers: "(accessed 2026-12-01; full text, 6/6 pages)".
     The machine-readable coverage stays in the evidence appendix."""
@@ -198,7 +204,8 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None)
             if path:
                 if not re.fullmatch(r"assets/[a-f0-9]+\.(png|jpg|jpeg|webp)", path):
                     raise ValueError("Unsafe report image link")
-                labels = sorted(sources[identity]["label"] for identity in identities)
+                labels = [source["label"] for source in sorted((sources[identity] for identity in identities),
+                                                                 key=label_order)]
                 events.append(dict(type="figure", path=path,
                     text=words["figure"] + " — " + " ".join(f"[{label}]" for label in labels)))
     heading(2, words["limitations"])
@@ -222,7 +229,7 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None)
             paragraph(direction)
     cited_sources = {cards[identity]["source_id"] for identity in used}
     heading(2, words["sources"])
-    for source in sorted((sources[x] for x in cited_sources), key=lambda s: s["label"]):
+    for source in sorted((sources[x] for x in cited_sources), key=label_order):
         events.append(dict(type="source", source=source, destination=source_anchor(source["id"]),
             text=f"[{source['label']}] {source['title']}", coverage=source_reading(source, words)))
     return events, words, cards, sources, used, claim_map, cited_sources
