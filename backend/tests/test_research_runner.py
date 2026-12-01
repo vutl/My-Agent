@@ -1432,10 +1432,13 @@ def test_runner_calls_build_report_and_delivers_returned_text(env, monkeypatch):
     durable = next(e["payload"] for e in env.tasks.events(tid) if e["kind"] == "answer")
     assert durable == payload and payload["report_status"] == "verified"
     assert payload["used_card_ids"] and payload["verification"]["coverage"]
-    assert set(payload["exports"]) == {"report", "evidence", "manifest"}
+    assert captured["typst_binary"] == env.settings.research_typst_binary
+    assert captured["pdf_timeout_seconds"] == env.settings.research_pdf_timeout_seconds
+    assert isinstance(captured["deadline"], float)
+    assert set(payload["exports"]) == {"report", "evidence", "manifest", "typst", "pdf"}
     from pathlib import Path
     assert all(Path(p).is_relative_to(env.settings.assistant_workspace) and Path(p).is_file()
-               for p in payload["exports"].values())
+               for p in payload["exports"].values() if p is not None)
 
 
 def test_deep_expands_eight_to_twelve_with_reserved_reviewed_sections(env):

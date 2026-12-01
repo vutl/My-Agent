@@ -484,3 +484,23 @@ checks passed; the installed Graphify/skill version mismatch emits a warning onl
 
 ---
 Older entries (before 2026-10-13): `docs/archive/handoff-history/04-DONE-before-2026-10-13.md`.
+
+## 2026-12-01 — Immutable Typst/PDF research exports
+
+- Shared lossless dollar scanner and mathematical allowlist preserve cited inline/display LaTeX through section, overview and table validation; whole-field prohibitions, evidence checks and cell boundaries remain enforced.
+- Shared accepted-content traversal renders localized Markdown/Typst with finding labels, coverage warnings, adjacent provenance-labelled figures and linked cited-source entries. Untrusted Typst fields use quoted text values.
+- Cached MiTeX 0.2.6, embedded fonts and bounded cancellable compilation provide literal formula fallback and Markdown publication when PDF is unavailable. V2 manifests hash final Typst/PDF and retain immutable compiler outcomes; v1 exports remain supported.
+- Reporting prepares outside the event loop, drains cancellation, exposes Typst/PDF metadata and retains the existing lease/deadline publication fence and runner reserve.
+- Validation: full backend suite **2874 passed, 13 existing optional-fixture skips, 0 failed**; focused acceptance **465 passed**, then final synthesis/reporting/PDF regressions **96 passed** (real offline Vietnamese compilation included; total review-item length cap retained). `typst --version`, embedded-font listing, Graphify update and `git diff --check` succeeded. No production database access; R4b remains pending.
+
+## 2026-12-01 — Report export review fixes
+
+- HTML attribute detection preserves cited comparison/conjunction formulas through sections, overview and table review; actual tags, whole-field prohibitions and evidence checks remain enforced. Validation/rendering policy versions changed for checkpoint/export identity.
+- Typst figures fit both page dimensions with measured caption reserve and aspect ratio intact. The app parses only generated report-table markup into React cells, preserving formula pipes/newlines and source destinations without mounting arbitrary HTML.
+- Validation: full backend **2933 passed, 13 optional-fixture skips, 0 failed**; acceptance **516 passed**, final app/PDF/reporting regressions **65 passed**. Compiled portrait bounds, MarkdownBlock tables and delivered Markdown fallback are covered; TypeScript, Graphify update and diff checks passed. No production database access; R4b remains pending.
+
+## 2026-12-01 — Chained math comparison review fix
+
+- Shared math admission distinguishes bare comparison chains by surrounding operands; synthesis checks HTML outside admitted spans without rejecting `$a<b-c>d$` or `$a<b>c$`. Attributes, closing tags, controls and whole-field evidence restrictions remain enforced; policy/checkpoint versions were bumped.
+- Added inline/display section, model/extracted overview and table regressions, plus HTML/control rejection checks. R4b remains pending.
+- Validation: full backend **2978 passed, 13 optional-fixture skips, 0 failed**; focused math/synthesis **171 passed**. Typst/font checks, Graphify update and `git diff --check` passed; tests retained production-database isolation.

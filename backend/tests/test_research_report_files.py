@@ -91,3 +91,61 @@ def test_versioned_exports_preserve_prior_snapshots(tmp_path):
     assert partial.report.parent.parent == final.report.parent.parent
     with pytest.raises(FileExistsError):
         publish(tmp_path, revision="a" * 64, report="# Not the same snapshot", status="verified")
+
+
+def test_v2_hashes_outcome_and_immutable_reuse(tmp_path, monkeypatch):
+    import hashlib
+    from app.services import research_report_files
+    files = publish(tmp_path, typst='#text("Report")')
+    manifest = json.loads(files.manifest.read_text())
+    assert manifest["schema_version"] == "research-report-files-v2"
+    assert manifest["renderer_policy"] and manifest["typst_input_sha256"]
+    assert manifest["typst_sha256"] == hashlib.sha256(files.typst.read_bytes()).hexdigest()
+    assert manifest["pdf_sha256"] == hashlib.sha256(files.pdf.read_bytes()).hexdigest()
+    assert manifest["pdf_status"] == "available" and manifest["pdf_reason"] is None
+    def forbidden(**kwargs):
+        raise AssertionError("Immutable reuse must not run the compiler")
+    monkeypatch.setattr(research_report_files, "compile_report", forbidden)
+    assert publish(tmp_path, typst='#text("Report")') == files
+
+
+@pytest.mark.parametrize("artifact", ["typst", "pdf"])
+def test_v2_rejects_corruption_and_symlink_flags(tmp_path, monkeypatch, artifact):
+    files = publish(tmp_path, typst='#text("Report")')
+    path = getattr(files, artifact)
+    original = Path.is_symlink
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "is_symlink", lambda self: self == path or original(self))
+        with pytest.raises(ValueError, match="Unsafe report export file"):
+            publish(tmp_path, typst='#text("Report")')
+    path.write_bytes(b"corrupt")
+    with pytest.raises(FileExistsError):
+        publish(tmp_path, typst='#text("Report")')
+
+
+@pytest.mark.parametrize("artifact", ["report.typ", "report.pdf", "manifest.json"])
+@pytest.mark.parametrize("reuse", [False, True])
+def test_all_artifacts_are_fenced_before_publication(tmp_path, artifact, reuse):
+    from app.services.research_report_files import prepare_report
+    kwargs = dict(workspace=tmp_path, task_id="fenced", report="Report", evidence="Evidence", status="verified", typst="Report")
+    if reuse:
+        export_report(**kwargs)
+    prepared = prepare_report(**kwargs)
+    folder = prepared.files.report.parent if reuse else prepared.staging
+    try:
+        (folder / artifact).write_bytes(b"changed after validation")
+        with pytest.raises(FileExistsError, match="changed before publication"):
+            prepared.publish()
+    finally:
+        prepared.discard()
+    assert not list(tmp_path.rglob(".research-report-*"))
+
+
+def test_compiler_filesystem_failure_is_not_pdf_unavailability(tmp_path, monkeypatch):
+    from app.services import research_report_files
+    def failed(**kwargs):
+        raise OSError("disk is full")
+    monkeypatch.setattr(research_report_files, "compile_report", failed)
+    with pytest.raises(OSError, match="disk is full"):
+        publish(tmp_path, typst="Report")
+    assert not list(tmp_path.rglob("manifest.json")) and not list(tmp_path.rglob(".research-report-*"))

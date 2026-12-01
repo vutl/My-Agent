@@ -55,6 +55,8 @@ class Settings(BaseModel):
     research_worker_model: str = ""
     research_max_concurrency: int = Field(default=2, ge=1)
     research_workers: int = Field(default=3, ge=1)
+    research_typst_binary: str = "typst"
+    research_pdf_timeout_seconds: float = Field(default=20, gt=0)
     # Research searches many queries: free/local providers first, hosted model search last.
     research_search_providers: str = "searxng,tavily,serper,decodo,exa,brave,jina,codex,duckduckgo"
 
@@ -348,6 +350,8 @@ def get_settings() -> Settings:
         research_worker_model=os.getenv("RESEARCH_WORKER_MODEL", ""),
         research_max_concurrency=int(os.getenv("RESEARCH_MAX_CONCURRENCY", "2")),
         research_workers=int(os.getenv("RESEARCH_WORKERS", "3")),
+        research_typst_binary=os.getenv("RESEARCH_TYPST_BINARY", "typst"),
+        research_pdf_timeout_seconds=float(os.getenv("RESEARCH_PDF_TIMEOUT_SECONDS", "20")),
         research_search_providers=os.getenv("RESEARCH_SEARCH_PROVIDERS") or Settings.model_fields["research_search_providers"].default,
         default_model=os.getenv("DEFAULT_MODEL", DEFAULT_9ROUTER_MODEL),
         # Router follows main LLM (9router/GPT) unless explicitly overridden.

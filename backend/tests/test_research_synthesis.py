@@ -245,7 +245,7 @@ def test_checkpoint_survives_restart_and_binds_policy(tmp_path):
 def test_prompts_require_conditions_and_do_not_impose_academic_template():
     assert "dataset/split" in INSTRUCTIONS["report_verify"] and "OWNER" in INSTRUCTIONS["report_verify"]
     assert "not a generic academic template" in INSTRUCTIONS["report_outline"]
-    assert "Plain prose/cells only" in INSTRUCTIONS["report_section"]
+    assert "formulas explicitly stated by cited sources" in INSTRUCTIONS["report_section"]
 
 
 def extraction_result(model=None, cards=None):
@@ -400,3 +400,81 @@ def test_primary_sections_precede_optional_comparisons():
     assert [s["title"] for s in result.sections] == ["First question", "Second question", "Optional comparison"]
     assert order.index("Optional comparison") > order.index("review:First question")
     assert order.index("Optional comparison") > order.index("review:Second question")
+
+
+@pytest.mark.parametrize("formula", [r"$a < b$ and $c > d$", r"$a<b$ and $c>d$", r"$$a < b$$ and $$c > d$$",
+                                      r"$a<b \land c>d$", r"$$a<b\land c>d$$", r"$a<b<c$", r"$$a<b<=c>d$$",
+                                      r"$a<b+c>d$", r"$a<b\leq c>d$",
+                                      r"$a<b-c>d$", r"$$a<b-c>d$$", r"$a<b>c$", r"$$a<b>c$$",
+                                      r"$a <b > c$", r"$$x<lower-upper>y$$", r"$a<b>c<d>e$",
+                                      r"$x_1 = \frac{a}{b}$", "$$x_1 =\n a + b$$"])
+@pytest.mark.parametrize("overview_mode", ["model", "extract"])
+def test_math_survives_section_overview_and_table_pipeline(formula, overview_mode):
+    from types import SimpleNamespace
+    cards = [dict(id="a", source_id="s1", quote=formula, claim=formula)]
+    reviewed = []
+    async def model(role, data, schema):
+        if role == "report_outline":
+            return dict(sections=[dict(title="Formula relations", card_ids=["a"])])
+        if role in {"report_section", "report_overview"}:
+            return dict(blocks=[dict(text=formula, kind="finding", card_ids=["a"])],
+                tables=[dict(columns=["Relation", "Context"], rows=[dict(cells=[formula, "Source relation"], card_ids=["a"])])]
+                    if role == "report_section" else [])
+        reviewed.extend(data["items"])
+        return dict(verdicts=[dict(id=item["id"], supported=True, reason="Source states the formula") for item in data["items"]])
+    policy = SimpleNamespace(primary_capacity=1, comparison_capacity=0, outline_mode="model",
+                             overview_mode=overview_mode, concurrency=1, model_policy={})
+    result = asyncio.run(synthesize(question="Explain the relations", language="en", cards=cards, sources=SOURCES,
+        max_sections=1, call=model, checkpoint=MemoryCheckpoint(), check=lambda: None, policy=policy))
+    assert result.status == "verified"
+    assert result.sections[0]["blocks"][0]["text"] == formula
+    assert result.sections[0]["tables"][0]["rows"][0]["cells"][0] == formula
+    assert result.overview[0]["text"] == formula
+    assert all(formula in item["text"] for item in reviewed)
+
+
+@pytest.mark.parametrize("text", ["$a < b$ https://evil.example", "$[W1]$", "$<b>unsafe</b>$",
+    "$![x](evil)$", "$a$\n# injected", "$a$\n```inject", "$x=99$", "$<b>$ and $</b>$", "<img $a$ src=x>", "<b $a$>text</b>",
+    '$<input disabled>$', '$<img src=x>$', '$<b title="x">text</b>$', '$<!-- comment -->$',
+    '$a<b>c</b>d$', '$a<b title="x">c$', '$a<b disabled>c$', '$a<b/>c$', '$a</b>c$',
+    '$a<b>$', '$<b>c$', '$a<b>c$ <b>text</b>', '<b $a<b>c$>text</b>',
+    r'$a<b>c \input{x}$ <b>text</b>', '$a<b>c$ [W1]', '$a<b>c$ https://evil.example',
+    '$a<b>c$\n# control', '$a<b-c>d$ $x=99$',
+    r'$a<b \land c>d$ <img src=x>', '$a<b \\land c>d$\n# control', r'$a<b \land c>d$ [W1]'])
+def test_math_does_not_bypass_prose_or_evidence_checks(text):
+    from app.agents.research_synthesis import validate_item
+    with pytest.raises(SynthesisContractError):
+        validate_item(dict(text=text, kind="finding", card_ids=["a"]), inventory(CARDS))
+
+
+def test_math_never_bypasses_identity_or_support_review():
+    from app.agents.research_synthesis import validate_item
+    with pytest.raises(SynthesisContractError):
+        validate_item(dict(text="$a < b$", kind="finding", card_ids=["missing"]), inventory(CARDS))
+    async def model(role, data, schema):
+        if role == "report_section":
+            return dict(blocks=[dict(text="$a < b$", kind="finding", card_ids=["a"])])
+        if role == "report_verify":
+            return dict(verdicts=[dict(id=item["id"], supported=False, reason="Formula not stated") for item in data["items"]])
+        return await Model()(role, data, schema)
+    result = run(model)
+    assert not result.sections[0]["blocks"] and any(r["reason"] == "Formula not stated" for r in result.rejected)
+
+
+def test_math_delimiters_do_not_cross_cell_boundaries():
+    draft = dict(blocks=[], tables=[dict(columns=["First", "Second"], rows=[dict(
+        cells=["$a < b", "c > d$"], card_ids=["a"])])])
+    items, tables, rejected = draft_items(draft, inventory(CARDS))
+    # Each unmatched cell is ordinary prose; joined comparison signs would
+    # trigger the HTML heuristic if row assembly repeated prose validation.
+    assert items and not rejected and tables[0]["rows"][0]["cells"] == ["$a < b", "c > d$"]
+    draft["tables"][0]["rows"][0]["cells"] = ["$<b>", "unsafe</b>$"]
+    assert draft_items(draft, inventory(CARDS))[2]
+
+
+def test_independent_cell_checks_preserve_total_review_item_limit():
+    draft = dict(blocks=[], tables=[dict(columns=["Column " + chr(65 + i) for i in range(10)],
+        rows=[dict(cells=["x" * 1100] * 10, card_ids=["a"])])])
+    items, tables, rejected = draft_items(draft, inventory(CARDS))
+    assert not items and not tables[0]["rows"]
+    assert rejected[0]["reason"] == "Claim exceeds bounded text length"

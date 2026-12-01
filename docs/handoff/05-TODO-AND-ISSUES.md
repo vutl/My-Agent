@@ -1,4 +1,9 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
+- 2026-12-02 PDF report polish (from a rendered demo):
+  - the figure caption is generic, not the paper's own caption;
+  - a figure repeats in every section that cites it;
+  - the status label ("verified") is not localised;
+  - text after display math starts with a stray space.
 
 ## 2026-11-18 — Offline suite environment resolved
 
@@ -362,3 +367,14 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
   hosted search works only through `/v1/responses` (chat/completions + web_search crashed 9router).
   Decodo (search + scrape fallback) to be added after R1 merges.
 - Harness: `*_c5` roles on the user's "Claude 500" reseller (dev agents only, never Aya).
+
+## 2026-12-01 — Research report export follow-up
+
+- Typst/PDF export implementation and isolated regression checks are complete; compiler errors retain Markdown and explicit PDF outcome metadata without changing synthesis verification status.
+- **R4b pending:** independent real-output review of coverage, attribution, synthesis usefulness and uncertainty. Passing export/validator tests is not a report-quality score. UI/download controls, `.tex`/`.bib` and live research runs remain outside this implementation.
+
+## 2026-12-01 — After export review fixes
+
+- Comparison/conjunction admission, uncropped portrait figures and app-rendered math tables are covered by isolated regressions, including Markdown fallback delivery. **R4b remains pending**; independent report-quality review and live research runs were not performed.
+
+- 2026-12-01 — Chained comparison admission/prose validation now preserves supported formulas across sections, overviews and table cells, with HTML/control regressions. **R4b remains pending**; independent report-quality review and live research runs remain outside this fix.

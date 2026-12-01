@@ -1,9 +1,11 @@
 """Render citations and evidence links from server-owned identities only."""
 import hashlib
+import html
 import json
 import re
 from urllib.parse import quote, urlsplit
 
+from app.agents.research_report_math import POLICY, scan, typst_string
 from app.agents.research_synthesis import inventory, valid_extract
 
 
@@ -11,12 +13,14 @@ WORDS = {
     "en": dict(summary="Brief answer and conclusion", sources="Cited sources", evidence="Evidence appendix",
         limitations="Coverage and verification limits", status="Verification status", stop="Collection stopped because",
         partial="Some claims or sections could not be fully verified; this is not a complete answer.",
+        finding="Finding", figure="Retained cited figure",
         no_answer="The retained evidence is insufficient for a verified synthesis.", inference="Interpretation",
         visual="Visual inference (model-generated description)", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
         accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions"),
     "vi": dict(summary="Trả lời ngắn và kết luận", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
         partial="Một số nhận định hoặc mục chưa được kiểm chứng đầy đủ; đây chưa phải câu trả lời hoàn chỉnh.",
+        finding="Kết quả", figure="Hình được trích dẫn đã giữ lại",
         no_answer="Bằng chứng đã giữ lại chưa đủ để tổng hợp câu trả lời được kiểm chứng.", inference="Diễn giải",
         visual="Suy luận từ hình ảnh (mô tả do mô hình tạo)", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
         accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu"),
@@ -54,37 +58,68 @@ def safe_source_url(value):
     return str(value) if _url(value).startswith("<") else None
 
 
-def render(*, run, result, cards, sources, subquestions=(), images=None):
-    """images maps retained asset ids to safe report-relative paths.
 
-    No source-provided filesystem paths reach Markdown. The caller must copy
-    these images into the atomic export together with both Markdown files.
-    """
+RENDER_POLICY = "research-render-v3-typst-" + POLICY
+
+
+def source_anchor(identity):
+    return "source-" + hashlib.sha256(identity.encode()).hexdigest()[:16]
+
+
+def math_markdown(value, *, html_cell=False):
+    """Preserve admitted LaTeX byte-for-byte, escape all surrounding data."""
+    encode = html.escape if html_cell else escape
+    parts, previous = [], 0
+    for span in scan(str(value)):
+        parts.append(encode(value[previous:span.start]))
+        parts.append(span.original if span.admitted else encode(span.original).replace("$", "&#36;"))
+        previous = span.end
+    parts.append(encode(value[previous:]))
+    return "".join(parts)
+
+
+def typst_text(value, *, math=False):
+    value = str(value or "")
+    if not math:
+        return "#text(" + typst_string(value) + ")"
+    parts, previous = [], 0
+    for span in scan(value):
+        parts.append(typst_text(value[previous:span.start]))
+        parts.append(("#" + ("mitex" if span.kind == "display" else "mi") +
+                      "(" + typst_string(span.body) + ")") if span.admitted else typst_text(span.original))
+        previous = span.end
+    parts.append(typst_text(value[previous:]))
+    return "".join(parts)
+
+
+def report_content(*, run, result, cards, sources, subquestions=(), images=None):
+    """One accepted-content traversal for both portable formats."""
     words = WORDS["vi" if str(run.get("language", "en")).startswith("vi") else "en"]
     cards = inventory(cards)
     sources = {s["id"]: s for s in sources}
     images = images or {}
-    used, claim_map = set(), {}
-    lines = ["# " + escape(run["question"]), "", f"{words['status']}: **{result.status}**."]
-    if result.status == "interim":
-        lines += ["", "**" + ("Báo cáo tạm thời — tổng hợp và kiểm chứng chưa hoàn tất."
-                   if str(run.get("language", "en")).startswith("vi") else
-                   "Interim report — synthesis and support review are incomplete.") + "**", "",
-                  escape(result.coverage.get("reason", "synthesis_incomplete"))]
+    used, claim_map, events = set(), {}, []
     claim_index = 0
+
+    def heading(level, text):
+        events.append(dict(type="heading", level=level, text=text))
+
+    def paragraph(text):
+        events.append(dict(type="paragraph", text=text))
 
     def citations(refs):
         labels = []
         for identity in refs:
-            card = cards[identity]
-            label = sources[card["source_id"]]["label"]
+            source = sources[cards[identity]["source_id"]]
+            label = source["label"]
             if not re.fullmatch(r"[WS]\d+", label or ""):
                 raise ValueError("Invalid retained source label")
             used.add(identity)
             claim_map.setdefault(identity, []).append(claim_index)
-            if label not in labels:
-                labels.append(label)
-        return " ".join(f"[{label}]" for label in labels)
+            pair = (label, source_anchor(source["id"]))
+            if pair not in labels:
+                labels.append(pair)
+        return labels
 
     def generated(refs):
         return any(cards[c].get("origin") == "vision" or any(p.get("origin") == "vision"
@@ -93,14 +128,20 @@ def render(*, run, result, cards, sources, subquestions=(), images=None):
     def block(item):
         nonlocal claim_index
         claim_index += 1
-        refs = citations(item["card_ids"])
-        prefix = f"**{words[item['kind']]}:** " if item["kind"] != "finding" else ""
+        prefix = words[item["kind"]] + ": "
         if generated(item["card_ids"]):
-            prefix = f"**{words['visual']}:** " + prefix
-        return ["", f'<a id="claim-{claim_index}"></a>', prefix + escape(item["text"]) + " " + refs]
+            prefix = words["visual"] + ": " + prefix
+        events.append(dict(type="claim", text=item["text"], prefix=prefix,
+                           refs=citations(item["card_ids"]), claim=claim_index))
 
+    heading(1, run["question"])
+    paragraph(f"{words['status']}: {result.status}.")
+    if result.status == "interim":
+        paragraph("Báo cáo tạm thời — tổng hợp và kiểm chứng chưa hoàn tất." if words is WORDS["vi"] else
+                  "Interim report — synthesis and support review are incomplete.")
+        paragraph(result.coverage.get("reason", "synthesis_incomplete"))
     if result.overview:
-        lines += ["", "## " + words["summary"]]
+        heading(2, words["summary"])
         last_context = None
         for item in result.overview:
             if result.coverage.get("overview_mode") == "extract" or item.get("section_id") not in {None, "overview"}:
@@ -108,73 +149,120 @@ def render(*, run, result, cards, sources, subquestions=(), images=None):
                     continue
                 context = (item["section_id"], item["section_title"])
                 if context != last_context:
-                    lines += ["", "### " + escape(item["section_title"])]
+                    heading(3, item["section_title"])
                 last_context = context
-            lines += block(item)
+            block(item)
     if not any(s["blocks"] or s["tables"] for s in result.sections):
-        lines += ["", words["no_answer"]]
+        paragraph(words["no_answer"])
     for section in result.sections:
         if not section["blocks"] and not section["tables"]:
             continue
-        lines += ["", "## " + escape(section["title"])]
+        heading(2, section["title"])
         section_used = set()
         for item in section["blocks"]:
-            lines += block(item)
+            block(item)
             section_used.update(item["card_ids"])
         for table in section["tables"]:
-            lines += ["", "| " + " | ".join(escape(c).replace("\n", " ") for c in table["columns"]) + " | " + words["sources"] + " |",
-                      "| " + " | ".join("---" for _ in range(len(table["columns"]) + 1)) + " |"]
+            rows = []
             for row in table["rows"]:
                 claim_index += 1
-                refs = citations(row["card_ids"])
-                if generated(row["card_ids"]):
-                    refs += " — " + words["visual"]
-                lines.append("| " + " | ".join(escape(c).replace("\n", " ") for c in row["cells"]) +
-                             f' | <a id="claim-{claim_index}"></a>{refs} |')
+                rows.append(dict(cells=row["cells"], refs=citations(row["card_ids"]), claim=claim_index,
+                                 warning=words["visual"] if generated(row["card_ids"]) else ""))
                 section_used.update(row["card_ids"])
-        for asset_id in sorted({p.get("asset_id") for identity in section_used
-                                for p in cards[identity].get("provenance", []) if p.get("asset_id")}):
+            events.append(dict(type="table", columns=table["columns"] + [words["sources"]], rows=rows))
+        asset_sources = {}
+        for identity in sorted(section_used):
+            for provenance in cards[identity].get("provenance", []):
+                if provenance.get("asset_id"):
+                    asset_sources.setdefault(provenance["asset_id"], set()).add(cards[identity]["source_id"])
+        for asset_id, identities in sorted(asset_sources.items()):
             path = images.get(asset_id)
             if path:
                 if not re.fullmatch(r"assets/[a-f0-9]+\.(png|jpg|jpeg|webp)", path):
                     raise ValueError("Unsafe report image link")
-                lines += ["", f"![Retained cited figure]({path})"]
-    lines += ["", "## " + words["limitations"], "", f"{words['stop']}: `{escape(run.get('stop_reason') or 'unknown')}`."]
-    lines += ["", ("Kiểm tra hỗ trợ từ bằng chứng đã lưu; không phải bảo đảm đầy đủ hay điểm đánh giá chất lượng độc lập."
-                   if str(run.get("language", "en")).startswith("vi") else
-                   "Support review against retained evidence, not a completeness guarantee or an independent quality score.")] if result.status != "interim" else []
+                labels = sorted(sources[identity]["label"] for identity in identities)
+                events.append(dict(type="figure", path=path,
+                    text=words["figure"] + " — " + " ".join(f"[{label}]" for label in labels)))
+    heading(2, words["limitations"])
+    paragraph(f"{words['stop']}: {run.get('stop_reason') or 'unknown'}.")
+    if result.status != "interim":
+        paragraph("Kiểm tra hỗ trợ từ bằng chứng đã lưu; không phải bảo đảm đầy đủ hay điểm đánh giá chất lượng độc lập."
+                  if words is WORDS["vi"] else
+                  "Support review against retained evidence, not a completeness guarantee or an independent quality score.")
     if result.status != "verified":
-        lines += ["", words["partial"]]
+        paragraph(words["partial"])
     missing = [s["text"] for s in subquestions if s.get("status") != "covered" or
                result.coverage.get("questions", {}).get(s["id"], "reviewed") != "reviewed"]
     if missing:
-        lines += ["", words["missing"] + ":", *["- " + escape(q) for q in missing]]
+        paragraph(words["missing"] + ":")
+        for question in missing:
+            paragraph(question)
     directions = run.get("brief", {}).get("further_directions", [])
     if directions:
-        lines += ["", ("Hướng nghiên cứu chưa giải quyết" if str(run.get("language", "en")).startswith("vi")
-                        else "Unresolved research directions") + ":", *["- " + escape(q) for q in directions]]
+        paragraph("Hướng nghiên cứu chưa giải quyết" if words is WORDS["vi"] else "Unresolved research directions")
+        for direction in directions:
+            paragraph(direction)
     cited_sources = {cards[identity]["source_id"] for identity in used}
-    lines += ["", "## " + words["sources"]]
+    heading(2, words["sources"])
     for source in sorted((sources[x] for x in cited_sources), key=lambda s: s["label"]):
-        lines += ["", f"- [{source['label']}] {escape(source['title'])} — {_url(source['url'])} "
-                  f"({words['accessed']} {escape(source.get('fetched_at') or 'unknown')}). "
-                  f"{escape(source.get('content_status') or 'coverage unknown')}; "
-                  f"{escape(json.dumps(source.get('coverage') or {}, ensure_ascii=False))}"]
+        events.append(dict(type="source", source=source, destination=source_anchor(source["id"]),
+            text=f"[{source['label']}] {source['title']}",
+            coverage=f"({words['accessed']} {source.get('fetched_at') or 'unknown'}). "
+                     f"{source.get('content_status') or 'coverage unknown'}; "
+                     + json.dumps(source.get('coverage') or {}, ensure_ascii=False)))
+    return events, words, cards, sources, used, claim_map, cited_sources
+
+
+def render(*, run, result, cards, sources, subquestions=(), images=None):
+    events, words, cards, sources, used, claim_map, cited_sources = report_content(
+        run=run, result=result, cards=cards, sources=sources, subquestions=subquestions, images=images)
+    lines = []
+    def refs(item):
+        return " ".join(f"[{label}](#{target})" for label, target in item["refs"])
+    for event in events:
+        kind = event["type"]
+        lines.append("")
+        if kind == "heading":
+            lines.append("#" * event["level"] + " " + escape(event["text"]))
+        elif kind == "paragraph":
+            lines.append(escape(event["text"]))
+        elif kind == "claim":
+            lines += [f'<a id="claim-{event["claim"]}"></a>',
+                      "**" + escape(event["prefix"].rstrip()) + "** " + math_markdown(event["text"]) + " " + refs(event)]
+        elif kind == "figure":
+            lines += [f'![{escape(event["text"])}]({event["path"]})', "", escape(event["text"])]
+        elif kind == "table":
+            # CommonMark pipe tables cannot contain raw pipes/newlines in math.
+            # Use an HTML table for those cells, preserving formula bodies exactly.
+            html_table = any(span.admitted and ("|" in span.original or "\n" in span.original)
+                             for row in event["rows"] for cell in row["cells"] for span in scan(cell))
+            if html_table:
+                lines += ["<table>", "<tr>" + "".join("<th>" + html.escape(c) + "</th>" for c in event["columns"]) + "</tr>"]
+                for row in event["rows"]:
+                    links = " ".join(f'<a href="#{target}">[{label}]</a>' for label, target in row["refs"])
+                    lines.append("<tr>" + "".join("<td>" + math_markdown(c, html_cell=True) + "</td>" for c in row["cells"]) +
+                                 f'<td id="claim-{row["claim"]}">' + links + html.escape(row["warning"]) + "</td></tr>")
+                lines.append("</table>")
+            else:
+                lines += ["| " + " | ".join(escape(c).replace("\n", " ") for c in event["columns"]) + " |",
+                          "| " + " | ".join("---" for _ in event["columns"]) + " |"]
+                for row in event["rows"]:
+                    lines.append("| " + " | ".join(math_markdown(c).replace("\n", " ") for c in row["cells"]) +
+                                 f' | <a id="claim-{row["claim"]}"></a>' + refs(row) + " " + escape(row["warning"]) + " |")
+        elif kind == "source":
+            source = event["source"]
+            lines += [f'<a id="{event["destination"]}"></a>', "- " + escape(event["text"]) + " — " + _url(source["url"]) + " " + escape(event["coverage"])]
     lines += ["", f"[{words['evidence']}](evidence.md)"]
     for source_id in sorted(cited_sources):
         source = sources[source_id]
-        target = _url(source["url"])
-        if not target.startswith("<http"):
-            identity = min(c for c in used if cards[c]["source_id"] == source_id)
-            target = "evidence.md#" + anchor(identity)
-        lines += [f"[{source['label']}]: {target}"]
+        lines.append(f"[{source['label']}]: #{source_anchor(source_id)}")
     appendix = ["# " + words["evidence"], "", f"{words['status']}: {result.status}."]
     appendix += ["", "## " + ("Danh mục nguồn đã đọc và lần đọc thất bại" if str(run.get("language", "en")).startswith("vi")
                               else "Read sources and unreadable attempts")]
     for source in sources.values():
         if source.get("status") not in {"read", "unreadable"}:
             continue
-        source_anchor = "source-" + hashlib.sha256(source["id"].encode()).hexdigest()[:16]
+        register_anchor = "source-" + hashlib.sha256(source["id"].encode()).hexdigest()[:16]
         coverage = source.get("coverage") or {}
         if source.get("status") == "unreadable":
             extent = "unreadable"
@@ -184,13 +272,13 @@ def render(*, run, result, cards, sources, subquestions=(), images=None):
             extent = "full-text"
         else:
             extent = "partial/unknown coverage"
-        appendix += ["", f'<a id="{source_anchor}"></a>',
+        appendix += ["", f'<a id="{register_anchor}"></a>',
             "### " + escape(source.get("label") or source["id"]), "",
             f'{escape(source.get("title"))} — {_url(source.get("url"))}', "",
             f'{words["accessed"]}: {escape(source.get("fetched_at") or "unknown")}; {extent}; '
             + ("cited" if source["id"] in cited_sources else "uncited"), "",
             escape(json.dumps(coverage, ensure_ascii=False)), "",
-            f'[Source register entry](#{source_anchor})']
+            f'[Source register entry](#{register_anchor})']
     # Retain all quotes for audit, but distinguish unused evidence explicitly.
     for identity, card in cards.items():
         source = sources[card["source_id"]]
@@ -207,4 +295,51 @@ def render(*, run, result, cards, sources, subquestions=(), images=None):
             words["used"] + ": " + (", ".join(f"[{n}](report.md#claim-{n})" for n in claim_map.get(identity, [])) or "—")]
     appendix += ["", "## Coverage / evidence selection", "", escape(json.dumps(result.coverage, ensure_ascii=False, indent=2))]
     appendix += ["", "## " + words["rejected"], "", escape(json.dumps(result.rejected, ensure_ascii=False, indent=2))]
-    return "\n".join(lines) + "\n", "\n".join(appendix) + "\n", used
+    return "\n".join(lines).lstrip("\n") + "\n", "\n".join(appendix) + "\n", used
+
+
+
+def render_typst(*, run, result, cards, sources, subquestions=(), images=None):
+    events, _, _, _, _, _, _ = report_content(run=run, result=result, cards=cards,
+        sources=sources, subquestions=subquestions, images=images)
+    language = "vi" if str(run.get("language", "en")).startswith("vi") else "en"
+    lines = ['#import "@preview/mitex:0.2.6": mi, mitex',
+             '#set text(font: "Libertinus Serif", lang: "' + language + '")',
+             '#show math.equation: set text(font: "New Computer Modern Math")',
+             '#set page(margin: 22mm)', '#set par(justify: true)']
+    def refs(item):
+        return " ".join('#link(label(' + typst_string(target) + '))[' + typst_text("[" + label + "]") + ']'
+                        for label, target in item["refs"])
+    for event in events:
+        kind = event["type"]
+        lines.append("")
+        if kind == "heading":
+            lines.append(f'#heading(level: {event["level"]})[' + typst_text(event["text"]) + ']')
+        elif kind == "paragraph":
+            lines.append(typst_text(event["text"]))
+        elif kind == "claim":
+            lines.append('#strong[' + typst_text(event["prefix"]) + '] ' + typst_text(event["text"], math=True) + ' ' + refs(event))
+        elif kind == "figure":
+            # Measure the caption at the figure width and reserve its gap plus
+            # flow spacing. Contain fits the entire image in both dimensions.
+            lines.append('#layout(size => {\n'
+                         '  let caption = [' + typst_text(event["text"]) + ']\n'
+                         '  let width = size.width * 0.9\n'
+                         '  let natural = measure(image(' + typst_string(event["path"]) + ', width: width))\n'
+                         '  let height = calc.min(natural.height, size.height - measure(caption, width: width).height - (2em).to-absolute())\n'
+                         '  [#figure(image(' + typst_string(event["path"]) + ', width: width, height: height, fit: "contain"), '
+                         'caption: caption, gap: 0.65em, numbering: none, placement: none)]\n'
+                         '})')
+        elif kind == "table":
+            cells = ['[' + typst_text(c) + ']' for c in event["columns"]]
+            for row in event["rows"]:
+                cells.extend('[' + typst_text(c, math=True) + ']' for c in row["cells"])
+                cells.append('[' + refs(row) + ' ' + typst_text(row["warning"]) + ']')
+            lines.append('#table(columns: ' + str(len(event["columns"])) + ', ' + ',\n'.join(cells) + ')')
+        elif kind == "source":
+            source = event["source"]
+            url = safe_source_url(source["url"])
+            link = '#link(' + typst_string(url) + ')[' + typst_text(url) + ']' if url else typst_text(_url(source["url"]))
+            lines.append('#block[' + typst_text(event["text"]) + ' — ' + link + ' ' + typst_text(event["coverage"]) +
+                         '] <' + event["destination"] + '>')
+    return "\n".join(lines) + "\n"
