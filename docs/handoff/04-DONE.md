@@ -498,3 +498,9 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/04-DONE-before-
 - HTML attribute detection preserves cited comparison/conjunction formulas through sections, overview and table review; actual tags, whole-field prohibitions and evidence checks remain enforced. Validation/rendering policy versions changed for checkpoint/export identity.
 - Typst figures fit both page dimensions with measured caption reserve and aspect ratio intact. The app parses only generated report-table markup into React cells, preserving formula pipes/newlines and source destinations without mounting arbitrary HTML.
 - Validation: full backend **2933 passed, 13 optional-fixture skips, 0 failed**; acceptance **516 passed**, final app/PDF/reporting regressions **65 passed**. Compiled portrait bounds, MarkdownBlock tables and delivered Markdown fallback are covered; TypeScript, Graphify update and diff checks passed. No production database access; R4b remains pending.
+
+## 2026-12-01 — Chained math comparison review fix
+
+- Shared math admission distinguishes bare comparison chains by surrounding operands; synthesis checks HTML outside admitted spans without rejecting `$a<b-c>d$` or `$a<b>c$`. Attributes, closing tags, controls and whole-field evidence restrictions remain enforced; policy/checkpoint versions were bumped.
+- Added inline/display section, model/extracted overview and table regressions, plus HTML/control rejection checks. R4b remains pending.
+- Validation: full backend **2978 passed, 13 optional-fixture skips, 0 failed**; focused math/synthesis **171 passed**. Typst/font checks, Graphify update and `git diff --check` passed; tests retained production-database isolation.

@@ -8,7 +8,7 @@ import re
 import unicodedata
 
 
-POLICY = "research-math-v2-mitex-0.2.6"
+POLICY = "research-math-v3-mitex-0.2.6"
 COMMANDS = frozenset("""
 alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda
 mu nu xi pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega
@@ -29,6 +29,24 @@ COMMAND = re.compile(r"\\([A-Za-z]+|[^A-Za-z])")
 # Attributes must have HTML syntax. In particular, a comparison such as
 # a<b \land c>d contains a LaTeX command, not an attribute on a b element.
 HTML = re.compile(r"""<(?:/?[A-Za-z][A-Za-z0-9:-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*/?|![^<>]*|\?[^<>]*)>""")
+
+
+def math_has_html(body):
+    """Disambiguate bare angle pairs by their mathematical operand context.
+
+    Inside a formula, a<b>c and a<b-c>d are comparison chains. Only a bare
+    name/subtraction between operands gets this interpretation; standalone tags,
+    attributes, closing/self-closing tags and HTML controls remain forbidden.
+    The rest of admission still checks every character and LaTeX command.
+    """
+    for match in HTML.finditer(body):
+        left, right = body[:match.start()].rstrip(), body[match.end():].lstrip()
+        if (not re.fullmatch(r"<[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*\s*>", match[0])
+                or not left or not right
+                or not (left[-1].isalnum() or left[-1] in ")]}|!'")
+                or not (right[0].isalnum() or right[0] in "([{|\\")):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -86,7 +104,7 @@ def scan(value):
 
 
 def admit(body):
-    if not body.strip() or len(body) > 10000 or HTML.search(body):
+    if not body.strip() or len(body) > 10000 or math_has_html(body):
         return False
     environments = []
     def environment(match):

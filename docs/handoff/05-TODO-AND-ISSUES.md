@@ -371,3 +371,5 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
 ## 2026-12-01 — After export review fixes
 
 - Comparison/conjunction admission, uncropped portrait figures and app-rendered math tables are covered by isolated regressions, including Markdown fallback delivery. **R4b remains pending**; independent report-quality review and live research runs were not performed.
+
+- 2026-12-01 — Chained comparison admission/prose validation now preserves supported formulas across sections, overviews and table cells, with HTML/control regressions. **R4b remains pending**; independent report-quality review and live research runs remain outside this fix.

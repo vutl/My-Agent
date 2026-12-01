@@ -14,10 +14,10 @@ import json
 import re
 import unicodedata
 
-from app.agents.research_report_math import HTML as HTML_TAG, prose_parts
+from app.agents.research_report_math import prose_parts
 
 
-VERSION = "research-synthesis-v4-math"
+VERSION = "research-synthesis-v5-math"
 KINDS = {"finding", "inference", "proposal"}
 NUMBER = re.compile(r"(?<!\w)[+−-]?\d+(?:[.,]\d+)*(?:[eE][+−-]?\d+)?")
 UNSAFE = re.compile(r"https?://|\[[WS]\d+\]|!\[|\]\(", re.I)
@@ -87,9 +87,10 @@ def fingerprint(value) -> str:
 def plain(value, *, limit=10000, math=False):
     if not isinstance(value, str) or not value.strip() or len(value) > limit or UNSAFE.search(value):
         raise SynthesisContractError("Invalid model prose or model-authored citation/link")
-    # Actual tags may straddle admitted spans (e.g. a dollar-wrapped attribute).
+    # Admission disambiguates comparisons within each formula. Check the rest
+    # together so tags straddling spans (e.g. dollar-wrapped attributes) fail.
     prose = " ".join(prose_parts(value)) if math else value
-    if HTML_TAG.search(value) or HTML.search(prose):
+    if HTML.search(prose):
         raise SynthesisContractError("Invalid model HTML")
     if any(line.lstrip().startswith(("#", "```")) for line in value.splitlines()):
         raise SynthesisContractError("Model prose must not control report structure")
