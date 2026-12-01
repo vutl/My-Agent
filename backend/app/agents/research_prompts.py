@@ -32,8 +32,10 @@ ROLES = {
     ),
     "queries": (
         "Write search-engine queries for the subquestion: short keyword queries a skilled researcher would "
-        "type, with the specific names, terms and years that matter. Mix the user's language and English (and "
-        "the local language when the topic is local). Vary them: different phrasings, synonyms and source "
+        "type, with the specific names, terms and years that matter: keywords, never sentences or "
+        "instructions such as 'find studies that ...'. Write most queries in English, because scholarly "
+        "indexes (arXiv, IEEE, ACM, Semantic Scholar) are English; add one in the user's language only when "
+        "local sources matter. Vary them: different phrasings, synonyms and source "
         "types (e.g. 'pdf', 'arxiv', 'github', 'official statistics') rather than near-duplicates. Do not "
         "wrap whole queries in quotes."
     ),

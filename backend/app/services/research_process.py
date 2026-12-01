@@ -17,6 +17,9 @@ class ResearchProcessError(RuntimeError):
         self.quota_exhausted = quota_exhausted
 
 
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+
 async def run_pdf_operation(request, *, owner_fd, check):
     folder = Path(request["folder"])
     output_name = "result-" + uuid.uuid4().hex + ".json"
@@ -40,6 +43,10 @@ async def run_pdf_operation(request, *, owner_fd, check):
         for name in ("TMPDIR", "TMP", "TEMP", "XDG_CACHE_HOME", "HF_HOME", "TORCH_HOME", "MPLCONFIGDIR"):
             environment[name] = str(cache)
         environment.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", OMP_NUM_THREADS="1")
+        # `-m app...` must import the backend package whatever directory the server was started from
+        # (scripts/aya-up.sh runs uvicorn from the repository root with --app-dir backend).
+        environment["PYTHONPATH"] = os.pathsep.join(
+            part for part in (str(BACKEND_ROOT), environment.get("PYTHONPATH", "")) if part)
         cache.mkdir(exist_ok=True)
         request = dict(request, parent_fd=parent_read, output=output_name)
         # Creation itself is awaited even if cancellation lands during spawn.

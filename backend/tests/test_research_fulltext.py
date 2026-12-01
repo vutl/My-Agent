@@ -633,6 +633,29 @@ def test_actual_canonical_parser_subprocess_keeps_native_coverage_beyond_page_ca
     assert result["coverage"]["complete"]
 
 
+def test_parser_subprocess_imports_the_backend_from_any_working_directory(tmp_path, monkeypatch):
+    # The server runs from the repository root (uvicorn --app-dir backend). `python -m app...` failed
+    # there, so every downloaded PDF fell back to its abstract while tests, run from backend/, passed.
+    import fitz
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    pdf = folder / "download.pdf"
+    with fitz.open() as document:
+        document.new_page().insert_text((40, 50), "A short paper body with methodology and results.")
+        document.save(pdf)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+
+    async def exercise():
+        with workspace_lease(tmp_path / "owners", "task") as fd:
+            return await run_pdf_operation(dict(operation="parse", folder=str(folder), pdf=str(pdf)), owner_fd=fd,
+                                           check=lambda: None)
+    result = asyncio.run(exercise())
+    assert "methodology and results" in result["pages"][0]["text"]
+
+
 def test_docling_subset_cannot_drop_native_late_pages():
     from types import SimpleNamespace
     from app.rag.parsers import ParsedPage, _docling_pages

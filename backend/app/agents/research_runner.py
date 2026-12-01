@@ -430,7 +430,8 @@ class _Runner:
     async def llm(self, role, data, schema, *, lead=False, report=False):
         model = (self.allowance.model_policy["model"] if report else
                  self.settings.research_lead_model if lead else self.settings.research_worker_model)
-        language = None if role == "scope" else self.run().get("language")
+        # Search queries follow the sources' language (scholarly indexes are English), not the report's.
+        language = None if role in {"scope", "queries"} else self.run().get("language")
         system = system_prompt(role, schema, untrusted_rule=UNTRUSTED_RULE, language=language)
         content = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
         if report:
