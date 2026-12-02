@@ -1,5 +1,18 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-03 — Research reads around narrow topics; round 2 gets budget; caption trim; audit
+
+- All three standard runs on the UAV question stopped after round 1: round 1 got every worker call,
+  so the coverage review (expansions, adjacent directions) and the gap-filling round never ran.
+  `87f78359`: round_cap (60% for the first of two rounds); plan includes an adjacent-work
+  subquestion for intersection/niche requests; coverage expands outward for partial questions;
+  reflect aims some queries at neighbouring work; writers label adjacent evidence as transfer.
+- Captions: geometry rules (blocks, spans, words) each failed on a different paper; instead the
+  visuals step returns each chosen figure's caption cut at its end, kept only if it is a prefix of
+  the parsed caption.
+- `scripts/research_audit.py <task_id>...`: PASS/WARN/FAIL against the pipeline's promises. Old
+  runs fail "later round ran". Next: validate on several different questions, not the UAV one.
+
 ## 2026-12-02 — Paper figures, formulas, icon diagrams (`29941595`)
 
 - Run 29ec302e (79 read / 42 cited, 36 peer-reviewed; standard pages now 70, `ef470a0b`) showed no
