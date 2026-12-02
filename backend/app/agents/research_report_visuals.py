@@ -8,7 +8,11 @@ cells, so a chart can show nothing the support review did not accept.
 A diagram (pipeline, taxonomy, system model) is a small node/edge graph with
 cited cards. It is reviewed like a paragraph, as the sentence it implies.
 
-The app draws ```chart / ```mermaid blocks; the PDF embeds SVG drawn here.
+Diagram nodes may carry a pictogram (drone, person, tower, server, ...) from svg_icons, so a
+system model reads like a picture of the scene rather than a box chart.
+
+The app draws ```chart blocks and diagrams as ```svg (```mermaid without icons); the PDF embeds
+SVG drawn here.
 """
 from __future__ import annotations
 
@@ -16,6 +20,8 @@ from html import escape
 import json
 import math
 import re
+
+from app.agents.svg_icons import ICONS, icon_group
 
 CHART_TYPES = {"bar", "line", "scatter"}
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
@@ -207,11 +213,13 @@ def parse_diagram(raw):
         raise VisualContractError("Malformed diagram")
     if not 2 <= len(raw["nodes"]) <= MAX_NODES or not 1 <= len(raw["edges"]) <= MAX_EDGES:
         raise VisualContractError("Diagram size out of bounds")
-    nodes = {}
+    nodes, icons = {}, {}
     for node in raw["nodes"]:
         if not isinstance(node, dict) or not isinstance(node.get("id"), str) or not _ID.fullmatch(node["id"]) or node["id"] in nodes:
             raise VisualContractError("Bad diagram node id")
         nodes[node["id"]] = _label(node.get("label"), 60)
+        if node.get("icon") in ICONS:
+            icons[node["id"]] = node["icon"]
     edges = []
     for edge in raw["edges"]:
         if not isinstance(edge, dict) or edge.get("from") not in nodes or edge.get("to") not in nodes or edge["from"] == edge["to"]:
@@ -219,7 +227,10 @@ def parse_diagram(raw):
         edges.append(dict(source=edge["from"], target=edge["to"],
                           label=_label(edge["label"], 40) if edge.get("label") else ""))
     title = _label(raw.get("title") or "", 120)
-    return dict(title=title, nodes=nodes, edges=edges)
+    diagram = dict(title=title, nodes=nodes, edges=edges)
+    if icons:
+        diagram["icons"] = icons            # pictograms only; the reviewed claim is the labels and edges
+    return diagram
 
 
 def diagram_text(diagram):
@@ -279,19 +290,40 @@ def _wrap(text, width=20):
     return (lines + [line])[:3]
 
 
+# Light fills by layer, so the reading order (top to bottom) is visible at a glance.
+TINTS = (("#eef3fb", "#7d9cc7"), ("#eaf6ef", "#6fae86"), ("#fdf2e4", "#d49a5a"), ("#f2eefb", "#9a86d6"))
+
+
 def diagram_svg(diagram, font="Libertinus Serif"):
     layer = _layers(diagram)
     rows = {}
     for node in diagram["nodes"]:
         rows.setdefault(layer[node], []).append(node)
-    box_w, box_h, gap_x, gap_y = 150, 54, 40, 58
+    icons = diagram.get("icons") or {}
+    box_w, box_h, gap_x, gap_y = 150, (96 if icons else 54), 40, 58
     widest = max(len(r) for r in rows.values())
     inner_w = widest * box_w + (widest - 1) * gap_x
     position = {}
-    for depth, nodes in sorted(rows.items()):
+
+    def place(depth, nodes):
         row_w = len(nodes) * box_w + (len(nodes) - 1) * gap_x
         for i, node in enumerate(nodes):
             position[node] = ((inner_w - row_w) / 2 + i * (box_w + gap_x), depth * (box_h + gap_y))
+
+    for depth, nodes in sorted(rows.items()):
+        place(depth, nodes)
+    # Fewer crossings: each row is ordered by where its neighbours in the row above sit (barycentre).
+    neighbours = {node: [] for node in diagram["nodes"]}
+    for e in diagram["edges"]:
+        neighbours[e["source"]].append(e["target"])
+        neighbours[e["target"]].append(e["source"])
+    for depth, nodes in sorted(rows.items())[1:]:
+        def centre(node):
+            above = [position[n][0] for n in neighbours[node] if layer[n] < depth]
+            return sum(above) / len(above) if above else position[node][0]
+        rows[depth] = sorted(nodes, key=lambda node: (centre(node), nodes.index(node)))
+        place(depth, rows[depth])
+    pairs = {(e["source"], e["target"]) for e in diagram["edges"]}
     edges, labels = [], []
     # Bounding box of everything drawn; the viewBox is fitted to it at the end.
     box = [0.0, 0.0, inner_w, len(rows) * box_h + (len(rows) - 1) * gap_y]
@@ -299,10 +331,40 @@ def diagram_svg(diagram, font="Libertinus Serif"):
     def grow(x0, y0, x1, y1):
         box[0], box[1], box[2], box[3] = min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1)
 
+    # Edges between rows leave and enter a box at spread-out points, ordered by the far end's position.
+    downward = [e for e in diagram["edges"] if layer[e["target"]] - layer[e["source"]] == 1
+                and (e["target"], e["source"]) not in pairs]
+
+    def port(edge, end):
+        mine, other = ("source", "target") if end == "out" else ("target", "source")
+        siblings = sorted((x for x in downward if x[mine] == edge[mine]), key=lambda x: position[x[other]][0])
+        if len(siblings) < 2:
+            return 0.0
+        spread = min(box_w * 0.5, 28 * (len(siblings) - 1))
+        return -spread / 2 + spread * siblings.index(edge) / (len(siblings) - 1)
+
+    # Labels avoid each other and the boxes: tried at several points along their curve.
+    taken = [(x, y, box_w, box_h) for x, y in position.values()]
+
+    def free(left, top, width, height):
+        return not any(left < x + w + 2 and x < left + width + 2 and top < y + h + 2 and y < top + height + 2
+                       for x, y, w, h in taken)
+
     for index, e in enumerate(diagram["edges"]):
         (sx, sy), (tx, ty) = position[e["source"]], position[e["target"]]
+        curve = None
         side = 0                              # -1 / +1: the label sits outside a curve on that side
-        if ty > sy and layer[e["target"]] - layer[e["source"]] > 1:
+        if (e["target"], e["source"]) in pairs and abs(layer[e["target"]] - layer[e["source"]]) == 1:
+            # A two-way pair between adjacent rows (state ↓, action ↑): two parallel arrows, labels outside.
+            down = ty > sy
+            shift = -16 if down else 16
+            x1, x2 = sx + box_w / 2 + shift, tx + box_w / 2 + shift
+            y1, y2 = (sy + box_h, ty) if down else (sy, ty + box_h)
+            middle = (y1 + y2) / 2
+            path = f"M{x1:.1f},{y1:.1f} C{x1:.1f},{middle:.1f} {x2:.1f},{middle:.1f} {x2:.1f},{y2:.1f}"
+            lx, ly, side = (x1 + x2) / 2, middle, (-1 if down else 1)
+            curve = (x1, y1, x1, middle, x2, middle, x2, y2)
+        elif ty > sy and layer[e["target"]] - layer[e["source"]] > 1:
             # Skips a layer: around the left side, so it never crosses the boxes in between.
             bulge = 34 + 12 * (index % 3)
             x1, y1, x2, y2 = sx, sy + box_h / 2, tx, ty + box_h / 2
@@ -310,8 +372,11 @@ def diagram_svg(diagram, font="Libertinus Serif"):
             lx, ly, side = min(x1, x2) - bulge * 0.75, (y1 + y2) / 2, -1
             grow(min(x1, x2) - bulge - 4, min(y1, y2), max(x1, x2), max(y1, y2))
         elif ty > sy:
-            x1, y1, x2, y2 = sx + box_w / 2, sy + box_h, tx + box_w / 2, ty
-            path, lx, ly = f"M{x1:.1f},{y1:.1f} L{x2:.1f},{y2:.1f}", (x1 + x2) / 2, (y1 + y2) / 2
+            x1, y1, x2, y2 = sx + box_w / 2 + port(e, "out"), sy + box_h, tx + box_w / 2 + port(e, "in"), ty
+            middle = (y1 + y2) / 2
+            path = f"M{x1:.1f},{y1:.1f} C{x1:.1f},{middle:.1f} {x2:.1f},{middle:.1f} {x2:.1f},{y2:.1f}"
+            lx, ly = (x1 + x2) / 2, middle
+            curve = (x1, y1, x1, middle, x2, middle, x2, y2)
         elif ty < sy:
             # Back edge: around the right side, so it never overlaps the forward chain.
             bulge = 34 + 12 * (index % 3)
@@ -323,13 +388,22 @@ def diagram_svg(diagram, font="Libertinus Serif"):
             x1, y1 = (sx + box_w, sy + box_h / 2) if tx > sx else (sx, sy + box_h / 2)
             x2, y2 = (tx, ty + box_h / 2) if tx > sx else (tx + box_w, ty + box_h / 2)
             path, lx, ly = f"M{x1:.1f},{y1:.1f} L{x2:.1f},{y2:.1f}", (x1 + x2) / 2, y1 - 12
-        edges.append(f'<path d="{path}" fill="none" stroke="#8a8a86" stroke-width="1.5" marker-end="url(#arrow)"/>')
+        edges.append(f'<path d="{path}" fill="none" stroke="#7b8794" stroke-width="1.4" marker-end="url(#arrow)"/>')
         if e["label"]:
             lines = _wrap(e["label"], 18)[:2]
             width = max(len(line) for line in lines) * 5.4 + 8
             height = len(lines) * 12 + 4
-            lx += side * (width / 2 + 2)
+            if curve:
+                x1, y1, c1x, c1y, c2x, c2y, x2, y2 = curve
+                spots = [((1 - t) ** 3 * x1 + 3 * (1 - t) ** 2 * t * c1x + 3 * (1 - t) * t * t * c2x + t ** 3 * x2,
+                          (1 - t) ** 3 * y1 + 3 * (1 - t) ** 2 * t * c1y + 3 * (1 - t) * t * t * c2y + t ** 3 * y2)
+                         for t in (0.5, 0.35, 0.65, 0.22, 0.78)]
+            else:
+                spots = [(lx, ly), (lx, ly - 16), (lx, ly + 16)]
+            spots = [(x + side * (width / 2 + 2), y) for x, y in spots]
+            lx, ly = next(((x, y) for x, y in spots if free(x - width / 2, y - height / 2, width, height)), spots[0])
             left, top = lx - width / 2, ly - height / 2
+            taken.append((left, top, width, height))
             grow(left, top, left + width, top + height)
             labels.append(f'<rect x="{left:.1f}" y="{top:.1f}" width="{width:.1f}" height="{height:.1f}" rx="3" fill="#ffffff" fill-opacity="0.92"/>')
             labels += [f'<text x="{lx:.1f}" y="{top + 12 + i * 12:.1f}" text-anchor="middle" font-size="10" fill="#5c5c58">{escape(line)}</text>'
@@ -337,9 +411,16 @@ def diagram_svg(diagram, font="Libertinus Serif"):
     nodes = []
     for node, label in diagram["nodes"].items():
         x, y = position[node]
-        nodes.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{box_w}" height="{box_h}" rx="8" fill="#eef3fb" stroke="#7d9cc7"/>')
-        lines = _wrap(label)
-        start = y + box_h / 2 - (len(lines) - 1) * 7 + 4
+        fill, line_colour = TINTS[layer[node] % len(TINTS)]
+        nodes.append(f'<rect x="{x + 1.5:.1f}" y="{y + 2.5:.1f}" width="{box_w}" height="{box_h}" rx="10" fill="#1c2a3a" fill-opacity="0.07"/>')
+        nodes.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{box_w}" height="{box_h}" rx="10" fill="{fill}" stroke="{line_colour}" stroke-width="1.2"/>')
+        if node in icons:
+            nodes.append(icon_group(icons[node], x + box_w / 2 - 20, y + 7, 40))
+            lines = _wrap(label)[:2]
+            start = y + 62 + (12 if len(lines) == 1 else 5)
+        else:
+            lines = _wrap(label)
+            start = y + box_h / 2 - (len(lines) - 1) * 7 + 4
         nodes += [f'<text x="{x + box_w / 2:.1f}" y="{start + i * 14:.1f}" text-anchor="middle" fill="#1c1c1a">{escape(line)}</text>'
                   for i, line in enumerate(lines)]
     pad = 16
@@ -348,7 +429,7 @@ def diagram_svg(diagram, font="Libertinus Serif"):
            f'height="{height:.0f}" font-family="{font}" font-size="12">',
            f'<rect x="{x0:.0f}" y="{y0:.0f}" width="{width:.0f}" height="{height:.0f}" fill="#ffffff"/>',
            '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
-           '<path d="M0 0 L10 5 L0 10 z" fill="#8a8a86"/></marker></defs>']
+           '<path d="M0 0 L10 5 L0 10 z" fill="#7b8794"/></marker></defs>']
     return "\n".join(out + edges + nodes + labels + ["</svg>"])
 
 

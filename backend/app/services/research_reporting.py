@@ -55,10 +55,16 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
     checkpoint = ReportCheckpoint(store.db_path, task_id, fingerprint(model_policy))
     subquestions = store.subquestions(task_id)
     reason = None
+    # Figures a report may reproduce: an extracted image with the paper's own caption.
+    figure_assets = [dict(id=a["id"], source_id=a["source_id"], page=a.get("page"), caption=a.get("caption"))
+                     for a in (store.assets(task_id) if hasattr(store, "assets") else [])
+                     if a.get("image_path") and a["source_id"] in available
+                     and a.get("metadata", {}).get("quality_status") != "rejected"
+                     and not a.get("metadata", {}).get("caption_alias_of")]
     try:
         result = await synthesize(question=run["question"], language=run["language"], cards=cards,
             sources=available, max_sections=max_sections, call=call, checkpoint=checkpoint, check=check,
-            subquestions=subquestions, policy=allowance, reserve_calls=reserve_calls)
+            subquestions=subquestions, policy=allowance, reserve_calls=reserve_calls, figures=figure_assets)
     except (SynthesisContractError, SynthesisBudgetExceeded) as exc:
         reason = "allowance_exhausted" if isinstance(exc, SynthesisBudgetExceeded) else "contract_failure"
         result = Synthesis([], [], [dict(id="report", reason=reason)], "partial")
@@ -77,11 +83,14 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
     _, _, used = render(run=run, result=result, cards=cards, sources=sources, subquestions=subquestions)
     images, assets, figures = {}, {}, {}
     wanted = {p["asset_id"] for card in cards if card["id"] in used for p in card.get("provenance", []) if p.get("asset_id")}
+    placed = set()
     if "figures_selected" in result.coverage:
         # The visuals step judged which paper figures help the reader; the others stay text evidence only.
         wanted &= set(result.coverage["figures_selected"])
-    for asset in store.assets(task_id) if wanted and hasattr(store, "assets") else []:
-        if (asset["id"] not in wanted or not asset.get("image_path")
+        # Figures it placed in a section by their caption (no card quotes them) are shown when available.
+        placed = set(result.coverage.get("figure_sections", {})) - wanted
+    for asset in store.assets(task_id) if (wanted or placed) and hasattr(store, "assets") else []:
+        if (asset["id"] not in wanted | placed or not asset.get("image_path")
                 or asset.get("metadata", {}).get("quality_status") == "rejected"):
             continue
         check()
@@ -93,7 +102,7 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
             name = hashlib.sha256(data).hexdigest() + path.suffix.lower()
             assets[name] = data
             images[asset["id"]] = "assets/" + name
-            figures[asset["id"]] = dict(caption=asset.get("caption"), page=asset.get("page"))
+            figures[asset["id"]] = dict(caption=asset.get("caption"), page=asset.get("page"), source_id=asset["source_id"])
     if wanted - images.keys():
         if result.status == "verified":
             result.status = "partial"

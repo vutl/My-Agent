@@ -130,3 +130,23 @@ def test_prompt_icon_list_matches_the_app_icons():
     body = source[source.index("export const ICONS"):source.index("export const ICON_NAMES")]
     assert tuple(_re.findall(r"^  (\w+): `", body, _re.MULTILINE)) == SVG_ICONS
     assert all(name in VISUALS_GUIDE for name in SVG_ICONS)
+
+
+def test_report_diagram_icons_draw_the_same_pictures_as_the_app():
+    """svg_icons.py is a copy of icons.ts (reports are drawn server-side); the two stay equal."""
+    import re as _re
+
+    from app.agents.graph import SVG_ICONS
+    from app.agents.svg_icons import ICONS
+
+    source = (Path(__file__).resolve().parents[2] / "apps/desktop/src/components/chat/visuals/icons.ts").read_text()
+    constants = dict(_re.findall(r'const (\w+) = "([^"]*)";', source))
+    constants["stroke"] = _re.search(r"const stroke = `([^`]*)`;", source).group(1)
+
+    def expand(text):
+        for _ in range(2):                                     # stroke itself uses ${INK}
+            text = _re.sub(r"\$\{(\w+)\}", lambda m: constants[m.group(1)], text)
+        return " ".join(text.split())
+
+    app_icons = {name: expand(body) for name, body in _re.findall(r"^  (\w+): `([^`]*)`", source, _re.MULTILINE)}
+    assert ICONS == app_icons and tuple(ICONS) == SVG_ICONS

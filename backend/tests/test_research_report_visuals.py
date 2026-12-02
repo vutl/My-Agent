@@ -5,7 +5,8 @@ import pytest
 
 from app.agents.research_report_render import render, render_typst
 from app.agents.research_report_visuals import (
-    VisualContractError, cell_value, chart_spec, chart_svg, diagram_mermaid, diagram_svg, parse_chart, parse_diagram,
+    VisualContractError, cell_value, chart_spec, chart_svg, diagram_mermaid, diagram_svg, diagram_text, parse_chart,
+    parse_diagram,
 )
 from app.agents.research_synthesis import Synthesis, draft_items, inventory
 
@@ -151,6 +152,7 @@ def test_visuals_step_adds_reviewed_tables_and_diagrams_to_sections():
 
 
 def test_visuals_step_chooses_which_paper_figures_are_shown():
+    """Figures of cited papers are offered by their own caption, card-cited and system-model figures first."""
     import asyncio
     from copy import deepcopy
     from types import SimpleNamespace
@@ -159,24 +161,68 @@ def test_visuals_step_chooses_which_paper_figures_are_shown():
     from test_research_synthesis import CARDS as PUMP_CARDS, MemoryCheckpoint, Model, SOURCES as PUMP_SOURCES
 
     cards = deepcopy(PUMP_CARDS)
-    cards[0]["provenance"] = [dict(origin="native_caption", asset_id="fig-a", source_id="s1", page=3)]
     cards[1]["provenance"] = [dict(origin="native_caption", asset_id="fig-b", source_id="s2", page=6)]
+    figures = [dict(id="fig-a", source_id="s1", page=3, caption="Fig. 3. System model of the pump loop"),
+               dict(id="fig-b", source_id="s2", page=6, caption="Fig. 6. Flow versus head"),
+               dict(id="fig-r", source_id="s1", page=8, caption="Fig. 8. Efficiency over time"),
+               dict(id="fig-x", source_id="s1", page=2, caption="Page 2 visual fallback"),
+               dict(id="fig-u", source_id="uncited", page=1, caption="Fig. 1. Architecture")]
     seen = {}
 
     class Picker(Model):
         async def __call__(self, role, data, schema):
             if role == "report_visuals":
                 seen["figures"] = data["figures"]
-                return dict(blocks=[], tables=[], diagrams=[], figures=["fig-a", "not-offered"])
+                return dict(blocks=[], tables=[], diagrams=[],
+                            figures=[{"id": "fig-a", "section_id": "nowhere"}, "not-offered"])
             return await super().__call__(role, data, schema)
 
     policy = SimpleNamespace(primary_capacity=2, comparison_capacity=0, outline_mode="model", overview_mode="model",
                              concurrency=2, visuals=True, model_policy={})
     result = asyncio.run(synthesize(question="Which pump?", language="en", cards=cards, sources=PUMP_SOURCES, max_sections=2,
-                                    call=Picker(), checkpoint=MemoryCheckpoint(), check=lambda: None, policy=policy))
-    offered = {f["id"]: f for f in seen["figures"]}
-    assert set(offered) <= {"fig-a", "fig-b"} and offered["fig-a"]["source"] == "Pump manual"
+                                    call=Picker(), checkpoint=MemoryCheckpoint(), check=lambda: None, policy=policy,
+                                    figures=figures))
+    offered = [f["id"] for f in seen["figures"]]
+    assert offered == ["fig-b", "fig-a", "fig-r"]        # card-cited, then system model; no fallback crop, no uncited paper
+    assert seen["figures"][1]["source"] == "Pump manual" and seen["figures"][1]["caption"].startswith("Fig. 3")
     assert result.coverage["figures_selected"] == ["fig-a"]
+    # An unknown section falls back to the first section citing the figure's paper.
+    sections_citing_s1 = seen["figures"][1]["section_ids"]
+    assert result.coverage["figure_sections"] == {"fig-a": sections_citing_s1[0]}
+
+
+def test_placed_paper_figure_follows_the_first_paragraph_citing_its_paper():
+    from app.agents.research_report_render import render
+    from app.agents.research_synthesis import Synthesis
+
+    sources = [dict(id="s1", label="W1", title="Pump manual", url="https://example.org/pump.pdf", kind="pdf",
+                    status="read", content_status="full_text"),
+               dict(id="s2", label="W2", title="Other", url="https://example.org/other", kind="web", status="read")]
+    cards = [dict(id="c1", source_id="s1", claim="Pumps loop.", quote="the pump loop", locator="p. 3"),
+             dict(id="c2", source_id="s2", claim="Other.", quote="other", locator="")]
+    section = dict(id="q1", title="How it works", blocks=[
+        dict(text="Other first.", kind="finding", card_ids=["c2"]),
+        dict(text="The loop.", kind="finding", card_ids=["c1"]),
+        dict(text="Closing.", kind="finding", card_ids=["c2"])], tables=[])
+    result = Synthesis([section], [], [], "verified", coverage={"figure_sections": {"fig-a": "q1"}})
+    text, _evidence, _used = render(run=dict(question="Q", language="en"), result=result, cards=cards, sources=sources,
+                                    images={"fig-a": "assets/" + "a" * 64 + ".png"},
+                                    figures={"fig-a": dict(caption="Fig. 3. System model", page=3, source_id="s1")})
+    assert text.index("The loop.") < text.index("Fig. 3. System model") < text.index("Closing.")
+    caption_line = next(line for line in text.splitlines() if line.startswith("*") and "Fig. 3. System model" in line)
+    assert "[W1" in caption_line
+
+
+def test_diagram_nodes_can_carry_pictograms():
+    diagram = parse_diagram({"title": "UAV-MEC", "nodes": [{"id": "U", "label": "UAV", "icon": "drone"},
+                                                           {"id": "G", "label": "Ground users", "icon": "people"},
+                                                           {"id": "S", "label": "Scheduler", "icon": "not-an-icon"}],
+                             "edges": [{"from": "G", "to": "U", "label": "offload"}, {"from": "U", "to": "S"}]})
+    assert diagram["icons"] == {"U": "drone", "G": "people"}       # unknown icons are dropped, the node stays
+    svg = diagram_svg(diagram)
+    assert svg.count("<g transform=") == 2 and "<use" not in svg   # inline drawing: no sanitiser-dependent refs
+    assert "Ground users" in svg and "Scheduler" in svg
+    assert "icon" not in diagram_text(diagram)                    # the reviewed claim is labels and edges only
 
 
 def test_layer_skipping_edges_go_around_the_boxes_between():
@@ -185,7 +231,10 @@ def test_layer_skipping_edges_go_around_the_boxes_between():
                              "edges": [{"from": "C", "to": "S", "label": "control"}, {"from": "S", "to": "R"},
                                        {"from": "C", "to": "R", "label": "control"}]})
     svg = diagram_svg(diagram)
-    curves = [line for line in svg.splitlines() if "<path d=\"M" in line and " C" in line]
-    assert len(curves) == 1                       # controller → relay skips a layer: curved, not straight
+    def bulges(line):
+        numbers = [float(v) for v in re.findall(r"-?\d+\.\d", line.split('d="')[1].split('"')[0])]
+        return " C" in line and len({numbers[0], numbers[2], numbers[4], numbers[6]}) > 1 and numbers[2] < numbers[0]
+    curves = [line for line in svg.splitlines() if "<path d=\"M" in line and bulges(line)]
+    assert len(curves) == 1                       # controller → relay skips a layer: around the left side
     view = [float(v) for v in svg.split('viewBox="')[1].split('"')[0].split()]
     assert view[0] < -40                          # the canvas grew to the left for the curve and its label

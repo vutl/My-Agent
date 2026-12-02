@@ -82,7 +82,12 @@ ROLES = {
         "- locator: where on the page (section, table, figure, page number) as the page labels it.\n"
         "- stance: supports / contradicts relative to the subquestion's premise, otherwise neutral.\n"
         "- confidence: high for a direct statement in a primary source, medium for a secondary report, low for "
-        "an indirect or hedged statement."
+        "an indirect or hedged statement.\n"
+        "When the page states the work's core formulation for the subquestion (the optimisation objective, a "
+        "key constraint, the channel or system-model equation, the reward or loss), one card may quote that "
+        "equation with its number, e.g. '(4)', exactly as the page text prints it, even when the extraction "
+        "has flattened subscripts or split a fraction over lines; its claim says in words what the equation "
+        "defines and names its symbols as the page does."
     ),
     "reflect": (
         "Judge whether the evidence cards answer the subquestion. answered=true only when the cards answer it "

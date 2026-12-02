@@ -256,6 +256,36 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
                            items=item.get("items") or [], note="; ".join(notes),
                            refs=citations(item["card_ids"]), claim=claim_index))
 
+    placements = result.coverage.get("figure_sections") or {}
+
+    def pending_figures(section_id):
+        """Paper figures the visuals step placed in this section (by caption), not shown yet."""
+        return [asset_id for asset_id, target in sorted(placements.items()) if target == section_id
+                and images.get(asset_id) and images[asset_id] not in shown_images
+                and (figures.get(asset_id) or {}).get("source_id") in sources]
+
+    def show_figure(asset_id, identities):
+        nonlocal figure_number
+        path = images.get(asset_id)
+        if not path or path in shown_images:
+            return                          # two assets of one picture (caption aliases): shown once
+        shown_images.add(path)
+        if not re.fullmatch(r"assets/[a-f0-9]+\.(png|jpg|jpeg|webp)", path):
+            raise ValueError("Unsafe report image link")
+        figure_number += 1
+        meta = figures.get(asset_id) or {}
+        caption = clean_caption(meta.get("caption"))
+        page = meta.get("page") if isinstance(meta.get("page"), int) else None
+        refs = []
+        for source in sorted((sources[identity] for identity in identities), key=label_order):
+            url = page_url(source, page) if page else None
+            refs.append((source["label"], source_anchor(source["id"]), [(page, url)] if url else []))
+        title = f"{words['figure_n']} {figure_number}." + (f" {caption}" if caption else "")
+        events.append(dict(type="figure", path=path, title=title, refs=refs,
+            text=title + " — " + words["figure_source"] + ": " +
+                 ", ".join(f"[{label}]" + (f" {words['page']} {pages[0][0]}" if pages else "")
+                           for label, _target, pages in refs)))
+
     heading(1, run["question"])
     if result.status == "interim":
         paragraph("Báo cáo tạm thời — tổng hợp và kiểm chứng chưa hoàn tất." if words is WORDS["vi"] else
@@ -283,6 +313,10 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
         for item in section["blocks"]:
             block(item)
             section_used.update(item["card_ids"])
+            cited_sources = {cards[c]["source_id"] for c in item["card_ids"] if c in cards}
+            for asset_id in pending_figures(section.get("id")):
+                if figures[asset_id]["source_id"] in cited_sources:
+                    show_figure(asset_id, {figures[asset_id]["source_id"]})
         for table in section["tables"]:
             rows = []
             for row in table["rows"]:
@@ -307,26 +341,9 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
             page = (figures.get(asset_id) or {}).get("page")
             return (label_order(first), page if isinstance(page, int) else 10**6, asset_id)
         for asset_id, identities in sorted(asset_sources.items(), key=figure_order):
-            path = images.get(asset_id)
-            if path in shown_images:
-                continue                    # two assets of one picture (caption aliases): shown once
-            if path:
-                shown_images.add(path)
-                if not re.fullmatch(r"assets/[a-f0-9]+\.(png|jpg|jpeg|webp)", path):
-                    raise ValueError("Unsafe report image link")
-                figure_number += 1
-                meta = figures.get(asset_id) or {}
-                caption = clean_caption(meta.get("caption"))
-                page = meta.get("page") if isinstance(meta.get("page"), int) else None
-                refs = []
-                for source in sorted((sources[identity] for identity in identities), key=label_order):
-                    url = page_url(source, page) if page else None
-                    refs.append((source["label"], source_anchor(source["id"]), [(page, url)] if url else []))
-                title = f"{words['figure_n']} {figure_number}." + (f" {caption}" if caption else "")
-                events.append(dict(type="figure", path=path, title=title, refs=refs,
-                    text=title + " — " + words["figure_source"] + ": " +
-                         ", ".join(f"[{label}]" + (f" {words['page']} {pages[0][0]}" if pages else "")
-                                   for label, _target, pages in refs)))
+            show_figure(asset_id, identities)
+        for asset_id in pending_figures(section.get("id")):
+            show_figure(asset_id, {figures[asset_id]["source_id"]})
     heading(2, words["limitations"])
     cited_now = [sources[cards[identity]["source_id"]] for identity in used]
     if cited_now:
@@ -393,7 +410,10 @@ def render(*, run, result, cards, sources, subquestions=(), images=None, figures
         elif kind == "chart":
             lines += [fenced("chart", event["spec"]), "", "*" + escape(event["title"]) + "* — " + escape(event["note"])]
         elif kind == "diagram":
-            lines += [f'<a id="claim-{event["claim"]}"></a>', fenced("mermaid", diagram_mermaid(event["diagram"])), "",
+            # With pictograms the app draws Aya's SVG; plain box charts stay portable Mermaid.
+            drawing = (fenced("svg", diagram_svg(event["diagram"], font="Inter, system-ui, sans-serif"))
+                       if event["diagram"].get("icons") else fenced("mermaid", diagram_mermaid(event["diagram"])))
+            lines += [f'<a id="claim-{event["claim"]}"></a>', drawing, "",
                       "*" + escape(event["title"]) + "* — " + escape(event["note"]) + ": " + refs(event)]
         elif kind == "table":
             # CommonMark pipe tables cannot contain raw pipes/newlines in math.
