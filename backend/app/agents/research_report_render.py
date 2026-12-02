@@ -183,6 +183,7 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
     sources = {s["id"]: s for s in sources}
     images = images or {}
     used, claim_map, events = set(), {}, []
+    shown_images = set()
     claim_index = 0
 
     def heading(level, text):
@@ -284,7 +285,10 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
             return (label_order(first), page if isinstance(page, int) else 10**6, asset_id)
         for asset_id, identities in sorted(asset_sources.items(), key=figure_order):
             path = images.get(asset_id)
+            if path in shown_images:
+                continue                    # two assets of one picture (caption aliases): shown once
             if path:
+                shown_images.add(path)
                 if not re.fullmatch(r"assets/[a-f0-9]+\.(png|jpg|jpeg|webp)", path):
                     raise ValueError("Unsafe report image link")
                 figure_number += 1

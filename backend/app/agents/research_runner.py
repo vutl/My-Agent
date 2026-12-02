@@ -135,6 +135,42 @@ RESEARCH_PROVIDERS = "searxng,tavily,serper,decodo,exa,brave,jina,codex,duckduck
 LIBRARY_MAX_DISTANCE = 1.25
 
 
+_PLACEHOLDER_TITLE = re.compile(
+    r"^\s*(?:\[pdf\]\s*)?(?:client challenge|just a moment\W*|attention required\W*.*|access denied\W*|security check\W*"
+    r"|are you a robot\W*|captcha\W*|\d{3} forbidden|forbidden|untitled(?: document)?|document|pdf|download)\s*$", re.I)
+
+
+def placeholder_title(title):
+    """A search hit's title that names a bot check or nothing, not the document."""
+    return not title or bool(_PLACEHOLDER_TITLE.match(str(title))) or str(title).startswith(("http://", "https://"))
+
+
+def pdf_title(path):
+    """The PDF's own title: its metadata, else the largest text on page 1."""
+    try:
+        import pymupdf
+        with pymupdf.open(path) as document:
+            meta = " ".join(str(document.metadata.get("title") or "").split())
+            if 8 <= len(meta) <= 300 and not placeholder_title(meta):
+                return meta
+            if not document.page_count:
+                return None
+            lines = []
+            for block in document[0].get_text("dict").get("blocks", []):
+                for line in block.get("lines", []):
+                    text = " ".join("".join(span["text"] for span in line["spans"]).split())
+                    size = max((span["size"] for span in line["spans"]), default=0)
+                    if text:
+                        lines.append((size, text))
+            if not lines:
+                return None
+            largest = max(size for size, _ in lines)
+            title = " ".join(text for size, text in lines if size >= largest - 0.5)
+            return title[:300] if len(title) >= 8 else None
+    except Exception:  # noqa: BLE001 (a title is a courtesy, never a failure)
+        return None
+
+
 def relevant_library_hits(results, max_distance):
     """Drop library passages unrelated to the question: a vector distance above ``max_distance``, or a
     keyword-only match in a document with no close passage. Passages without scores are kept."""
@@ -752,6 +788,8 @@ class _Runner:
                 spans.append(dict(origin="native_caption", source_id=source["id"], page=figure.get("page_number"),
                     locator=figure["caption"], asset_id=asset["id"], text=figure["caption"]))
         self.store.save_spans(source, spans)
+        if placeholder_title(research_title):
+            research_title = pdf_title(canonical_pdf) or research_title
         coverage = parsed["coverage"]
         # Text is checkpointed before optional vision, independently of quota.
         source = self.store.mark_source(source["id"], text="\n\n".join(
@@ -776,6 +814,7 @@ class _Runner:
                 description = asset["description"]
             else:
                 if (quota_stopped or not figure or not asset["image_path"] or not asset["caption"] or
+                        metadata.get("caption_alias_of") or      # same image as another asset: described once
                         metadata.get("quality_status") == "rejected" or
                         _is_unanchored_review(metadata=metadata, caption=asset["caption"]) or
                         is_low_signal_figure_asset(caption=asset["caption"], extraction_method=figure["extraction_method"])):

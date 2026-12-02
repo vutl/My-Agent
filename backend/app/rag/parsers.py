@@ -2325,6 +2325,14 @@ def _extract_pdf_caption_crops(
             image_bytes = pixmap.tobytes("png")
             digest = hashlib.sha256(image_bytes).hexdigest()
             if digest in seen_hashes:
+                # Two "Figure N." lines on one page (the caption and a body-text
+                # mention, or a caption split by the column flow) lead to the same
+                # graphic. The second keeps the image: evidence may quote either text.
+                label = extract_figure_label(caption_figure.caption)
+                first = next((f for f in figures if f.metadata.get("image_hash") == digest), None)
+                if first is not None and label and first.metadata.get("figure_label") == label.label:
+                    figures.append(replace(first, figure_index=len(figures), caption=caption_figure.caption,
+                                           metadata={**first.metadata, "caption_alias_of": first.caption}))
                 continue
             seen_hashes.add(digest)
 

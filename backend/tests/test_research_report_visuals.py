@@ -148,3 +148,32 @@ def test_visuals_step_adds_reviewed_tables_and_diagrams_to_sections():
     visuals = result.coverage["visuals"]
     assert visuals["added"] == 2 and any(r["id"] == "d1" for r in visuals["rejected"])
     assert not any(r.get("id") == "d1" for r in result.rejected)   # optional: never makes the report partial
+
+
+def test_visuals_step_chooses_which_paper_figures_are_shown():
+    import asyncio
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from app.agents.research_synthesis import synthesize
+    from test_research_synthesis import CARDS as PUMP_CARDS, MemoryCheckpoint, Model, SOURCES as PUMP_SOURCES
+
+    cards = deepcopy(PUMP_CARDS)
+    cards[0]["provenance"] = [dict(origin="native_caption", asset_id="fig-a", source_id="s1", page=3)]
+    cards[1]["provenance"] = [dict(origin="native_caption", asset_id="fig-b", source_id="s2", page=6)]
+    seen = {}
+
+    class Picker(Model):
+        async def __call__(self, role, data, schema):
+            if role == "report_visuals":
+                seen["figures"] = data["figures"]
+                return dict(blocks=[], tables=[], diagrams=[], figures=["fig-a", "not-offered"])
+            return await super().__call__(role, data, schema)
+
+    policy = SimpleNamespace(primary_capacity=2, comparison_capacity=0, outline_mode="model", overview_mode="model",
+                             concurrency=2, visuals=True, model_policy={})
+    result = asyncio.run(synthesize(question="Which pump?", language="en", cards=cards, sources=PUMP_SOURCES, max_sections=2,
+                                    call=Picker(), checkpoint=MemoryCheckpoint(), check=lambda: None, policy=policy))
+    offered = {f["id"]: f for f in seen["figures"]}
+    assert set(offered) <= {"fig-a", "fig-b"} and offered["fig-a"]["source"] == "Pump manual"
+    assert result.coverage["figures_selected"] == ["fig-a"]

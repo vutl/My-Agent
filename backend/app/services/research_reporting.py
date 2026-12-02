@@ -77,6 +77,9 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
     _, _, used = render(run=run, result=result, cards=cards, sources=sources, subquestions=subquestions)
     images, assets, figures = {}, {}, {}
     wanted = {p["asset_id"] for card in cards if card["id"] in used for p in card.get("provenance", []) if p.get("asset_id")}
+    if "figures_selected" in result.coverage:
+        # The visuals step judged which paper figures help the reader; the others stay text evidence only.
+        wanted &= set(result.coverage["figures_selected"])
     for asset in store.assets(task_id) if wanted and hasattr(store, "assets") else []:
         if (asset["id"] not in wanted or not asset.get("image_path")
                 or asset.get("metadata", {}).get("quality_status") == "rejected"):

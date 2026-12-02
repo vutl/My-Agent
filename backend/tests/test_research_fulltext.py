@@ -1318,3 +1318,47 @@ def test_single_column_figure_with_left_aligned_caption_is_not_cut_in_half():
     with document:
         crop = _caption_figure_crop_rect(page, _find_caption_rect(page, caption))
         assert crop.x0 <= 150 and crop.x1 >= 450
+
+
+def test_placeholder_titles_take_the_pdf_title(tmp_path):
+    import pymupdf
+
+    for title in ["Client Challenge", "Just a moment...", "Attention Required! | Cloudflare", "", "https://x.org/a.pdf"]:
+        assert runner.placeholder_title(title)
+    assert not runner.placeholder_title("[PDF] Quantifying the Sim-To-Real Gap in UAV Disturbance Rejection")
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_text((72, 90), "A Concise Introduction to POMDPs", fontsize=22)
+    page.insert_text((72, 130), "Frans Oliehoek and Christopher Amato", fontsize=11)
+    page.insert_text((72, 160), "Abstract. Body text follows here.", fontsize=10)
+    path = tmp_path / "book.pdf"
+    document.save(path)
+    assert runner.pdf_title(path) == "A Concise Introduction to POMDPs"
+    document = pymupdf.open(path)
+    document.set_metadata({"title": "Metadata Title Of The Book"})
+    document.save(tmp_path / "meta.pdf")
+    assert runner.pdf_title(tmp_path / "meta.pdf") == "Metadata Title Of The Book"
+    assert runner.pdf_title(tmp_path / "missing.pdf") is None
+
+
+def test_two_captions_of_one_figure_share_its_crop(tmp_path):
+    import pymupdf
+
+    from app.rag.parsers import ParsedFigure, ParsedPage, _extract_pdf_caption_crops
+
+    document = pymupdf.open()
+    page = document.new_page()
+    page.draw_rect(pymupdf.Rect(150, 80, 450, 300), color=(0, 0, 1), fill=(0.8, 0.9, 1))
+    page.insert_text((150, 320), "Figure 1. A multi-UAV semantic network.", fontsize=10)
+    path = tmp_path / "paper.pdf"
+    document.save(path)
+    captions = [ParsedFigure(figure_index=0, page_number=1, caption="Figure 1. A multi-UAV semantic network.",
+                             image_path=None, visual_summary=None, extraction_method="caption_regex"),
+                ParsedFigure(figure_index=1, page_number=1, caption="Figure 1. A multi-UAV",
+                             image_path=None, visual_summary=None, extraction_method="caption_regex")]
+    figures = _extract_pdf_caption_crops(path=path, artifact_dir=tmp_path / "art", vision_summarizer=None,
+                                         pages=[ParsedPage(page_number=1, text="Figure 1. A multi-UAV semantic network.")],
+                                         caption_figures=captions)
+    assert [f.caption for f in figures] == [c.caption for c in captions]
+    assert figures[0].image_path and figures[1].image_path == figures[0].image_path
+    assert figures[1].metadata["caption_alias_of"] == figures[0].caption
