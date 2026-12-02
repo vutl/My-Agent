@@ -1,4 +1,10 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-02 Research report figures:
+  - each figure has the paper's caption and a source line, "Source: [W1] p. 3", with the page linking to the PDF at #page=N;
+  - claim citations carry linked pages;
+  - crops are column- and graphics-aware.
+
+  Live run fixes: PDF parser import path, English queries, library relevance cut-off, split-word quote matching, fair worker shares.
 
 ## 2026-11-18 — Full-suite isolation and offline acceptance
 
