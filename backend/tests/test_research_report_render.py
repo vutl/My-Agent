@@ -167,3 +167,22 @@ def test_key_conclusions_show_how_strong_their_evidence_is(example):
     example["result"].overview[0]["card_ids"] = ["c", "d"]
     report, _, _ = render(**example)
     assert "Evidence: strong — 2 peer-reviewed/official (2 full text)" in report
+
+
+def test_limits_tell_unanswered_from_thinly_collected_questions():
+    from app.agents.research_report_render import render
+    from app.agents.research_synthesis import Synthesis
+
+    sources = [dict(id="s1", label="W1", title="Paper", url="https://example.org/p", kind="web", status="read")]
+    cards = [dict(id="c1", source_id="s1", claim="X.", quote="x", locator="")]
+    section = dict(id="q1", title="Q1", blocks=[dict(text="Answer.", kind="finding", card_ids=["c1"])], tables=[])
+    result = Synthesis([section], [], [], "partial", coverage={"questions": {"q1": "reviewed", "q2": "no_evidence"}})
+    questions = [dict(id="q1", text="Which works combine A and B?", status="exhausted"),
+                 dict(id="q2", text="Which datasets are used?", status="exhausted")]
+    text, _, _ = render(run=dict(question="Q", language="vi", stop_reason="budget"), result=result, cards=cards,
+                        sources=sources, subquestions=questions)
+    unanswered = text.split("Câu hỏi chưa trả lời được")[1].split("Đã trả lời nhưng")[0]
+    thin = text.split("Đã trả lời nhưng bằng chứng còn mỏng")[1]
+    assert "Which datasets are used?" in unanswered and "Which works combine" not in unanswered
+    assert "Which works combine A and B?" in thin
+    assert "Dừng thu thập vì: hết ngân sách thu thập" in text

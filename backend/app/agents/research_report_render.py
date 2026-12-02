@@ -18,7 +18,11 @@ WORDS = {
         finding="Finding", figure="Retained cited figure",
         no_answer="The retained evidence is insufficient for a verified synthesis.", inference="Interpretation",
         visual="based on a model-generated figure description", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
-        accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions",
+        accessed="accessed", rejected="Rejected draft items", missing="Research questions without reviewed evidence (not answered)",
+        thin="Answered, but collection stopped before two independent sources answered these directly; treat as provisional",
+        stop_reasons=dict(budget="the collection budget (model calls / pages for this depth) ran out",
+                          user_finish="you asked to finish", covered="every question had enough evidence",
+                          saturated="new searches stopped finding new evidence", max_rounds="all search rounds were used"),
         read_full="full text", read_abstract="abstract only", read_excerpt="excerpt", read_partial="partial text",
         read_unknown="coverage unknown", pages="pages", lang="en", quality="Cited sources", strength="Evidence",
         strong="strong", moderate="moderate", weak="weak", reviewed="peer-reviewed/official", full="full text",
@@ -30,7 +34,11 @@ WORDS = {
         finding="Kết quả", figure="Hình được trích dẫn đã giữ lại",
         no_answer="Bằng chứng đã giữ lại chưa đủ để tổng hợp câu trả lời được kiểm chứng.", inference="Diễn giải",
         visual="dựa trên mô tả hình do mô hình tạo", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
-        accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu",
+        accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi chưa trả lời được (không có bằng chứng qua kiểm chứng)",
+        thin="Đã trả lời nhưng bằng chứng còn mỏng: thu thập dừng trước khi có hai nguồn độc lập trả lời trực tiếp; nên xem là tạm thời",
+        stop_reasons=dict(budget="hết ngân sách thu thập (số lời gọi model / số trang cho mức độ này)",
+                          user_finish="cậu yêu cầu kết thúc", covered="mọi câu hỏi đã đủ bằng chứng",
+                          saturated="tìm thêm không ra bằng chứng mới", max_rounds="đã chạy hết số vòng tìm kiếm"),
         read_full="toàn văn", read_abstract="chỉ tóm tắt", read_excerpt="trích đoạn", read_partial="một phần",
         read_unknown="chưa rõ phạm vi đọc", pages="trang", lang="vi", quality="Nguồn được trích", strength="Độ vững",
         strong="mạnh", moderate="vừa", weak="yếu", reviewed="bình duyệt/chính thức", full="toàn văn", other="khác", figure_n="Hình", figure_source="Nguồn", page="tr.",
@@ -350,19 +358,24 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
         unique = list({source["id"]: source for source in cited_now}.values())
         paragraph(f"{words['quality']}: {len(unique)} — {quality_summary(unique, words['lang'])}.")
     paragraph(f"{words['status']}: {result.status}.")
-    paragraph(f"{words['stop']}: {run.get('stop_reason') or 'unknown'}.")
+    stop = run.get("stop_reason") or "unknown"
+    paragraph(f"{words['stop']}: {words['stop_reasons'].get(stop, stop)}.")
     if result.status != "interim":
         paragraph("Kiểm tra hỗ trợ từ bằng chứng đã lưu; không phải bảo đảm đầy đủ hay điểm đánh giá chất lượng độc lập."
                   if words is WORDS["vi"] else
                   "Support review against retained evidence, not a completeness guarantee or an independent quality score.")
     if result.status != "verified":
         paragraph(words["partial"])
-    missing = [s["text"] for s in subquestions if s.get("status") != "covered" or
-               result.coverage.get("questions", {}).get(s["id"], "reviewed") != "reviewed"]
-    if missing:
-        paragraph(words["missing"] + ":")
-        for question in missing:
-            paragraph(question)
+    # Two different gaps: a question the report could not answer, and one it answered on thin collection.
+    answered = {identity for identity, state in result.coverage.get("questions", {}).items() if state == "reviewed"}
+    missing = [s["text"] for s in subquestions if s["id"] not in answered and result.coverage.get("questions")
+               or not result.coverage.get("questions") and s.get("status") != "covered"]
+    thin = [s["text"] for s in subquestions if s["id"] in answered and s.get("status") != "covered"]
+    for label, questions in ((words["missing"], missing), (words["thin"], thin)):
+        if questions:
+            paragraph(label + ":")
+            for question in questions:
+                paragraph(question)
     directions = run.get("brief", {}).get("further_directions", [])
     if directions:
         paragraph("Hướng nghiên cứu chưa giải quyết" if words is WORDS["vi"] else "Unresolved research directions")

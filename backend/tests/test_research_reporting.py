@@ -142,7 +142,11 @@ def test_malformed_model_output_is_visible_partial_not_a_fallback(env):
 def test_supported_prose_cannot_hide_an_unanswered_research_question(env):
     env[2].checkpoint(env[2].subquestions(env[1])[0]["id"], status="exhausted")
     report = invoke(env, Model())
-    assert report.status == "partial" and "Unanswered research questions" in report.text
+    assert report.status == "partial"
+    # Answered by reviewed prose, but collection did not finish it: flagged as provisional, not hidden.
+    flagged = report.text.split("two independent sources answered these directly")[1]
+    assert "Power use in cold weather" in flagged.split("\n\n## ")[0]
+    assert "Research questions without reviewed evidence" not in report.text
 
 
 @pytest.mark.parametrize("bad_role,bad_value", [
