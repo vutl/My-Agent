@@ -6,6 +6,12 @@
 
   Live run fixes: PDF parser import path, English queries, library relevance cut-off, split-word quote matching, fair worker shares.
 
+## 2026-12-02 — Report figures, formulas, icon diagrams
+
+- `29941595`: cited papers' figures offered by caption and placed per section; formula transcription
+  rule (extract → writer → reviewer); diagram pictograms and layout. Synthesis v8-figures.
+- Harness phase 2 live: sandbox PR #1 fixed and pushed after approval; CI green.
+
 ## 2026-11-18 — Full-suite isolation and offline acceptance
 
 - Replaced implicit personal-library dependencies with temporary authored catalog

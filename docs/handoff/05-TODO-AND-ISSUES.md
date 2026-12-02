@@ -9,6 +9,14 @@
   - the status label ("verified") is not localised;
   - text after display math starts with a stray space.
 
+## 2026-12-02 — Research figures follow-up
+
+- Verify figure selection on a new standard run (needs user OK for quota).
+- Vision budget (8 calls, first 3 papers) is spent first-come during collection; consider spending it
+  on the figures chosen for the report instead, or on overview captions first.
+- Describe/parse errors in research are swallowed silently (`except Exception: continue`); log the
+  error type.
+
 ## 2026-11-18 — Offline suite environment resolved
 
 - [x] Full backend exits successfully with temporary DB/workspace, authored

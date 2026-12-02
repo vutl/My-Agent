@@ -1,5 +1,21 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-02 — Paper figures, formulas, icon diagrams (`29941595`)
+
+- Run 29ec302e (79 read / 42 cited, 36 peer-reviewed; standard pages now 70, `ef470a0b`) showed no
+  paper figure: only figures a card quoted were offered (3, with body text as caption), and the
+  8-call vision budget went to the first 2 PDFs read. Now figures of every cited paper are offered by
+  their own caption (card-cited, then system model/architecture; ≤3 per paper, ≤12), the visuals
+  step places each in a section, and the report shows it after the first paragraph citing the paper.
+- Formulas: extraction may quote a core equation as printed; writers render it as $$LaTeX$$
+  transcribed symbol for symbol; the reviewer checks the transcription.
+- Diagram nodes may carry pictograms (svg_icons.py = tested copy of icons.ts); new layout
+  (barycentre rows, paired arrows, spread ports, collision-free labels). Chat SVG scenes with icons
+  verified live (UAV relay scene).
+- Harness: live CI-fix on private sandbox PR #1 pushed after the user's approval; CI green. Chat
+  approval in Agent-Harness also resumed and replied.
+- Not yet verified end to end: a new standard run with the figure selection (needs a run).
+
 ## 2026-12-02 — More sources, source quality, evidence strength
 
 - Run 5174f393 read 38 sources but cited 3: the v7 voice made sections longer than the old 12-block
