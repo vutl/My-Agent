@@ -511,3 +511,4 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/04-DONE-before-
 - Added inline/display section, model/extracted overview and table regressions, plus HTML/control rejection checks. R4b remains pending.
 - Validation: full backend **2978 passed, 13 optional-fixture skips, 0 failed**; focused math/synthesis **171 passed**. Typst/font checks, Graphify update and `git diff --check` passed; tests retained production-database isolation.
 - 2026-12-02 — R4b report side panel and report card; ```chart/```mermaid/```svg rendering in chat with prompt guidance; numeric grounding masks visual layout; make_document tool (PDF via Typst, docx, tex, LaTeX PDF via tectonic, md).
+- 2026-12-02 — Research report visuals: reviewed comparison tables, charts drawn only from reviewed table cells, reviewed diagrams; SVG in the Typst PDF; cleaner Typst tables.

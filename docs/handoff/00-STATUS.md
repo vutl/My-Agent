@@ -23,8 +23,16 @@
   the files (`/agent/workspace-file` now serves documents; SVG is sandboxed).
 - Live-checked: a chart + mermaid answer, and a 1-page PDF + Word plan with a matplotlib figure.
 - Full backend: **3017 passed, 10 skipped**; `tsc` clean.
-- Next: charts/diagrams and comparison tables inside research reports (grounded in evidence cards,
-  drawn in both the panel and the PDF).
+- **Research visuals** (`09e768b1`). A `report_visuals` step (standard/deep; one write/review
+  pair, the first optional work dropped when the report budget is short) adds work-comparison and
+  result tables and system/pipeline diagrams to accepted sections. Rows and diagrams pass the same
+  support review as prose; a chart only names a reviewed table's columns, so its values are reviewed
+  cells. Panel draws ```chart/```mermaid; the PDF embeds backend-drawn SVG. Standard reservation is
+  now 21 lead calls / 1005 s.
+- Live check on run 4's evidence (synthesis only, DB copy, ~28 calls): section writers alone produced
+  no visuals; the visuals step produced 2 comparison tables (one row rejected by review) and
+  2 diagrams; no chart because the papers report no like-for-like numbers.
+- Full backend: **3026 passed, 10 skipped**.
 
 ## 2026-12-02 — First live standard research runs, and the bugs they exposed
 

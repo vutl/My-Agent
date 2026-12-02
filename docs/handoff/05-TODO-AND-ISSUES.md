@@ -383,3 +383,4 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
 
 - 2026-12-01 — Chained comparison admission/prose validation now preserves supported formulas across sections, overviews and table cells, with HTML/control regressions. **R4b remains pending**; independent report-quality review and live research runs remain outside this fix.
 - 2026-12-02 — Research reports still have no charts, diagrams or comparison tables: add an evidence-grounded visual step (every chart value tied to a card quote), drawn in the panel and in the Typst PDF. Mermaid blocks in make_document PDFs stay as code (no server-side renderer).
+- 2026-12-02 — Research visuals not yet seen in a full live run (only a synthesis re-run). Charts appear only when papers report like-for-like numbers. Diagram layout is a simple layered layout (no crossing minimisation).
