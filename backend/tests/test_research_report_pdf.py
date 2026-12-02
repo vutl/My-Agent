@@ -84,7 +84,7 @@ def test_compiled_portrait_figure_fits_page_with_caption(tmp_path, cached_typst,
         assert bounds.x0 >= margin - 1 and bounds.x1 <= page.rect.width - margin + 1
         assert bounds.y0 >= margin - 1 and bounds.y1 <= page.rect.height - margin + 1
         assert bounds.width / bounds.height == pytest.approx(width / height, rel=0.001)
-        captions = page.search_for("Hình được trích dẫn đã giữ lại")
+        captions = page.search_for("Hình 1.")
         assert len(captions) == 1 and captions[0].y0 >= bounds.y1
         assert captions[0].y1 <= page.rect.height - margin + 1
         assert "[W1]" in page.get_text()

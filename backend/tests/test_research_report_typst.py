@@ -52,7 +52,7 @@ def test_format_parity_figures_sources_and_localization(report_input):
     assert "#table(columns: 3" in typ
     assert typ.index("#table(") < typ.index("#figure(") < typ.index("Giới hạn")
     assert md.index("| Quan hệ") < md.index("assets/aa.png") < md.index("Giới hạn")
-    assert "Hình được trích dẫn đã giữ lại — [W1]" in typ
+    assert "Hình 1. — Nguồn: " in typ and "*Hình 1.* — Nguồn: [W1]" in md
     target = source_anchor("s")
     assert f"[W1](#{target})" in md and f'<a id="{target}"></a>' in md
     assert f'#link(label("{target}"))' in typ and '#link("https://example.org/paper")' in typ
@@ -167,3 +167,40 @@ def test_unsupported_and_unbalanced_math_is_literal(report_input):
     assert '#text(' + typst_string(r'$\unknown{x}$') + ')' in typ
     assert '#text("$unclosed")' in typ
     assert '#mi("\\\\unknown' not in typ
+
+
+def test_figures_carry_the_papers_caption_and_a_link_to_its_page(report_input):
+    report_input["sources"][0].update(url="https://arxiv.org/abs/2309.16713")
+    report_input["cards"][0]["provenance"][0]["page"] = 4
+    report_input["figures"] = {"asset": dict(page=4, caption=(
+        "Fig. 3: Double-agent policy generation model. continuous action space, respectively. Given the state"))}
+    md, _, _ = render(**report_input)
+    typ = render_typst(**report_input)
+    page_link = "https://arxiv.org/pdf/2309.16713#page=4"
+    assert "*Hình 1. Fig. 3: Double-agent policy generation model.*" in md and "continuous action" not in md
+    assert f"tr. [4](<{page_link}>)" in md                      # the figure and claim citations open page 4
+    assert md.count(page_link) >= 2
+    assert "Fig. 3: Double-agent policy generation model." in typ and f'#link("{page_link}")' in typ
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("Fig. 1: UA V-assisted semantic data collection in remote area. II. S YSTEM MODEL As shown in Fig. 1,N",
+     "Fig. 1: UA V-assisted semantic data collection in remote area."),
+    ("Figure 2. Results of Smith et al. on CIFAR-10 vs. the baseline. research revealed that",
+     "Figure 2. Results of Smith et al. on CIFAR-10 vs. the baseline."),
+    ("Fig. 1. System model. collects and processes the computation tasks", "Fig. 1. System model."),
+    ("Fig. 4. Variations of HSSE and ST under different algorithms Figure 3 shows the training rewards.",
+     "Fig. 4. Variations of HSSE and ST under different algorithms"),
+    ("", ""),
+])
+def test_caption_keeps_the_papers_sentence_not_the_body_text(raw, expected):
+    from app.agents.research_report_render import clean_caption
+    assert clean_caption(raw) == expected
+
+
+def test_page_links_only_for_pdfs_and_safe_urls():
+    from app.agents.research_report_render import page_url
+    assert page_url(dict(url="https://arxiv.org/abs/1"), 3) == "https://arxiv.org/pdf/1#page=3"
+    assert page_url(dict(url="https://x.org/a", pdf_url="https://x.org/a.pdf"), 2) == "https://x.org/a.pdf#page=2"
+    assert page_url(dict(url="https://x.org/article"), 2) == "https://x.org/article"
+    assert page_url(dict(url="javascript:alert(1)"), 2) is None

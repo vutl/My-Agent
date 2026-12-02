@@ -2564,6 +2564,13 @@ def _caption_search_variants(caption: str) -> list[str]:
 
 
 def _caption_figure_crop_rect(page, caption_rect):
+    """The figure above (or below) a caption, cropped to the figure itself.
+
+    Two-column papers put most figures in one column: when the caption sits in one column, the crop
+    stays in that column instead of taking the neighbouring text. Inside the region, the embedded
+    images and vector drawings nearest the caption give the figure's extent; without graphics the
+    crop falls back to a fixed band above the caption.
+    """
     try:
         import fitz  # type: ignore
     except ImportError:
@@ -2572,6 +2579,33 @@ def _caption_figure_crop_rect(page, caption_rect):
     page_rect = page.rect
     margin_x = 36
     top_margin = 48
+    middle = (page_rect.x0 + page_rect.x1) / 2
+    full = (page_rect.x0 + margin_x * 0.5, page_rect.x1 - margin_x * 0.5)
+    column = full
+    if _two_column_page(page) and caption_rect.width < page_rect.width * 0.55:
+        # Columns overlap the gutter slightly: figures often reach a little past the text edge.
+        if caption_rect.x1 <= middle + 12:
+            column = (full[0], middle + 8)
+        elif caption_rect.x0 >= middle - 12:
+            column = (middle - 8, full[1])
+
+    graphic = _figure_graphics_above(page, caption_rect, column)
+    if graphic is not None:
+        # Keep the figure's own text: labels sit between the graphics and the caption, titles just above.
+        rect = fitz.Rect(max(column[0], min(graphic.x0, caption_rect.x0) - 6), max(page_rect.y0 + 8, graphic.y0 - 14),
+                         min(column[1], max(graphic.x1, caption_rect.x1) + 6), caption_rect.y0 - 1)
+        # Labels beside the graphics ("Reconstructed Data") belong to the figure: widen to every word
+        # inside the figure's band and column.
+        try:
+            for x0, y0, x1, y1, *_ in page.get_text("words"):
+                if y0 >= rect.y0 - 2 and y1 <= rect.y1 + 2 and x0 >= column[0] and x1 <= column[1]:
+                    rect.x0 = min(rect.x0, x0 - 3)
+                    rect.x1 = max(rect.x1, x1 + 3)
+        except Exception:  # noqa: BLE001
+            pass
+        if rect.width >= 60 and rect.height >= 40:
+            return rect
+
     bottom = max(page_rect.y0 + top_margin + 80, caption_rect.y0 - 8)
     crop_height = min(330, max(140, caption_rect.y0 - page_rect.y0 - top_margin))
     top = max(page_rect.y0 + top_margin, bottom - crop_height)
@@ -2580,12 +2614,62 @@ def _caption_figure_crop_rect(page, caption_rect):
         bottom = min(page_rect.y1 - 48, top + 300)
     if bottom - top < 80:
         return None
-    return fitz.Rect(
-        page_rect.x0 + margin_x,
-        top,
-        page_rect.x1 - margin_x,
-        bottom,
-    )
+    return fitz.Rect(column[0], top, column[1], bottom)
+
+
+def _two_column_page(page):
+    """True when body text runs in two columns: several narrow text blocks in each half."""
+    try:
+        blocks = page.get_text("blocks")
+    except Exception:  # noqa: BLE001
+        return False
+    rect = page.rect
+    middle = (rect.x0 + rect.x1) / 2
+    narrow = [b for b in blocks if len(b) > 4 and str(b[4]).strip() and (b[2] - b[0]) < rect.width * 0.48
+              and len(str(b[4])) > 40]
+    left = sum(1 for b in narrow if b[2] <= middle + 6)
+    right = sum(1 for b in narrow if b[0] >= middle - 6)
+    return left >= 2 and right >= 2
+
+
+def _figure_graphics_above(page, caption_rect, column, *, reach=520, gap=36):
+    """Union of the images and drawings that form the figure directly above the caption."""
+    try:
+        import fitz  # type: ignore
+    except ImportError:
+        return None
+    rects = []
+    try:
+        rects += [fitz.Rect(info["bbox"]) for info in page.get_image_info()]
+    except Exception:  # noqa: BLE001 - a damaged image table must not stop the crop
+        pass
+    try:
+        rects += [fitz.Rect(drawing["rect"]) for drawing in page.get_drawings()]
+    except Exception:  # noqa: BLE001
+        pass
+    left, right = column
+    candidates = []
+    for rect in rects:
+        if rect.is_empty and rect.width < 1 and rect.height < 1:
+            continue
+        if rect.width > (page.rect.width * 0.95) and rect.height > (page.rect.height * 0.9):
+            continue  # page frames and backgrounds
+        if rect.y1 > caption_rect.y0 + 2 or rect.y1 < caption_rect.y0 - reach:
+            continue
+        if rect.x1 < left or rect.x0 > right:
+            continue
+        candidates.append(rect)
+    if not candidates:
+        return None
+    # Grow upward from the graphic closest to the caption while the next one is within ``gap``.
+    candidates.sort(key=lambda rect: -rect.y1)
+    if caption_rect.y0 - candidates[0].y1 > 80:
+        return None
+    union = fitz.Rect(candidates[0])
+    for rect in candidates[1:]:
+        if rect.y1 >= union.y0 - gap:
+            union |= rect
+    return union if union.height >= 20 else None
 
 
 def _rect_dict(rect) -> dict[str, float]:

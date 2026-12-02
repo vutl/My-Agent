@@ -1277,3 +1277,44 @@ def test_artifact_writes_follow_trusted_ancestor_links_only(tmp_path, monkeypatc
         finally:
             target.unlink(missing_ok=True)
             target.parent.rmdir()
+
+
+def _figure_page(two_columns):
+    import fitz
+    document = fitz.open()
+    page = document.new_page(width=595, height=842)
+    body = "Body text of the paper that runs on for a whole line in this column. " * 2
+    if two_columns:
+        for y in range(60, 760, 40):
+            page.insert_textbox(fitz.Rect(40, y, 290, y + 36), body, fontsize=8)        # left column text
+        page.draw_rect(fitz.Rect(320, 80, 540, 200), color=(0, 0, 1), fill=(0.8, 0.8, 1))
+        page.insert_text((548, 140), "Label", fontsize=7)                              # label outside the box
+        page.insert_text((320, 225), "Fig. 1: A right-column figure.", fontsize=8)
+        for y in range(240, 760, 40):
+            page.insert_textbox(fitz.Rect(305, y, 555, y + 36), body, fontsize=8)
+        caption = "Fig. 1: A right-column figure."
+    else:
+        page.draw_rect(fitz.Rect(150, 80, 450, 200), color=(0, 0, 1), fill=(0.8, 0.8, 1))
+        page.insert_text((72, 225), "Fig. 1. Model.", fontsize=8)                     # short, left-aligned
+        for y in range(240, 760, 40):
+            page.insert_textbox(fitz.Rect(72, y, 523, y + 36), body, fontsize=8)
+        caption = "Fig. 1. Model."
+    return document, page, caption
+
+
+def test_figure_crop_stays_in_its_column_and_keeps_labels():
+    from app.rag.parsers import _caption_figure_crop_rect, _find_caption_rect
+    document, page, caption = _figure_page(two_columns=True)
+    with document:
+        crop = _caption_figure_crop_rect(page, _find_caption_rect(page, caption))
+        assert crop.x0 >= 290                      # none of the left column's text
+        assert crop.x0 <= 320 and crop.x1 >= 548   # the whole drawing and its label
+        assert crop.y0 <= 80 and crop.y1 <= 216
+
+
+def test_single_column_figure_with_left_aligned_caption_is_not_cut_in_half():
+    from app.rag.parsers import _caption_figure_crop_rect, _find_caption_rect
+    document, page, caption = _figure_page(two_columns=False)
+    with document:
+        crop = _caption_figure_crop_rect(page, _find_caption_rect(page, caption))
+        assert crop.x0 <= 150 and crop.x1 >= 450

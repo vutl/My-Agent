@@ -75,7 +75,7 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
         result.coverage["allowance_limitations"] = list(allowance.limitations)
     check()
     _, _, used = render(run=run, result=result, cards=cards, sources=sources, subquestions=subquestions)
-    images, assets = {}, {}
+    images, assets, figures = {}, {}, {}
     wanted = {p["asset_id"] for card in cards if card["id"] in used for p in card.get("provenance", []) if p.get("asset_id")}
     for asset in store.assets(task_id) if wanted and hasattr(store, "assets") else []:
         if (asset["id"] not in wanted or not asset.get("image_path")
@@ -90,6 +90,7 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
             name = hashlib.sha256(data).hexdigest() + path.suffix.lower()
             assets[name] = data
             images[asset["id"]] = "assets/" + name
+            figures[asset["id"]] = dict(caption=asset.get("caption"), page=asset.get("page"))
     if wanted - images.keys():
         if result.status == "verified":
             result.status = "partial"
@@ -97,9 +98,9 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
         result.rejected.append(dict(id="report_images", reason="cited_image_unavailable",
                                     asset_ids=sorted(wanted - images.keys())))
     text, evidence, used = render(run=run, result=result, cards=cards, sources=sources,
-                                 subquestions=subquestions, images=images)
+                                 subquestions=subquestions, images=images, figures=figures)
     typst = render_typst(run=run, result=result, cards=cards, sources=sources,
-                         subquestions=subquestions, images=images)
+                         subquestions=subquestions, images=images, figures=figures)
     check()
     provenance = dict(synthesis_version=VERSION,
         policy_sha256=fingerprint(model_policy), evidence_sha256=fingerprint(cards),

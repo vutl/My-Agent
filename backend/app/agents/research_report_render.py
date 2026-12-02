@@ -18,7 +18,7 @@ WORDS = {
         visual="Visual inference (model-generated description)", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
         accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions",
         read_full="full text", read_abstract="abstract only", read_excerpt="excerpt", read_partial="partial text",
-        read_unknown="coverage unknown", pages="pages"),
+        read_unknown="coverage unknown", pages="pages", figure_n="Figure", figure_source="Source", page="p."),
     "vi": dict(summary="Trả lời ngắn và kết luận", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
         partial="Một số nhận định hoặc mục chưa được kiểm chứng đầy đủ; đây chưa phải câu trả lời hoàn chỉnh.",
@@ -27,7 +27,7 @@ WORDS = {
         visual="Suy luận từ hình ảnh (mô tả do mô hình tạo)", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
         accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu",
         read_full="toàn văn", read_abstract="chỉ tóm tắt", read_excerpt="trích đoạn", read_partial="một phần",
-        read_unknown="chưa rõ phạm vi đọc", pages="trang"),
+        read_unknown="chưa rõ phạm vi đọc", pages="trang", figure_n="Hình", figure_source="Nguồn", page="tr."),
 }
 
 
@@ -96,6 +96,58 @@ def typst_text(value, *, math=False):
     return "".join(parts)
 
 
+CAPTION_ABBREVIATIONS = {"fig", "figs", "eq", "eqs", "e.g", "i.e", "al", "vs", "no", "approx", "resp", "cf", "sec"}
+
+
+def clean_caption(text, limit=300):
+    """The paper's caption sentence. Parsed captions often run on into the body text
+    ("... in remote area. II. SYSTEM MODEL As shown in ..."); keep the first sentence after the
+    "Fig. N:" label."""
+    text = " ".join(str(text or "").split())
+    if not text:
+        return ""
+    label = re.match(r"(?i)(fig(?:ure)?s?\.?|table|tab\.)\s*[\dIVX]+[a-z]?\s*[:.]?\s*", text)
+    start = label.end() if label else 0
+    # A caption without a final period runs straight into "Figure 3 shows ..." or "As shown in ...".
+    runon = re.search(r"\s(?:(?:Fig(?:ure)?s?\.?|Table)\s*\d|As shown\b|As illustrated\b)", text[start:])
+    if runon:
+        text = text[:start + runon.start()].rstrip()
+    for match in re.finditer(r"\.\s", text[start:]):
+        end = start + match.start()
+        word = re.search(r"([\w.]+)$", text[:end])
+        if end - start >= 4 and not (word and word.group(1).lower().rstrip(".") in CAPTION_ABBREVIATIONS):
+            text = text[:end + 1]
+            break
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0] + " …"
+    return text
+
+
+def page_url(source, page):
+    """A link that opens the paper at ``page``: the PDF URL with #page=N, else the source URL."""
+    candidates = [source.get("pdf_url"), source.get("url")]
+    pdf = next((url for url in candidates if url and (str(url).lower().endswith(".pdf") or "/pdf/" in str(url))), None)
+    if pdf is None and "arxiv.org/abs/" in str(source.get("url") or ""):
+        pdf = str(source["url"]).replace("/abs/", "/pdf/")
+    url = pdf or source.get("url")
+    if not url or not safe_source_url(url):
+        return None
+    return f"{str(url).split('#')[0]}#page={int(page)}" if pdf and isinstance(page, int) and page > 0 else str(url)
+
+
+def card_pages(card):
+    pages = []
+    for provenance in card.get("provenance") or []:
+        page = provenance.get("page")
+        if isinstance(page, int) and page > 0 and page not in pages:
+            pages.append(page)
+    if not pages:
+        match = re.fullmatch(r"(?i)page\s+(\d+)", str(card.get("locator") or "").strip())
+        if match:
+            pages.append(int(match[1]))
+    return pages
+
+
 def label_order(source):
     """W1, W2, ..., W10 (numeric), web before library (S#)."""
     match = re.fullmatch(r"([A-Z]+)(\d+)", str(source.get("label") or ""))
@@ -116,8 +168,13 @@ def source_reading(source, words):
     return f"({words['accessed']} {date}; {kind})"
 
 
-def report_content(*, run, result, cards, sources, subquestions=(), images=None):
-    """One accepted-content traversal for both portable formats."""
+def report_content(*, run, result, cards, sources, subquestions=(), images=None, figures=None):
+    """One accepted-content traversal for both portable formats.
+
+    ``figures`` maps retained asset ids to the paper's caption and page. Citations carry page links:
+    refs are (label, source anchor, [(page, url)])."""
+    figures = figures or {}
+    figure_number = 0
     words = WORDS["vi" if str(run.get("language", "en")).startswith("vi") else "en"]
     cards = inventory(cards)
     sources = {s["id"]: s for s in sources}
@@ -140,9 +197,16 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None)
                 raise ValueError("Invalid retained source label")
             used.add(identity)
             claim_map.setdefault(identity, []).append(claim_index)
-            pair = (label, source_anchor(source["id"]))
-            if pair not in labels:
-                labels.append(pair)
+            entry = next((item for item in labels if item[0] == label), None)
+            if entry is None:
+                entry = (label, source_anchor(source["id"]), [])
+                labels.append(entry)
+            for page in card_pages(cards[identity]):
+                url = page_url(source, page)
+                if url and page not in [p for p, _ in entry[2]] and len(entry[2]) < 3:
+                    entry[2].append((page, url))
+        for _label, _target, pages in labels:
+            pages.sort()
         return labels
 
     def generated(refs):
@@ -199,15 +263,29 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None)
             for provenance in cards[identity].get("provenance", []):
                 if provenance.get("asset_id"):
                     asset_sources.setdefault(provenance["asset_id"], set()).add(cards[identity]["source_id"])
-        for asset_id, identities in sorted(asset_sources.items()):
+        def figure_order(item):
+            asset_id, identities = item
+            first = min((sources[identity] for identity in identities), key=label_order)
+            page = (figures.get(asset_id) or {}).get("page")
+            return (label_order(first), page if isinstance(page, int) else 10**6, asset_id)
+        for asset_id, identities in sorted(asset_sources.items(), key=figure_order):
             path = images.get(asset_id)
             if path:
                 if not re.fullmatch(r"assets/[a-f0-9]+\.(png|jpg|jpeg|webp)", path):
                     raise ValueError("Unsafe report image link")
-                labels = [source["label"] for source in sorted((sources[identity] for identity in identities),
-                                                                 key=label_order)]
-                events.append(dict(type="figure", path=path,
-                    text=words["figure"] + " — " + " ".join(f"[{label}]" for label in labels)))
+                figure_number += 1
+                meta = figures.get(asset_id) or {}
+                caption = clean_caption(meta.get("caption"))
+                page = meta.get("page") if isinstance(meta.get("page"), int) else None
+                refs = []
+                for source in sorted((sources[identity] for identity in identities), key=label_order):
+                    url = page_url(source, page) if page else None
+                    refs.append((source["label"], source_anchor(source["id"]), [(page, url)] if url else []))
+                title = f"{words['figure_n']} {figure_number}." + (f" {caption}" if caption else "")
+                events.append(dict(type="figure", path=path, title=title, refs=refs,
+                    text=title + " — " + words["figure_source"] + ": " +
+                         ", ".join(f"[{label}]" + (f" {words['page']} {pages[0][0]}" if pages else "")
+                                   for label, _target, pages in refs)))
     heading(2, words["limitations"])
     paragraph(f"{words['stop']}: {run.get('stop_reason') or 'unknown'}.")
     if result.status != "interim":
@@ -235,12 +313,20 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None)
     return events, words, cards, sources, used, claim_map, cited_sources
 
 
-def render(*, run, result, cards, sources, subquestions=(), images=None):
+def render(*, run, result, cards, sources, subquestions=(), images=None, figures=None):
     events, words, cards, sources, used, claim_map, cited_sources = report_content(
-        run=run, result=result, cards=cards, sources=sources, subquestions=subquestions, images=images)
+        run=run, result=result, cards=cards, sources=sources, subquestions=subquestions, images=images,
+        figures=figures)
     lines = []
+
+    def pages(entries):
+        # "[W1](#source-..) tr. [4](https://...pdf#page=4), [7](...)": the label opens the reference,
+        # each page opens the paper at that page.
+        links = ", ".join(f"[{page}](<{url}>)" for page, url in entries)
+        return f" {words['page']} {links}" if links else ""
+
     def refs(item):
-        return " ".join(f"[{label}](#{target})" for label, target in item["refs"])
+        return " ".join(f"[{label}](#{target})" + pages(entries) for label, target, entries in item["refs"])
     for event in events:
         kind = event["type"]
         lines.append("")
@@ -252,7 +338,8 @@ def render(*, run, result, cards, sources, subquestions=(), images=None):
             lines += [f'<a id="claim-{event["claim"]}"></a>',
                       "**" + escape(event["prefix"].rstrip()) + "** " + math_markdown(event["text"]) + " " + refs(event)]
         elif kind == "figure":
-            lines += [f'![{escape(event["text"])}]({event["path"]})', "", escape(event["text"])]
+            lines += [f'![{escape(event["title"])}]({event["path"]})', "",
+                      "*" + escape(event["title"]) + "* — " + words["figure_source"] + ": " + refs(event)]
         elif kind == "table":
             # CommonMark pipe tables cannot contain raw pipes/newlines in math.
             # Use an HTML table for those cells, preserving formula bodies exactly.
@@ -261,7 +348,9 @@ def render(*, run, result, cards, sources, subquestions=(), images=None):
             if html_table:
                 lines += ["<table>", "<tr>" + "".join("<th>" + html.escape(c) + "</th>" for c in event["columns"]) + "</tr>"]
                 for row in event["rows"]:
-                    links = " ".join(f'<a href="#{target}">[{label}]</a>' for label, target in row["refs"])
+                    links = " ".join(f'<a href="#{target}">[{label}]</a>' + "".join(
+                        f' <a href="{html.escape(url)}">{words["page"]} {page}</a>' for page, url in entries)
+                        for label, target, entries in row["refs"])
                     lines.append("<tr>" + "".join("<td>" + math_markdown(c, html_cell=True) + "</td>" for c in row["cells"]) +
                                  f'<td id="claim-{row["claim"]}">' + links + html.escape(row["warning"]) + "</td></tr>")
                 lines.append("</table>")
@@ -321,17 +410,22 @@ def render(*, run, result, cards, sources, subquestions=(), images=None):
 
 
 
-def render_typst(*, run, result, cards, sources, subquestions=(), images=None):
-    events, _, _, _, _, _, _ = report_content(run=run, result=result, cards=cards,
-        sources=sources, subquestions=subquestions, images=images)
+def render_typst(*, run, result, cards, sources, subquestions=(), images=None, figures=None):
+    events, words, _, _, _, _, _ = report_content(run=run, result=result, cards=cards,
+        sources=sources, subquestions=subquestions, images=images, figures=figures)
     language = "vi" if str(run.get("language", "en")).startswith("vi") else "en"
     lines = ['#import "@preview/mitex:0.2.6": mi, mitex',
              '#set text(font: "Libertinus Serif", lang: "' + language + '")',
              '#show math.equation: set text(font: "New Computer Modern Math")',
              '#set page(margin: 22mm)', '#set par(justify: true)']
+    def pages(entries):
+        links = ", ".join('#link(' + typst_string(url) + ')[' + typst_text(str(page)) + ']'
+                          for page, url in entries if safe_source_url(url.split("#")[0]))
+        return (" " + typst_text(words["page"]) + " " + links) if links else ""
+
     def refs(item):
         return " ".join('#link(label(' + typst_string(target) + '))[' + typst_text("[" + label + "]") + ']'
-                        for label, target in item["refs"])
+                        + pages(entries) for label, target, entries in item["refs"])
     for event in events:
         kind = event["type"]
         lines.append("")
@@ -345,7 +439,8 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None):
             # Measure the caption at the figure width and reserve its gap plus
             # flow spacing. Contain fits the entire image in both dimensions.
             lines.append('#layout(size => {\n'
-                         '  let caption = [' + typst_text(event["text"]) + ']\n'
+                         '  let caption = [' + typst_text(event["title"] + " — " + words["figure_source"] + ": ")
+                         + refs(event) + ']\n'
                          '  let width = size.width * 0.9\n'
                          '  let natural = measure(image(' + typst_string(event["path"]) + ', width: width))\n'
                          '  let height = calc.min(natural.height, size.height - measure(caption, width: width).height - (2em).to-absolute())\n'
