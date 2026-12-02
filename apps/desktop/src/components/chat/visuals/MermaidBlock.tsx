@@ -32,8 +32,19 @@ function loadMermaid() {
   return ready;
 }
 
+// Links inside a drawing may only point inside it (#icon-…, #arrow), never at a file or URL.
+DOMPurify.addHook("uponSanitizeAttribute", (_node, data) => {
+  if ((data.attrName === "href" || data.attrName === "xlink:href") && !/^#[A-Za-z][\w-]*$/.test(data.attrValue.trim())) {
+    data.keepAttr = false;
+  }
+});
+
 export function sanitizeSvg(svg: string): string {
-  return DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, ADD_TAGS: ["use"] });
+  return DOMPurify.sanitize(svg, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    ADD_TAGS: ["use", "symbol"],
+    ADD_ATTR: ["href", "xlink:href"],
+  });
 }
 
 /** Mermaid scales the diagram down to the column; keep its own size (the block scrolls instead). */

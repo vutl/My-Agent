@@ -119,3 +119,14 @@ def test_workspace_file_serves_documents_but_not_outside_files(tmp_path):
     assert api.get(f"{prefix}/workspace-file", params={"path": str(tmp_path / "ws/.secret/k.md")}).status_code == 404
     svg = api.get(f"{prefix}/workspace-file", params={"path": str(tmp_path / "ws/x.svg")})
     assert "sandbox" in svg.headers["content-security-policy"]
+
+
+def test_prompt_icon_list_matches_the_app_icons():
+    import re as _re
+
+    from app.agents.graph import SVG_ICONS, VISUALS_GUIDE
+
+    source = (Path(__file__).resolve().parents[2] / "apps/desktop/src/components/chat/visuals/icons.ts").read_text()
+    body = source[source.index("export const ICONS"):source.index("export const ICON_NAMES")]
+    assert tuple(_re.findall(r"^  (\w+): `", body, _re.MULTILINE)) == SVG_ICONS
+    assert all(name in VISUALS_GUIDE for name in SVG_ICONS)

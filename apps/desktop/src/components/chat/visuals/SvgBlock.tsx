@@ -1,11 +1,18 @@
 import { useMemo } from "react";
 
+import { iconDefs } from "./icons";
 import { sanitizeSvg } from "./MermaidBlock";
+
+/** Icons (#icon-drone, #icon-house …) are defined by the app, not by the model. */
+function withIcons(source: string): string {
+  if (!/#icon-[a-z]/.test(source)) return source;
+  return source.replace(/<svg\b[^>]*>/i, (tag) => tag + iconDefs());
+}
 
 /** A diagram the model drew as SVG: scripts, handlers and external references are stripped. */
 export function SvgBlock({ source }: { source: string }) {
   const svg = useMemo(() => {
-    const clean = sanitizeSvg(source.trim());
+    const clean = sanitizeSvg(withIcons(source.trim()));
     if (!/^<svg[\s>]/i.test(clean.trim())) return "";
     // Scale with the column: drop fixed sizes, keep (or derive) the viewBox.
     return clean.replace(/<svg([^>]*)>/i, (_tag, attributes: string) => {

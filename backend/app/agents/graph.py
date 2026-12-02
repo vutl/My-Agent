@@ -1077,6 +1077,9 @@ def _rag_answer_voice(answer_language: str) -> str:
 
 
 # The app draws these fenced blocks (apps/desktop/src/components/chat/visuals).
+# Icons the app defines for ```svg blocks (visuals/icons.ts; a test keeps both lists equal).
+SVG_ICONS = ("drone", "person", "people", "building", "house", "door", "car", "tower", "satellite", "cloud", "server",
+             "phone", "laptop", "camera", "database", "chip", "robot", "tree", "doc")
 VISUALS_GUIDE = (
     "Visuals (the app draws these fenced blocks; use one only when it explains better than prose, at most 2 per answer):\n"
     "- Comparison of several values, a trend, or a trade-off: ```chart with JSON "
@@ -1087,8 +1090,11 @@ VISUALS_GUIDE = (
     "if values are only illustrative, say so in \"note\".\n"
     "- Flow, pipeline, architecture, lifecycle, taxonomy: ```mermaid (flowchart TD for more than 4 nodes, LR for short chains; "
     "short node labels; quote labels with punctuation, e.g. A[\"Encoder + queue\"]).\n"
-    "- A concept sketch mermaid cannot express (axes with error bars, a layout, a geometric idea): ```svg with a viewBox, "
-    "plain shapes and text, no scripts, no external images.\n"
+    "- A concept sketch or scene mermaid cannot express (a system with devices, a layout, axes with error bars, a geometric "
+    "idea): ```svg with a viewBox, shapes and text, no scripts, no external images. Symbolic icons are built in: "
+    '<use href="#icon-NAME" x=".." y=".." width="48" height="48"/> with NAME one of ' + ", ".join(SVG_ICONS) + ". "
+    "Use them for the things they depict (UAVs, users, buildings, vehicles, base stations, servers…); draw anything else "
+    "from simple shapes, and fall back to labelled boxes, circles and arrows when unsure.\n"
     "- Data in rows and columns: a markdown table, not a chart.\n"
     "Never put an image of a chart in a ```text block, and never wrap these blocks in another fence."
 )

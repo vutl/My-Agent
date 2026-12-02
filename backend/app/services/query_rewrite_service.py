@@ -308,8 +308,28 @@ _BEST_VISUAL_RE = re.compile(
 )
 
 
+# "Draw me a diagram of X" asks Aya to make a picture, not to find one in the library.
+_VISUAL_CREATION_RE = re.compile(
+    r"(?<!\w)(?:vẽ|phác\s+thảo|minh\s+hoạ|minh\s+họa|draw|sketch|illustrate|plot)(?!\w)"
+    r"|(?<!\w)(?:tạo|làm|create|make|generate|design|thiết\s+kế)\s+(?:\w+\s+){0,3}?"
+    r"(?:sơ\s+đồ|biểu\s+đồ|hình|diagram|chart|graph|figure|picture|illustration|flowchart)(?!\w)"
+)
+# A creation request that names a document or one of its figures stays a document request.
+_DOCUMENT_SCOPE_RE = re.compile(
+    r"(?<!\w)(?:paper|papers|bài\s+báo|tài\s+liệu|pdf|file|thư\s+viện|library|slide|trang\s+\d+|page\s+\d+"
+    r"|(?:figure|fig\.?|hình|bảng|table)\s*\d+|trong\s+(?:bài|tài\s+liệu|paper)|của\s+(?:bài|paper|tác\s+giả))(?!\w)"
+)
+
+
+def is_visual_creation_request(query: str) -> bool:
+    lowered = " ".join(str(query or "").casefold().split())
+    return bool(_VISUAL_CREATION_RE.search(lowered)) and not _DOCUMENT_SCOPE_RE.search(lowered)
+
+
 def has_visual_intent(query: str) -> bool:
     lowered = " ".join(query.lower().split())
+    if is_visual_creation_request(lowered):
+        return False
     # Vietnamese "mô hình" means *model*, not a request to show an image.
     # Remove only that phrase; an explicit "sơ đồ/figure/ảnh" elsewhere still
     # turns visual retrieval on.
@@ -351,6 +371,8 @@ def requires_visual_pixels(query: str) -> bool:
     """
 
     lowered = " ".join(str(query or "").casefold().split())
+    if is_visual_creation_request(lowered):
+        return False
     return (
         any(marker in lowered for marker in _VISUAL_PIXEL_MARKERS)
         or bool(_VISUAL_SHOW_RE.search(lowered))
