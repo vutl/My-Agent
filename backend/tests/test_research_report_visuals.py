@@ -166,7 +166,8 @@ def test_visuals_step_chooses_which_paper_figures_are_shown():
                dict(id="fig-b", source_id="s2", page=6, caption="Fig. 6. Flow versus head"),
                dict(id="fig-r", source_id="s1", page=8, caption="Fig. 8. Efficiency over time"),
                dict(id="fig-x", source_id="s1", page=2, caption="Page 2 visual fallback"),
-               dict(id="fig-u", source_id="uncited", page=1, caption="Fig. 1. Architecture")]
+               dict(id="fig-u", source_id="uncited", page=1, caption="Fig. 1. Architecture"),
+               dict(id="fig-s", source_id="s1", page=4, caption="Fig. 4. Overview of the framework", width=592, height=160)]
     seen = {}
 
     class Picker(Model):
@@ -183,7 +184,8 @@ def test_visuals_step_chooses_which_paper_figures_are_shown():
                                     call=Picker(), checkpoint=MemoryCheckpoint(), check=lambda: None, policy=policy,
                                     figures=figures))
     offered = [f["id"] for f in seen["figures"]]
-    assert offered == ["fig-b", "fig-a", "fig-r"]        # card-cited, then system model; no fallback crop, no uncited paper
+    # card-cited, then system model; no fallback crop, no sliver crop (592×160), no uncited paper
+    assert offered == ["fig-b", "fig-a", "fig-r"]
     assert seen["figures"][1]["source"] == "Pump manual" and seen["figures"][1]["caption"].startswith("Fig. 3")
     assert result.coverage["figures_selected"] == ["fig-a"]
     # An unknown section falls back to the first section citing the figure's paper.

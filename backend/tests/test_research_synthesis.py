@@ -515,3 +515,21 @@ def test_long_structured_sections_are_trimmed_not_dropped():
     assert len(items) == 20 and not rejected                 # 20 blocks: a normal structured section
     items, _, rejected = draft_items({"blocks": blocks, "tables": [], "diagrams": [{}] * 3}, cards)
     assert len(items) == MAX_BLOCKS and rejected[0]["reason"] == f"trimmed to {MAX_BLOCKS} blocks"
+
+
+def test_a_cited_sources_year_and_venue_are_grounded_numbers():
+    """'Published in Drones in 2025' is a source fact (its quality label), not an invented number."""
+    cards = {c: {**card, "source_quality": "peer-reviewed paper · Drones · 2025 · 12 citations"}
+             for c, card in inventory(CARDS).items()}
+    items, _tables, rejected = draft_items(dict(blocks=[dict(
+        text="Pump manual (Drones, 2025, cited 12 times) reports Pump A used 42 watts.", kind="finding",
+        card_ids=["a"])], tables=[]), cards)
+    assert items and not rejected
+    items, _tables, rejected = draft_items(dict(blocks=[dict(text="Pump A used 42 watts in 2019.", kind="finding",
+                                                             card_ids=["a"])], tables=[]), cards)
+    assert not items and rejected                       # a year the source record lacks is still invented
+
+
+def test_formula_paragraphs_must_name_their_work():
+    assert "names the work it comes from" in INSTRUCTIONS["report_section"]
+    assert "symbol for symbol" in INSTRUCTIONS["report_verify"]

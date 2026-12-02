@@ -56,7 +56,8 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
     subquestions = store.subquestions(task_id)
     reason = None
     # Figures a report may reproduce: an extracted image with the paper's own caption.
-    figure_assets = [dict(id=a["id"], source_id=a["source_id"], page=a.get("page"), caption=a.get("caption"))
+    figure_assets = [dict(id=a["id"], source_id=a["source_id"], page=a.get("page"), caption=a.get("caption"),
+                          width=a.get("metadata", {}).get("width"), height=a.get("metadata", {}).get("height"))
                      for a in (store.assets(task_id) if hasattr(store, "assets") else [])
                      if a.get("image_path") and a["source_id"] in available
                      and a.get("metadata", {}).get("quality_status") != "rejected"

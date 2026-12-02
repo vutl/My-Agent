@@ -70,7 +70,8 @@ INSTRUCTIONS = {
         "When a cited quote states the work's core formulation (objective, constraint, channel or system-model equation, reward, "
         "loss), show it in a paragraph as display LaTeX $$...$$ transcribed symbol for symbol from the quote, followed by one "
         "sentence saying what its symbols are; PDF text flattens formulas (subscripts inline, fractions over two lines), so rebuild "
-        "the layout but never add, drop or change a symbol. At most two formulas per section. "
+        "the layout but never add, drop or change a symbol. Each paragraph is reviewed alone, so the paragraph holding a formula "
+        "names the work it comes from (never 'that work' or 'the same paper'). At most two formulas per section. "
         "Plain prose/cells with $...$ inline or $$...$$ display LaTeX only for formulas explicitly stated by cited sources; the renderer owns formatting and citations. Empty arrays are valid if "
         "evidence cannot support this section."
     ),
@@ -218,7 +219,8 @@ def evidence_item(item, cards, refs, text):
     """Check original text, including formulas, after field-local prose checks."""
     if len(text) > 10000:
         raise SynthesisContractError("Claim exceeds bounded text length")
-    quotes = "\n".join(cards[c]["quote"] for c in refs)
+    # A number is grounded by a cited quote, or by the cited source's own record (venue, year, citations).
+    quotes = "\n".join(cards[c]["quote"] + "\n" + cards[c].get("source_quality", "") for c in refs)
     if not _numbers(text).issubset(_numbers(quotes)):
         raise SynthesisContractError("Number absent from cited quotes")
     # This conservative lint does not establish numeric ownership; the support
@@ -370,6 +372,8 @@ def select_evidence(identities, cards, evidence):
 
 
 FIGURE_OFFER = 12
+MIN_FIGURE_SIDE = 200
+MAX_FIGURE_ASPECT = 3.2
 FIGURES_PER_PAPER = 3
 # Captions of figures a survey reproduces: the model of the system or method, before any result plot.
 OVERVIEW_FIGURE = re.compile(r"system model|network model|architecture|framework|overview|illustration|scenario|"
@@ -399,6 +403,10 @@ def figure_candidates(result, cards, sources, available):
         caption = " ".join(str(figure.get("caption") or "").split())
         if figure.get("source_id") not in section_ids or not REAL_CAPTION.match(caption):
             continue
+        width, height = figure.get("width"), figure.get("height")
+        if isinstance(width, int) and isinstance(height, int) and (
+                min(width, height) < MIN_FIGURE_SIDE or max(width, height) > MAX_FIGURE_ASPECT * min(width, height)):
+            continue          # a sliver or a postage stamp: usually a crop that cut the figure off
         ranked.append(((figure["id"] not in cited_by_card, not OVERVIEW_FIGURE.search(caption[:160]),
                         -len(section_ids[figure["source_id"]]), figure.get("page") or 10**6, figure["id"]), figure, caption))
     offered, per_paper = {}, {}
@@ -435,6 +443,9 @@ async def synthesize(*, question, language, cards, sources, max_sections, call, 
                 for identity, card in cards.items() if card["source_id"] in sources}
     if len(evidence) != len(cards):
         raise SynthesisContractError("Card source is unavailable")
+    for identity in cards:
+        # The venue, year and citation count the writer sees are source facts it may state.
+        cards[identity] = {**cards[identity], "source_quality": evidence[identity]["source"]["quality"]}
     primary = policy.primary_capacity if policy else max_sections
     comparisons = policy.comparison_capacity if policy else 0
     outline_mode = policy.outline_mode if policy else "model"
