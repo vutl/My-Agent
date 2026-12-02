@@ -20,7 +20,9 @@ WORDS = {
         visual="based on a model-generated figure description", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
         accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions",
         read_full="full text", read_abstract="abstract only", read_excerpt="excerpt", read_partial="partial text",
-        read_unknown="coverage unknown", pages="pages", lang="en", quality="Cited sources", figure_n="Figure", figure_source="Source", page="p.",
+        read_unknown="coverage unknown", pages="pages", lang="en", quality="Cited sources", strength="Evidence",
+        strong="strong", moderate="moderate", weak="weak", reviewed="peer-reviewed/official", full="full text",
+        other="other", figure_n="Figure", figure_source="Source", page="p.",
         chart_note="drawn by Aya from the reviewed table above", diagram_note="diagram drawn by Aya from the cited sources"),
     "vi": dict(summary="Kết luận chính", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
@@ -30,7 +32,8 @@ WORDS = {
         visual="dựa trên mô tả hình do mô hình tạo", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
         accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu",
         read_full="toàn văn", read_abstract="chỉ tóm tắt", read_excerpt="trích đoạn", read_partial="một phần",
-        read_unknown="chưa rõ phạm vi đọc", pages="trang", lang="vi", quality="Nguồn được trích", figure_n="Hình", figure_source="Nguồn", page="tr.",
+        read_unknown="chưa rõ phạm vi đọc", pages="trang", lang="vi", quality="Nguồn được trích", strength="Độ vững",
+        strong="mạnh", moderate="vừa", weak="yếu", reviewed="bình duyệt/chính thức", full="toàn văn", other="khác", figure_n="Hình", figure_source="Nguồn", page="tr.",
         chart_note="Aya vẽ từ bảng đã kiểm chứng ở trên", diagram_note="sơ đồ Aya tổng hợp từ các nguồn được trích"),
 }
 
@@ -219,7 +222,20 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
         return any(cards[c].get("origin") == "vision" or any(p.get("origin") == "vision"
                    for p in cards[c].get("provenance", [])) for c in refs)
 
-    def block(item):
+    def strength(refs):
+        """How much the cited sources can carry: kinds and reading depth, no model involved."""
+        cited = {cards[c]["source_id"]: sources[cards[c]["source_id"]] for c in refs}
+        reviewed = [x for x in cited.values() if source_quality(x)["tier"] in ("peer_reviewed", "official")]
+        full = [x for x in reviewed if x.get("content_status") in ("full_text", "fulltext", "partial")]
+        others = len(cited) - len(reviewed)
+        level = ("strong" if len(full) >= 2 or (full and len(reviewed) >= 3) else
+                 "moderate" if reviewed and (full or len(reviewed) >= 2 or others) else "weak")
+        detail = f"{len(reviewed)} {words['reviewed']}" + (f" ({len(full)} {words['full']})" if full else "")
+        if others:
+            detail += f", {others} {words['other']}"
+        return f"{words['strength']}: {words[level]} — {detail}"
+
+    def block(item, conclusion=False):
         nonlocal claim_index, figure_number
         claim_index += 1
         if item.get("diagram"):
@@ -233,8 +249,11 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
             heading(3, item["text"])
             return
         # The kind (finding / inference / proposal) is review metadata; the prose itself says whose judgement it is.
+        notes = [words["visual"]] if generated(item["card_ids"]) else []
+        if conclusion and item["card_ids"]:
+            notes.append(strength(item["card_ids"]))
         events.append(dict(type="claim", text=item["text"], style=item.get("style") or "paragraph",
-                           items=item.get("items") or [], note=words["visual"] if generated(item["card_ids"]) else "",
+                           items=item.get("items") or [], note="; ".join(notes),
                            refs=citations(item["card_ids"]), claim=claim_index))
 
     heading(1, run["question"])
@@ -253,7 +272,7 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
                 if context != last_context:
                     heading(3, item["section_title"])
                 last_context = context
-            block(item)
+            block(item, conclusion=True)
     if not any(s["blocks"] or s["tables"] for s in result.sections):
         paragraph(words["no_answer"])
     for section in result.sections:

@@ -153,3 +153,17 @@ def test_sources_are_listed_in_numeric_label_order():
     labels = ["W10", "W2", "S1", "W1", "W11"]
     assert [x["label"] for x in sorted(({"label": label} for label in labels), key=label_order)] == [
         "S1", "W1", "W2", "W10", "W11"]
+
+
+def test_key_conclusions_show_how_strong_their_evidence_is(example):
+    report, _, _ = render(**example)
+    # One abstract-only web source behind the conclusion: weak, said plainly; section claims carry no tag.
+    assert "*(Evidence: weak — 0 peer-reviewed/official, 1 other)*" in report
+    assert report.count("Evidence:") == 1
+    example["sources"][0].update(url="https://ieeexplore.ieee.org/document/1", content_status="full_text")
+    second = {**example["sources"][0], "id": "s2", "label": "W2", "url": "https://dl.acm.org/doi/2"}
+    example["sources"].append(second)
+    example["cards"].append({**example["cards"][0], "id": "d", "source_id": "s2", "quote": "Another passage."})
+    example["result"].overview[0]["card_ids"] = ["c", "d"]
+    report, _, _ = render(**example)
+    assert "Evidence: strong — 2 peer-reviewed/official (2 full text)" in report
