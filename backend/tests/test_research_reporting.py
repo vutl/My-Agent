@@ -461,3 +461,82 @@ def test_figure_check_parses_the_vision_verdict(tmp_path):
     import pytest
     with pytest.raises(VisionSummaryError):
         check_figure_complete(Viewer("looks fine to me"), tmp_path / "x.png", "Fig. 1")
+
+
+def _cited_figure(env):
+    from app.db.sqlite import connect
+    settings, tid, store = env
+    card = store.cards(tid)[0]
+    source = store.get_source(card["source_id"])
+    folder = store.source_folder(source)
+    folder.mkdir(parents=True, exist_ok=True)
+    image = folder / "half.png"
+    image.write_bytes(b"left half of the pipeline")
+    asset = store.add_asset(source, "revision", dict(page_number=5, bbox=[1, 2, 3, 4],
+        caption="Fig. 2. The four-stage pipeline", image_path=str(image), metadata=dict(quality_status="accepted")))
+    with connect(store.db_path) as connection:
+        connection.execute("UPDATE research_cards SET provenance_json=? WHERE id=?",
+            (json.dumps([dict(origin="native_caption", page=5, asset_id=asset["id"])]), card["id"]))
+    return asset
+
+
+@pytest.mark.parametrize("recrop_works", [True, False])
+def test_cut_off_figure_is_recropped_from_its_page_or_left_out(env, recrop_works):
+    from pathlib import Path
+    settings, tid, store = env
+    asset = _cited_figure(env)
+    whole = b"all four stages of the pipeline"
+    looked = []
+
+    async def look(path, caption):
+        looked.append(Path(path).read_bytes())
+        return {"complete": Path(path).read_bytes() == whole, "reason": "right side cut" if Path(path).read_bytes() != whole else ""}
+
+    async def recrop(found):
+        if not recrop_works:
+            return None
+        out = store.recrop_path(tid, found["id"])
+        out.write_bytes(whole)
+        import hashlib
+        return dict(image_path=str(out), image_hash=hashlib.sha256(whole).hexdigest(), width=900, height=300)
+
+    report = asyncio.run(build_report(task_id=tid, store=store, workspace=settings.assistant_workspace,
+        model_policy=dict(model="approved-lead", temperature=0), max_sections=2, call=Model(), check=lambda: None,
+        figure_check=look, figure_recrop=recrop))
+    checks = report.coverage["figure_checks"][asset["id"]]
+    if recrop_works:
+        assert looked == [b"left half of the pipeline", whole] and checks["recropped"] is True
+        assert report.retained_asset_ids == {asset["id"]}
+        assert Path(store.assets(tid)[0]["retained_path"]).read_bytes() == whole
+        assert store.assets(tid)[0]["metadata"]["width"] == 900
+    else:
+        assert checks["complete"] is False and not report.retained_asset_ids
+        assert not any(r.get("reason") == "cited_image_unavailable" for r in report.rejected)
+
+
+def test_figure_region_finds_a_two_column_figure_from_its_page(tmp_path):
+    """A full-width figure with a short centred caption on a two-column page: both halves, no body text."""
+    import pymupdf
+
+    from app.services.research_figure_crop import figure_region, recrop_result
+
+    document = pymupdf.open()
+    page = document.new_page(width=612, height=792)
+    body = "This paragraph is body text of the paper and runs over several lines in the left column. " * 3
+    page.insert_textbox(pymupdf.Rect(50, 60, 300, 160), body, fontsize=9)
+    page.insert_textbox(pymupdf.Rect(312, 60, 562, 160), body, fontsize=9)
+    page.draw_rect(pymupdf.Rect(60, 180, 290, 330), color=(0, 0, 1))       # transmitter half
+    page.draw_rect(pymupdf.Rect(320, 180, 550, 330), color=(1, 0.6, 0))    # receiver half
+    page.draw_line(pymupdf.Point(290, 255), pymupdf.Point(320, 255))       # the link across the gap
+    page.insert_text(pymupdf.Point(150, 260), "Encoder", fontsize=9)
+    page.insert_text(pymupdf.Point(230, 352), "Fig. 1. The proposed system.", fontsize=9)
+    page.insert_textbox(pymupdf.Rect(50, 380, 300, 480), body, fontsize=9)
+    pdf = tmp_path / "paper.pdf"
+    document.save(pdf)
+    with pymupdf.open(pdf) as reopened:
+        x0, y0, x1, y1 = figure_region(reopened[0], "Fig. 1. The proposed system.")
+    assert x0 < 62 and x1 > 548                 # both halves
+    assert y0 > 160 and y1 < 345                # not the body text above, not the caption below
+    found = recrop_result(pdf, 1, "Fig. 1. The proposed system.", tmp_path / "fig.png")
+    assert found and found["width"] > found["height"] and len(found["image_hash"]) == 64
+    assert recrop_result(pdf, 1, "Fig. 9. Not on this page.", tmp_path / "none.png") is None

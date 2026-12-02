@@ -64,9 +64,12 @@ async def checked_figure(checkpoint, figure_check, asset):
 
 
 async def build_report(*, task_id, store, workspace, model_policy, max_sections, call, check, allowance=None, reserve_calls=None, publish=None,
-                       typst_binary="typst", pdf_timeout_seconds=20, deadline=None, figure_check=None):
+                       typst_binary="typst", pdf_timeout_seconds=20, deadline=None, figure_check=None,
+                       figure_recrop=None):
     """``figure_check(path, caption)`` -> {complete, reason}: a vision look at each paper figure before it is
-    shown, so a crop that cut the figure off is left out. Optional; without it figures are shown unchecked."""
+    shown. ``figure_recrop(asset)`` -> {image_path, image_hash, width, height} or None: the whole figure
+    re-cropped from its PDF page. A cut-off figure is re-cropped and checked again; it is left out only when
+    that fails too. Both optional; without a check figures are shown unchecked."""
     check()
     run = store.get(task_id)
     cards = store.cards(task_id)
@@ -120,6 +123,15 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
         if figure_check is not None and checked < FIGURE_CHECKS:
             checked += 1
             verdict = await checked_figure(checkpoint, figure_check, asset)
+            if verdict.get("complete") is False and figure_recrop is not None:
+                # The parser cut it off: rebuild the whole figure from its page, then look again.
+                recropped = await figure_recrop(asset)
+                if recropped is not None:
+                    again = await checked_figure(checkpoint, figure_check, {**asset, **recropped})
+                    if again.get("complete") is True:
+                        asset = store.replace_asset_image(task_id, asset["id"], recropped["image_path"],
+                                                          width=recropped.get("width"), height=recropped.get("height"))
+                        verdict = {**again, "recropped": True}
             result.coverage.setdefault("figure_checks", {})[asset["id"]] = verdict
             if verdict.get("complete") is False:
                 wanted.discard(asset["id"])     # left out on purpose, not an unavailable image

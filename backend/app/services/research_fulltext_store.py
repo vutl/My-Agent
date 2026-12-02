@@ -243,6 +243,26 @@ class FulltextStoreMixin:
                                (description, json.dumps(metadata), asset_id))
             connection.execute("UPDATE research_dispatches SET state='complete' WHERE asset_id=?", (asset_id,))
 
+    def recrop_path(self, task_id, asset_id):
+        """Where a figure re-cropped from its page is written (inside its source's scratch folder)."""
+        asset = next(a for a in self.assets(task_id) if a["id"] == asset_id)
+        folder = owned_path(self.source_folder(self.get_source(asset["source_id"])), "recrops")
+        folder.mkdir(parents=True, exist_ok=True)
+        return owned_path(folder, asset_id + ".png")
+
+    def replace_asset_image(self, task_id, asset_id, path, *, width=None, height=None):
+        """Use a re-cropped picture for this figure (same caption and page, the whole figure)."""
+        asset = next(a for a in self.assets(task_id) if a["id"] == asset_id)
+        folder = self.source_folder(self.get_source(asset["source_id"]))
+        path = owned_path(folder, *Path(path).relative_to(folder).parts)
+        metadata = {**asset["metadata"], "recropped": True, "parser_image_hash": asset.get("image_hash")}
+        if width and height:
+            metadata.update(width=width, height=height)
+        with connect(self.db_path) as connection:
+            connection.execute("UPDATE research_assets SET image_path=?,image_hash=?,metadata_json=? WHERE id=?",
+                               (str(path), hashlib.sha256(path.read_bytes()).hexdigest(), json.dumps(metadata), asset_id))
+        return next(a for a in self.assets(task_id) if a["id"] == asset_id)
+
     def promote_asset(self, task_id, asset_id):
         """Journal destination before the atomic copy; replay either side of a crash."""
         asset = next(a for a in self.assets(task_id) if a["id"] == asset_id)

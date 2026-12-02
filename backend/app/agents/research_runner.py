@@ -41,6 +41,23 @@ NUMERIC_EXPRESSION = r"[+−-]?(?:\d+(?:[.,\u202f\u00a0]\d+)*|[.,]\d+)(?:[eE][+�
 NUMBER = re.compile(r"(?<![\w.,+−-])" + NUMERIC_EXPRESSION + r"(?!\w|[.,]\d)")
 
 
+def pdf_figure_recrop(store, task_id):
+    """Re-crop a cut-off figure from its source PDF (kept in the run's scratch until cleanup)."""
+    from app.services.research_figure_crop import recrop_result
+
+    async def recrop(asset):
+        source = store.get_source(asset["source_id"])
+        pdf = owned_path(store.source_folder(source), "download.pdf")
+        if not pdf.is_file() or not asset.get("page"):
+            return None
+        out = store.recrop_path(task_id, asset["id"])
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(recrop_result, pdf, asset["page"], asset.get("caption"), out), 60)
+        except Exception:
+            return None
+    return recrop
+
+
 def vision_figure_check(settings):
     """The report's look at each chosen paper figure (left out when the crop cut it off); None without vision."""
     if settings.vision_provider != "openai_compatible":
@@ -1438,7 +1455,8 @@ class _Runner:
                     allowance=allowance, reserve_calls=self.reserve_report_calls, publish=publish,
                     typst_binary=self.settings.research_typst_binary,
                     pdf_timeout_seconds=self.settings.research_pdf_timeout_seconds,
-                    deadline=min(self.report_deadline, self.deadline - 30), figure_check=figure_check)
+                    deadline=min(self.report_deadline, self.deadline - 30), figure_check=figure_check,
+                    figure_recrop=pdf_figure_recrop(self.store, self.task_id))
             finally:
                 self.require_owner(done=self.report_saved)
             if self.report_saved:
