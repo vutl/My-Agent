@@ -871,7 +871,7 @@ def test_eighty_percent_stores_expansions_without_another_round(env):
     tid = start(env, auto_approve=True)
     env.store.replace_subquestions(tid, QUESTIONS)
     env.store.update(tid, stage="research", depth="standard", budget=DEPTHS["standard"], brief=dict(objective="Goal"))
-    env.store.add_usage(tid, pages=26)
+    env.store.add_usage(tid, pages=int(DEPTHS["standard"]["pages"] * 0.8) - 4)   # past 80% once this round reads
     env.client.overrides["reflect"] = dict(answered=False, new_queries=[])
     env.client.overrides["coverage"] = dict(expansions=[dict(text="A related future direction")], conflicts=[])
     asyncio.run(collect(env, tid))
