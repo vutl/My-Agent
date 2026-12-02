@@ -3,12 +3,13 @@ import { headings, openReport } from "./ReportPanel";
 
 export const REPORT_MESSAGE_PREFIX = "task-report:";
 
-// Every finished background task saves its answer as "task-report:<task id>"; only a
-// research report opens with its title and the verification status line.
-const REPORT_HEAD = /^#\s+.+\n+(Trạng thái kiểm chứng|Verification status):\s*\S+/;
+// Every finished background task saves its answer as "task-report:<task id>"; only a research
+// report opens with its title and links its evidence appendix.
+const REPORT_TITLE = /^#\s+\S/;
+const EVIDENCE_LINK = /^\[(Phụ lục bằng chứng|Evidence appendix)\]\(evidence\.md\)$/m;
 
 export function isResearchReport(messageId: string, content: string): boolean {
-  return messageId.startsWith(REPORT_MESSAGE_PREFIX) && REPORT_HEAD.test(content);
+  return messageId.startsWith(REPORT_MESSAGE_PREFIX) && REPORT_TITLE.test(content) && EVIDENCE_LINK.test(content);
 }
 
 /** The chat shows a finished research report as a card; the report opens in the side panel. */

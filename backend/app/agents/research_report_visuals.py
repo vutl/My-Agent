@@ -301,7 +301,15 @@ def diagram_svg(diagram, font="Libertinus Serif"):
 
     for index, e in enumerate(diagram["edges"]):
         (sx, sy), (tx, ty) = position[e["source"]], position[e["target"]]
-        if ty > sy:
+        side = 0                              # -1 / +1: the label sits outside a curve on that side
+        if ty > sy and layer[e["target"]] - layer[e["source"]] > 1:
+            # Skips a layer: around the left side, so it never crosses the boxes in between.
+            bulge = 34 + 12 * (index % 3)
+            x1, y1, x2, y2 = sx, sy + box_h / 2, tx, ty + box_h / 2
+            path = f"M{x1:.1f},{y1:.1f} C{x1 - bulge:.1f},{y1:.1f} {x2 - bulge:.1f},{y2:.1f} {x2:.1f},{y2:.1f}"
+            lx, ly, side = min(x1, x2) - bulge * 0.75, (y1 + y2) / 2, -1
+            grow(min(x1, x2) - bulge - 4, min(y1, y2), max(x1, x2), max(y1, y2))
+        elif ty > sy:
             x1, y1, x2, y2 = sx + box_w / 2, sy + box_h, tx + box_w / 2, ty
             path, lx, ly = f"M{x1:.1f},{y1:.1f} L{x2:.1f},{y2:.1f}", (x1 + x2) / 2, (y1 + y2) / 2
         elif ty < sy:
@@ -309,7 +317,7 @@ def diagram_svg(diagram, font="Libertinus Serif"):
             bulge = 34 + 12 * (index % 3)
             x1, y1, x2, y2 = sx + box_w, sy + box_h / 2, tx + box_w, ty + box_h / 2
             path = f"M{x1:.1f},{y1:.1f} C{x1 + bulge:.1f},{y1:.1f} {x2 + bulge:.1f},{y2:.1f} {x2:.1f},{y2:.1f}"
-            lx, ly = max(x1, x2) + bulge * 0.75, (y1 + y2) / 2
+            lx, ly, side = max(x1, x2) + bulge * 0.75, (y1 + y2) / 2, 1
             grow(x1, min(y1, y2), max(x1, x2) + bulge, max(y1, y2))
         else:
             x1, y1 = (sx + box_w, sy + box_h / 2) if tx > sx else (sx, sy + box_h / 2)
@@ -320,6 +328,7 @@ def diagram_svg(diagram, font="Libertinus Serif"):
             lines = _wrap(e["label"], 18)[:2]
             width = max(len(line) for line in lines) * 5.4 + 8
             height = len(lines) * 12 + 4
+            lx += side * (width / 2 + 2)
             left, top = lx - width / 2, ly - height / 2
             grow(left, top, left + width, top + height)
             labels.append(f'<rect x="{left:.1f}" y="{top:.1f}" width="{width:.1f}" height="{height:.1f}" rx="3" fill="#ffffff" fill-opacity="0.92"/>')

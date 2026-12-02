@@ -23,7 +23,10 @@ def example():
 
 def test_render_keeps_kinds_coverage_and_bidirectional_audit(example):
     report, evidence, used = render(**example)
-    assert "**Interpretation:**" in report and "**Proposal:**" in report
+    # Kinds are review metadata now: the prose carries no "Interpretation:" / "Proposal:" labels.
+    assert "A cautiously supported interpretation." in report and "An experiment to consider." in report
+    assert "**Interpretation:**" not in report and "**Proposal:**" not in report
+    assert report.index("## Key conclusions") < report.index("Practical trade-offs") < report.index("Verification status")
     assert "(accessed 2026-11-14; abstract only)" in report and "budget" in report and "not a complete answer" in report
     assert "report.md#claim-1" in evidence and "report.md#claim-2" in evidence
     assert "Native passage." in evidence and "native\\_caption" in evidence and "contradicts" in evidence
@@ -136,8 +139,8 @@ def test_library_url_cannot_expose_a_temporary_file(example):
     assert "URL unavailable" in report + evidence
 
 
-@pytest.mark.parametrize("language,label", [("en", "Visual inference (model-generated description)"),
-                                           ("vi", "Suy luận từ hình ảnh (mô tả do mô hình tạo)")])
+@pytest.mark.parametrize("language,label", [("en", "based on a model-generated figure description"),
+                                           ("vi", "dựa trên mô tả hình do mô hình tạo")])
 def test_generated_qualitative_claim_keeps_visible_provenance(example, language, label):
     example["run"]["language"] = language
     example["cards"][0]["provenance"] = [dict(origin="vision", page=2)]

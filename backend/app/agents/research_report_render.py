@@ -11,22 +11,22 @@ from app.agents.research_synthesis import inventory, valid_extract
 
 
 WORDS = {
-    "en": dict(summary="Brief answer and conclusion", sources="Cited sources", evidence="Evidence appendix",
+    "en": dict(summary="Key conclusions", sources="Cited sources", evidence="Evidence appendix",
         limitations="Coverage and verification limits", status="Verification status", stop="Collection stopped because",
         partial="Some claims or sections could not be fully verified; this is not a complete answer.",
         finding="Finding", figure="Retained cited figure",
         no_answer="The retained evidence is insufficient for a verified synthesis.", inference="Interpretation",
-        visual="Visual inference (model-generated description)", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
+        visual="based on a model-generated figure description", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
         accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions",
         read_full="full text", read_abstract="abstract only", read_excerpt="excerpt", read_partial="partial text",
         read_unknown="coverage unknown", pages="pages", figure_n="Figure", figure_source="Source", page="p.",
         chart_note="drawn by Aya from the reviewed table above", diagram_note="diagram drawn by Aya from the cited sources"),
-    "vi": dict(summary="Trả lời ngắn và kết luận", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
+    "vi": dict(summary="Kết luận chính", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
         partial="Một số nhận định hoặc mục chưa được kiểm chứng đầy đủ; đây chưa phải câu trả lời hoàn chỉnh.",
         finding="Kết quả", figure="Hình được trích dẫn đã giữ lại",
         no_answer="Bằng chứng đã giữ lại chưa đủ để tổng hợp câu trả lời được kiểm chứng.", inference="Diễn giải",
-        visual="Suy luận từ hình ảnh (mô tả do mô hình tạo)", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
+        visual="dựa trên mô tả hình do mô hình tạo", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
         accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu",
         read_full="toàn văn", read_abstract="chỉ tóm tắt", read_excerpt="trích đoạn", read_partial="một phần",
         read_unknown="chưa rõ phạm vi đọc", pages="trang", figure_n="Hình", figure_source="Nguồn", page="tr.",
@@ -226,14 +226,16 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
             events.append(dict(type="diagram", diagram=diagram, claim=claim_index, refs=citations(item["card_ids"]),
                                title=f"{words['figure_n']} {figure_number}. {diagram['title']}", note=words["diagram_note"]))
             return
-        prefix = words[item["kind"]] + ": "
-        if generated(item["card_ids"]):
-            prefix = words["visual"] + ": " + prefix
-        events.append(dict(type="claim", text=item["text"], prefix=prefix,
+        if item.get("style") == "subheading":
+            claim_index -= 1                 # a framing, not a claim
+            heading(3, item["text"])
+            return
+        # The kind (finding / inference / proposal) is review metadata; the prose itself says whose judgement it is.
+        events.append(dict(type="claim", text=item["text"], style=item.get("style") or "paragraph",
+                           items=item.get("items") or [], note=words["visual"] if generated(item["card_ids"]) else "",
                            refs=citations(item["card_ids"]), claim=claim_index))
 
     heading(1, run["question"])
-    paragraph(f"{words['status']}: {result.status}.")
     if result.status == "interim":
         paragraph("Báo cáo tạm thời — tổng hợp và kiểm chứng chưa hoàn tất." if words is WORDS["vi"] else
                   "Interim report — synthesis and support review are incomplete.")
@@ -305,6 +307,7 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
                          ", ".join(f"[{label}]" + (f" {words['page']} {pages[0][0]}" if pages else "")
                                    for label, _target, pages in refs)))
     heading(2, words["limitations"])
+    paragraph(f"{words['status']}: {result.status}.")
     paragraph(f"{words['stop']}: {run.get('stop_reason') or 'unknown'}.")
     if result.status != "interim":
         paragraph("Kiểm tra hỗ trợ từ bằng chứng đã lưu; không phải bảo đảm đầy đủ hay điểm đánh giá chất lượng độc lập."
@@ -337,14 +340,11 @@ def render(*, run, result, cards, sources, subquestions=(), images=None, figures
         figures=figures)
     lines = []
 
-    def pages(entries):
-        # "[W1](#source-..) tr. [4](https://...pdf#page=4), [7](...)": the label opens the reference,
-        # each page opens the paper at that page.
-        links = ", ".join(f"[{page}](<{url}>)" for page, url in entries)
-        return f" {words['page']} {links}" if links else ""
-
     def refs(item):
-        return " ".join(f"[{label}](#{target})" + pages(entries) for label, target, entries in item["refs"])
+        # "[W4 tr. 3](<…pdf#page=3>)" opens the paper at the cited page; "[W4](#source-…)" (no page)
+        # opens the reference entry. Other pages stay in the evidence appendix.
+        return " ".join(f"[{label} {words['page']} {entries[0][0]}](<{entries[0][1]}>)" if entries
+                        else f"[{label}](#{target})" for label, target, entries in item["refs"])
     for event in events:
         kind = event["type"]
         lines.append("")
@@ -353,8 +353,15 @@ def render(*, run, result, cards, sources, subquestions=(), images=None, figures
         elif kind == "paragraph":
             lines.append(escape(event["text"]))
         elif kind == "claim":
-            lines += [f'<a id="claim-{event["claim"]}"></a>',
-                      "**" + escape(event["prefix"].rstrip()) + "** " + math_markdown(event["text"]) + " " + refs(event)]
+            note = f" *({escape(event['note'])})*" if event["note"] else ""
+            lines.append(f'<a id="claim-{event["claim"]}"></a>')
+            if event["style"] == "bullets":
+                lines += ["- " + math_markdown(entry).replace("\n", " ") for entry in event["items"]]
+                lines[-1] += " " + refs(event) + note
+            elif event["style"] == "quote":
+                lines.append("> " + math_markdown(event["text"]).replace("\n", " ") + " " + refs(event) + note)
+            else:
+                lines.append(math_markdown(event["text"]) + " " + refs(event) + note)
         elif kind == "figure":
             lines += [f'![{escape(event["title"])}]({event["path"]})', "",
                       "*" + escape(event["title"]) + "* — " + words["figure_source"] + ": " + refs(event)]
@@ -447,14 +454,15 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None, f
              '#show table.cell: set text(lang: "en")',
              '#set table(stroke: 0.4pt + luma(205), inset: 5pt, fill: (x, y) => if y == 0 { luma(236) })',
              '#show table.cell.where(y: 0): strong']
-    def pages(entries):
-        links = ", ".join('#link(' + typst_string(url) + ')[' + typst_text(str(page)) + ']'
-                          for page, url in entries if safe_source_url(url.split("#")[0]))
-        return (" " + typst_text(words["page"]) + " " + links) if links else ""
-
     def refs(item):
-        return " ".join('#link(label(' + typst_string(target) + '))[' + typst_text("[" + label + "]") + ']'
-                        + pages(entries) for label, target, entries in item["refs"])
+        parts = []
+        for label, target, entries in item["refs"]:
+            page = next(((n, url) for n, url in entries if safe_source_url(url.split("#")[0])), None)
+            if page:
+                parts.append('#link(' + typst_string(page[1]) + ')[' + typst_text(f"[{label} {words['page']} {page[0]}]") + ']')
+            else:
+                parts.append('#link(label(' + typst_string(target) + '))[' + typst_text("[" + label + "]") + ']')
+        return '#text(size: 0.85em, fill: rgb("#2f5d9a"))[' + " ".join(parts) + ']' if parts else ""
     for event in events:
         kind = event["type"]
         lines.append("")
@@ -463,7 +471,16 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None, f
         elif kind == "paragraph":
             lines.append(typst_text(event["text"]))
         elif kind == "claim":
-            lines.append('#strong[' + typst_text(event["prefix"]) + '] ' + typst_text(event["text"], math=True) + ' ' + refs(event))
+            note = (' #emph[' + typst_text("(" + event["note"] + ")") + ']') if event["note"] else ""
+            if event["style"] == "bullets":
+                items = ['[' + typst_text(entry, math=True) + ']' for entry in event["items"]]
+                items[-1] = items[-1][:-1] + ' ' + refs(event) + note + ']'
+                lines.append('#list(' + ", ".join(items) + ')')
+            elif event["style"] == "quote":
+                lines.append('#block(inset: (left: 10pt, y: 3pt), stroke: (left: 2pt + rgb("#7d9cc7")))[#emph['
+                             + typst_text(event["text"], math=True) + '] ' + refs(event) + note + ']')
+            else:
+                lines.append(typst_text(event["text"], math=True) + ' ' + refs(event) + note)
         elif kind == "figure":
             # Measure the caption at the figure width and reserve its gap plus
             # flow spacing. Contain fits the entire image in both dimensions.

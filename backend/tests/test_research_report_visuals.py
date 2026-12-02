@@ -177,3 +177,15 @@ def test_visuals_step_chooses_which_paper_figures_are_shown():
     offered = {f["id"]: f for f in seen["figures"]}
     assert set(offered) <= {"fig-a", "fig-b"} and offered["fig-a"]["source"] == "Pump manual"
     assert result.coverage["figures_selected"] == ["fig-a"]
+
+
+def test_layer_skipping_edges_go_around_the_boxes_between():
+    diagram = parse_diagram({"title": "SDN", "nodes": [{"id": "S", "label": "UAV source"}, {"id": "R", "label": "Relay"},
+                                                        {"id": "C", "label": "SDN controller"}],
+                             "edges": [{"from": "C", "to": "S", "label": "control"}, {"from": "S", "to": "R"},
+                                       {"from": "C", "to": "R", "label": "control"}]})
+    svg = diagram_svg(diagram)
+    curves = [line for line in svg.splitlines() if "<path d=\"M" in line and " C" in line]
+    assert len(curves) == 1                       # controller → relay skips a layer: curved, not straight
+    view = [float(v) for v in svg.split('viewBox="')[1].split('"')[0].split()]
+    assert view[0] < -40                          # the canvas grew to the left for the curve and its label

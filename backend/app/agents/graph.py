@@ -917,6 +917,7 @@ def _general_chat_prompt(
         "- Do not reinterpret the question as a technical-document question unless the user explicitly asks about documents/files/sources/tools.\n"
         "- If you know the answer, answer normally. If you do not know, say so briefly.\n"
         "- For casual phrasing, match the user's vibe without becoming fake-friendly.\n\n"
+        f"{ANSWER_STYLE}\n\n"
         f"{VISUALS_GUIDE}\n\n"
         "Now answer the latest user message only."
     )
@@ -1076,6 +1077,18 @@ def _rag_answer_voice(answer_language: str) -> str:
     )
 
 
+# How a good answer reads (lead with the answer, structure, reasons), in Aya's voice.
+ANSWER_STYLE = (
+    "Presentation:\n"
+    "- Lead with the direct answer or your position in one or two sentences, then the why.\n"
+    "- Longer answers: short sections with descriptive headings (a question or a claim, never 'Overview'/'Kết luận' "
+    "boilerplate), short paragraphs, bullets for parallel points, a table for comparisons, a visual when it explains "
+    "better (see Visuals). Bold only the few terms a reader must not miss.\n"
+    "- Explain mechanisms and give a concrete example; say what is commonly misunderstood; give your own view with "
+    "reasons when asked to judge, and say plainly what is uncertain, once.\n"
+    "- No filler, no restating the question, no labels like 'Kết quả:'/'Diễn giải:'."
+)
+
 # The app draws these fenced blocks (apps/desktop/src/components/chat/visuals).
 # Icons the app defines for ```svg blocks (visuals/icons.ts; a test keeps both lists equal).
 SVG_ICONS = ("drone", "person", "people", "building", "house", "door", "car", "tower", "satellite", "cloud", "server",
@@ -1105,6 +1118,7 @@ def _formatting_requirements(answer_intent: str) -> str:
         "Formatting requirements:",
         "- Tables: use proper GitHub-flavored markdown with a header row and |---|---| separator. One table block, no broken rows.",
         "- Pipelines/architecture: a ```mermaid flowchart (see Visuals). No broken fences or stray backticks.",
+        ANSWER_STYLE,
         VISUALS_GUIDE,
     ]
     if answer_intent in {"infer_structure", "compare"}:

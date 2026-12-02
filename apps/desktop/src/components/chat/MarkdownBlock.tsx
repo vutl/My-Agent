@@ -201,7 +201,10 @@ function parseBlocks(content: string, options: { isStreaming?: boolean } = {}): 
       if (!current.trim()) {
         break;
       }
+      // The first line always belongs to this paragraph: a line that only looks like the start of
+      // another block (e.g. "$$x$$ [W1]…", an unclosed formula) must not stall the parser.
       if (
+        paragraphLines.length > 0 && (
         current.startsWith("```") ||
         /^(\$\$|\\\[)/.test(current.trim()) ||
         /^(#{1,4})\s+/.test(current) ||
@@ -211,7 +214,7 @@ function parseBlocks(content: string, options: { isStreaming?: boolean } = {}): 
         (current === "<table>" && parseReportTable(lines, index) !== null) ||
         isTableStart(lines, index) ||
         /^\s*(-|\*)\s+/.test(current) ||
-        /^\s*\d+\.\s+/.test(current)
+        /^\s*\d+\.\s+/.test(current))
       ) {
         break;
       }
@@ -579,9 +582,9 @@ function renderLink(label: string, href: string, key: number, context: RenderCon
       ? <img key={key} className="markdown-inline-image" alt={label} src={href} />
       : <Fragment key={key}>{label}</Fragment>;
   }
+  // Report citations ([W4](#source-…), [W4 tr. 3](<…#page=3>)) read as bracketed labels, not bare words.
+  const citation = /^[WS]\d+(?: (?:tr\.|p\.) \d+)?$/.test(label);
   if (/^#[A-Za-z][\w-]*$/.test(href)) {
-    // Report citations ([W4](#source-…)) read as labels, not as bare words.
-    const citation = /^[WS]\d+$/.test(label);
     return (
       <a key={key} href={href} onClick={scrollToAnchor} className={citation ? "markdown-cite" : undefined}>
         {citation ? `[${label}]` : label}
@@ -590,8 +593,9 @@ function renderLink(label: string, href: string, key: number, context: RenderCon
   }
   if (/^https?:\/\//i.test(href)) {
     return (
-      <a key={key} href={href} target="_blank" rel="noopener noreferrer" title={href}>
-        {label}
+      <a key={key} href={href} target="_blank" rel="noopener noreferrer" title={href}
+        className={citation ? "markdown-cite" : undefined}>
+        {citation ? `[${label}]` : label}
       </a>
     );
   }

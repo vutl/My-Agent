@@ -244,8 +244,11 @@ def test_checkpoint_survives_restart_and_binds_policy(tmp_path):
 
 def test_prompts_require_conditions_and_do_not_impose_academic_template():
     assert "dataset/split" in INSTRUCTIONS["report_verify"] and "OWNER" in INSTRUCTIONS["report_verify"]
-    assert "not a generic academic template" in INSTRUCTIONS["report_outline"]
+    assert "never generic labels" in INSTRUCTIONS["report_outline"]
     assert "formulas explicitly stated by cited sources" in INSTRUCTIONS["report_section"]
+    # The voice of a briefing, not a findings list: no visible kind labels, no talk about the evidence plumbing.
+    for role in ("report_section", "report_overview"):
+        assert "Never begin a block with a label" in INSTRUCTIONS[role] and "'cards'" in INSTRUCTIONS[role]
 
 
 def extraction_result(model=None, cards=None):
@@ -478,3 +481,24 @@ def test_independent_cell_checks_preserve_total_review_item_limit():
     items, tables, rejected = draft_items(draft, inventory(CARDS))
     assert not items and not tables[0]["rows"]
     assert rejected[0]["reason"] == "Claim exceeds bounded text length"
+
+
+def test_block_styles_subheadings_and_bullets():
+    cards = inventory(CARDS)
+    draft = {"blocks": [
+        {"style": "subheading", "text": "Why the conditions matter"},
+        {"style": "bullets", "items": ["Pump A used 42 watts in cold weather.", "Pump B used 42 watts in warm weather."],
+         "kind": "finding", "card_ids": ["a", "b"]},
+        {"style": "subheading", "text": "A dangling heading with 12 numbers"},
+        {"style": "quote", "text": "Equal watts under different weather are not a tie.", "kind": "inference", "card_ids": ["a", "b"]},
+        {"style": "table", "text": "x", "kind": "finding", "card_ids": ["a"]},
+        {"style": "bullets", "items": ["only one"], "kind": "finding", "card_ids": ["a"]},
+    ], "tables": []}
+    items, _, rejected = draft_items(draft, cards)
+    assert [(i["id"], i["style"]) for i in items] == [("h0", "subheading"), ("p1", "bullets"), ("p3", "quote")]
+    assert items[1]["items"][1].startswith("Pump B") and "Pump A" in items[1]["text"]
+    assert {r["id"] for r in rejected} == {"p2", "p4", "p5"}
+    # A bullet with a number absent from its quotes rejects the whole bullets block.
+    _, _, rejected = draft_items({"blocks": [{"style": "bullets", "items": ["Pump A used 99 watts.", "Pump B too."],
+                                              "kind": "finding", "card_ids": ["a"]}]}, cards)
+    assert rejected and "Number absent" in rejected[0]["reason"]

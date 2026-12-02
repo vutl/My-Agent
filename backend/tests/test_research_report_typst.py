@@ -178,7 +178,7 @@ def test_figures_carry_the_papers_caption_and_a_link_to_its_page(report_input):
     typ = render_typst(**report_input)
     page_link = "https://arxiv.org/pdf/2309.16713#page=4"
     assert "*Hình 1. Fig. 3: Double-agent policy generation model.*" in md and "continuous action" not in md
-    assert f"tr. [4](<{page_link}>)" in md                      # the figure and claim citations open page 4
+    assert f"[W1 tr. 4](<{page_link}>)" in md                  # the figure and claim citations open page 4
     assert md.count(page_link) >= 2
     assert "Fig. 3: Double-agent policy generation model." in typ and f'#link("{page_link}")' in typ
 
