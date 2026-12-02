@@ -506,28 +506,40 @@ async def synthesize(*, question, language, cards, sources, max_sections, call, 
         outline = await request("report_outline", outline_data,
             '{"sections":[{"title":"topic label","subq_id":"question id or null for comparison","card_ids":["existing id"]}]}')
         sections = outline.get("sections") if isinstance(outline, dict) else None
-        if not isinstance(sections, list) or not 1 <= len(sections) <= max_sections:
-            raise SynthesisContractError("Invalid report outline")
-        parsed = []
-        for section in sections:
+        identities = {q["id"] for q in questions}
+        parsed, repairs = [], 0
+        # One slip in a long outline (a mistyped card id, an unknown question id, an extra section) must not
+        # sink the whole report: repair what can be repaired, and fall back to one section per question.
+        for section in (sections if isinstance(sections, list) else [])[:max_sections]:
             if not isinstance(section, dict):
-                raise SynthesisContractError("Malformed outline section")
-            if section.get("subq_id") is not None and not isinstance(section["subq_id"], str):
-                raise SynthesisContractError("Invalid subquestion identity")
-            parsed.append(dict(title=plain(section.get("title"), limit=180),
-                               subq_id=section.get("subq_id"), card_ids=_refs(section.get("card_ids"), cards)))
+                repairs += 1
+                continue
+            subq_id = section.get("subq_id")
+            if subq_id is not None and (not isinstance(subq_id, str) or (questions and subq_id not in identities)):
+                subq_id, repairs = None, repairs + 1
+            raw = section.get("card_ids") if isinstance(section.get("card_ids"), list) else []
+            card_ids = list(dict.fromkeys(x for x in raw if isinstance(x, str) and x in cards))
+            repairs += len(raw) != len(card_ids)
+            try:
+                title = plain(section.get("title"), limit=180)
+            except SynthesisContractError:
+                title, repairs = None, repairs + 1
+            if subq_id is None and (not card_ids or not title):
+                continue                     # a comparison section needs its own evidence and a title
+            parsed.append(dict(title=title, subq_id=subq_id, card_ids=card_ids))
+        if repairs:
+            coverage["outline_repairs"] = repairs
         if questions:
-            identities = {q["id"] for q in questions}
-            if any(s["subq_id"] is not None and s["subq_id"] not in identities for s in parsed):
-                raise SynthesisContractError("Unknown subquestion identity")
             # Never let a short outline silently discard the tail of the questions.
             outline = []
             for default in scaffold:
-                match = next((s for s in parsed if s["subq_id"] == default["subq_id"]), None)
+                match = next((s for s in parsed if s["subq_id"] == default["subq_id"] and s["title"]), None)
                 outline.append({**default, "title": match["title"] if match else default["title"]})
             outline += [s for s in parsed if s["subq_id"] is None][:comparisons]
-        else:
+        elif parsed:
             outline = parsed
+        else:
+            raise SynthesisContractError("Invalid report outline")
     else:
         outline = scaffold or ([] if questions else [dict(title=question[:180], subq_id=None, card_ids=list(cards))])
     for index, section in enumerate(outline):

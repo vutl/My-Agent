@@ -126,7 +126,9 @@ def test_null_completed_response_is_cached_not_repeated(env, null_role):
     first = invoke(env, nullable)
     previous = list(calls)
     second = invoke(env, nullable)
-    assert first.status == second.status == ("partial" if null_role == "report_overview" else "interim") and calls == previous
+    # A null outline falls back to one section per research question; other null steps leave gaps.
+    expected = {"report_overview": "partial", "report_outline": "verified"}.get(null_role, "interim")
+    assert first.status == second.status == expected and calls == previous
 
 
 def test_malformed_model_output_is_visible_partial_not_a_fallback(env):
@@ -135,7 +137,9 @@ def test_malformed_model_output_is_visible_partial_not_a_fallback(env):
         calls.append(role)
         return dict(sections=[dict(title="Invented evidence", card_ids=["invented"])])
     report = invoke(env, bad)
-    assert report.status == "interim" and calls == ["report_outline"]
+    # The outline is repaired (the section citing an invented card is dropped), the writers return
+    # nothing usable, so the report is visibly incomplete; nothing invented reaches it.
+    assert report.status in {"partial", "interim"} and calls[0] == "report_outline" and len(calls) > 1
     assert "Invented evidence" not in report.text
 
 
@@ -168,20 +172,23 @@ def test_malformed_json_replays_as_controlled_partial(env, bad_role, bad_value):
     assert invoke(env, malformed).status == "interim" and calls == completed
 
 
-@pytest.mark.parametrize("identity", [["question"], {"id": "question"}])
-def test_invalid_outline_question_shape_delivers_interim_on_replay(env, identity):
-    calls = []
+@pytest.mark.parametrize("identity", [["question"], {"id": "question"}, "no-such-question"])
+def test_invalid_outline_question_is_repaired_not_fatal(env, identity):
+    # Validation run 84bad74a: one unknown card id among 120 in the outline turned a 66-source
+    # report into an interim list of quotes.
+    calls, model = [], Model()
     async def malformed(role, data, schema):
         calls.append(role)
-        assert role == "report_outline"
-        return dict(sections=[dict(title="Power requirements", subq_id=identity,
-                                   card_ids=[data["evidence"][0]["id"]])])
+        if role == "report_outline":
+            return dict(sections=[dict(title="Power requirements", subq_id=identity,
+                                       card_ids=[data["evidence"][0]["id"], "mistyped-card-id"])])
+        return await model(role, data, schema)
     first = invoke(env, malformed)
-    assert first.status == "interim" and first.reason == "contract_failure"
-    assert "Interim report" in first.text and "synthesis and support review are incomplete" in first.text
+    assert first.status == "verified" and first.coverage["outline_repairs"] >= 1
+    assert "Interim report" not in first.text and "Pump A used 42 watts in cold weather." in first.text
+    previous = list(calls)
     second = invoke(env, malformed)
-    assert second.text == first.text and second.files == first.files
-    assert calls == ["report_outline"]
+    assert second.text == first.text and second.files == first.files and calls == previous
 
 
 def test_interim_uses_canonical_cards_and_merged_question_associations(env):
