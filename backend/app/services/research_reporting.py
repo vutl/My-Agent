@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import threading
 import inspect
+from pathlib import Path
 
 from app.agents.research_report_render import RENDER_POLICY, render, render_typst, safe_source_url
 from app.agents.research_synthesis import (
@@ -44,8 +45,28 @@ class ResearchReport:
                     verification=dict(policy_version=self.policy_version, rejected=self.rejected, coverage=self.coverage))
 
 
+FIGURE_CHECKS = 6
+
+
+async def checked_figure(checkpoint, figure_check, asset):
+    """The vision verdict on one figure, cached by image and caption (a rebuild does not ask again)."""
+    key = fingerprint(["figure_complete_v1", asset.get("image_hash"), asset.get("caption")])
+    found, verdict = checkpoint.lookup(key)
+    if found:
+        return verdict
+    try:
+        verdict = await figure_check(Path(asset["image_path"]), asset.get("caption"))
+    except Exception as exc:      # vision unavailable: show the figure unchecked, as before
+        return {"complete": None, "reason": f"check unavailable: {type(exc).__name__}"}
+    verdict = {"complete": bool(verdict.get("complete")), "reason": str(verdict.get("reason") or "")[:300]}
+    checkpoint.put(key, verdict)
+    return verdict
+
+
 async def build_report(*, task_id, store, workspace, model_policy, max_sections, call, check, allowance=None, reserve_calls=None, publish=None,
-                       typst_binary="typst", pdf_timeout_seconds=20, deadline=None):
+                       typst_binary="typst", pdf_timeout_seconds=20, deadline=None, figure_check=None):
+    """``figure_check(path, caption)`` -> {complete, reason}: a vision look at each paper figure before it is
+    shown, so a crop that cut the figure off is left out. Optional; without it figures are shown unchecked."""
     check()
     run = store.get(task_id)
     cards = store.cards(task_id)
@@ -90,11 +111,19 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
         wanted &= set(result.coverage["figures_selected"])
         # Figures it placed in a section by their caption (no card quotes them) are shown when available.
         placed = set(result.coverage.get("figure_sections", {})) - wanted
+    checked = 0
     for asset in store.assets(task_id) if (wanted or placed) and hasattr(store, "assets") else []:
         if (asset["id"] not in wanted | placed or not asset.get("image_path")
                 or asset.get("metadata", {}).get("quality_status") == "rejected"):
             continue
         check()
+        if figure_check is not None and checked < FIGURE_CHECKS:
+            checked += 1
+            verdict = await checked_figure(checkpoint, figure_check, asset)
+            result.coverage.setdefault("figure_checks", {})[asset["id"]] = verdict
+            if verdict.get("complete") is False:
+                wanted.discard(asset["id"])     # left out on purpose, not an unavailable image
+                continue
         path = store.promote_asset(task_id, asset["id"])
         if path is not None:
             data = path.read_bytes()

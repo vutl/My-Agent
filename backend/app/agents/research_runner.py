@@ -41,6 +41,20 @@ NUMERIC_EXPRESSION = r"[+−-]?(?:\d+(?:[.,\u202f\u00a0]\d+)*|[.,]\d+)(?:[eE][+�
 NUMBER = re.compile(r"(?<![\w.,+−-])" + NUMERIC_EXPRESSION + r"(?!\w|[.,]\d)")
 
 
+def vision_figure_check(settings):
+    """The report's look at each chosen paper figure (left out when the crop cut it off); None without vision."""
+    if settings.vision_provider != "openai_compatible":
+        return None
+    from app.rag.vision import check_figure_complete, create_vision_summarizer
+    viewer = create_vision_summarizer(**{key: getattr(settings, key) for key in (
+        "vision_provider", "vision_model", "openai_api_base", "openai_api_key", "ollama_host",
+        "request_timeout_seconds")}, dispatch_attempts=1)
+
+    async def figure_check(path, caption):
+        return await asyncio.wait_for(asyncio.to_thread(check_figure_complete, viewer, path, caption), 120)
+    return figure_check
+
+
 class _CollectionDeadline(ResearchDeadline):
     """Collection time expired; the reserved report time is still available."""
 
@@ -1416,6 +1430,7 @@ class _Runner:
                         raise ResearchDeadline
                     raise _Halted
 
+            figure_check = vision_figure_check(self.settings)
             try:
                 report = await build_report(task_id=self.task_id, store=self.store,
                     workspace=self.settings.assistant_workspace, model_policy=allowance.model_policy,
@@ -1423,7 +1438,7 @@ class _Runner:
                     allowance=allowance, reserve_calls=self.reserve_report_calls, publish=publish,
                     typst_binary=self.settings.research_typst_binary,
                     pdf_timeout_seconds=self.settings.research_pdf_timeout_seconds,
-                    deadline=min(self.report_deadline, self.deadline - 30))
+                    deadline=min(self.report_deadline, self.deadline - 30), figure_check=figure_check)
             finally:
                 self.require_owner(done=self.report_saved)
             if self.report_saved:

@@ -325,3 +325,10 @@ def offline_report_compiler(request, monkeypatch):
         (staging / "report.pdf").write_bytes(b"%PDF offline test compiler")
         return PDFOutcome("available")
     monkeypatch.setattr(research_report_files, "compile_report", compile_stub)
+
+
+@pytest.fixture(autouse=True)
+def offline_figure_check(monkeypatch):
+    """Reports never ask the real vision model in tests."""
+    from app.agents import research_runner
+    monkeypatch.setattr(research_runner, "vision_figure_check", lambda settings: None)

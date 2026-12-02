@@ -405,3 +405,59 @@ def test_report_api_reports_not_ready_without_a_final_answer(env):
     api = TestClient(app)
     assert api.get(f"/research/{tid}/report").status_code == 404
     assert api.get("/research").json()[0]["has_report"] is False
+
+
+def test_vision_check_leaves_out_a_cut_off_figure_and_is_cached(monkeypatch, tmp_path):
+    import asyncio
+
+    from app.services import research_reporting
+
+    class Checkpoint:
+        def __init__(self):
+            self.rows = {}
+
+        def lookup(self, key):
+            return (key in self.rows, self.rows.get(key))
+
+        def put(self, key, value):
+            self.rows[key] = value
+
+    asked = []
+
+    async def look(path, caption):
+        asked.append(caption)
+        return {"complete": "pipeline" not in caption, "reason": "stage 3 and 4 cut at the right edge"}
+
+    checkpoint = Checkpoint()
+    cut = dict(id="a", image_hash="h1", image_path=str(tmp_path / "a.png"), caption="Fig. 2. The four-stage pipeline")
+    whole = dict(id="b", image_hash="h2", image_path=str(tmp_path / "b.png"), caption="Fig. 1. System model")
+    assert asyncio.run(research_reporting.checked_figure(checkpoint, look, cut))["complete"] is False
+    assert asyncio.run(research_reporting.checked_figure(checkpoint, look, whole))["complete"] is True
+    asyncio.run(research_reporting.checked_figure(checkpoint, look, cut))
+    assert len(asked) == 2                                   # the second look at the same figure is cached
+
+    async def down(path, caption):
+        raise TimeoutError
+
+    verdict = asyncio.run(research_reporting.checked_figure(Checkpoint(), down, cut))
+    assert verdict["complete"] is None                       # vision unavailable: shown unchecked, as before
+
+
+def test_figure_check_parses_the_vision_verdict(tmp_path):
+    from app.rag.vision import VisionSummaryError, check_figure_complete
+
+    class Viewer:
+        def __init__(self, text):
+            self.text, self.prompts = text, []
+
+        def ask_image(self, prompt, image_path, *, max_tokens=300):
+            self.prompts.append(prompt)
+            return self.text
+
+    viewer = Viewer('```json\n{"complete": false, "reason": "right panel truncated"}\n```')
+    assert check_figure_complete(viewer, tmp_path / "x.png", "Fig. 2. Pipeline") == {
+        "complete": False, "reason": "right panel truncated"}
+    assert "Fig. 2. Pipeline" in viewer.prompts[0]
+    import pytest
+    with pytest.raises(VisionSummaryError):
+        check_figure_complete(Viewer("looks fine to me"), tmp_path / "x.png", "Fig. 1")

@@ -312,6 +312,31 @@ class OpenAICompatibleVisionSummarizer:
         )
         return context.raw_text if context else None
 
+    def ask_image(self, prompt: str, image_path: Path, *, max_tokens: int = 300) -> str:
+        """One image and one question; the answer text (used for short checks, not descriptions)."""
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": _image_data_url(image_path), "detail": "high"}}]}],
+            "stream": False,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+        }
+        try:
+            response = _post_with_deadline(
+                f"{self.base_url}/chat/completions", json_body=payload, timeout_seconds=self.timeout_seconds,
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                attempts=getattr(self, "dispatch_attempts", _DEADLINE_ATTEMPTS),
+            )
+            data = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise VisionSummaryError(f"9router vision request failed: {type(exc).__name__}") from exc
+        if data.get("error"):
+            raise VisionSummaryError("9router vision returned an error")
+        choices = data.get("choices") or []
+        return _openai_message_text(choices[0].get("message") if choices and isinstance(choices[0], dict) else None)
+
     def summarize_image_context(
         self,
         image_path: Path,
@@ -419,6 +444,29 @@ class OpenAICompatibleVisionSummarizer:
             provider="9router",
             model=self.model,
         )
+
+
+FIGURE_COMPLETE_PROMPT = (
+    "This image was cropped automatically from a page of a research paper. Its caption reads: {caption}\n"
+    "Is the whole figure inside the image? Answer incomplete when part of it is cut off at an edge: text, "
+    "boxes, arrows, axes or panels truncated at the image border, or the caption naming stages, panels or "
+    "parts the image does not show. Answer complete when nothing is missing, even if the figure is plain. "
+    'Return only JSON: {{"complete": true|false, "reason": "one short sentence"}}'
+)
+
+
+def check_figure_complete(client, image_path: Path, caption: str | None) -> dict:
+    """{complete, reason} from the vision model, for a figure about to be shown in a report."""
+    text = client.ask_image(FIGURE_COMPLETE_PROMPT.format(caption=" ".join(str(caption or "").split())[:400]),
+                            image_path, max_tokens=200)
+    match = re.search(r"\{.*\}", text, re.S)
+    try:
+        data = json.loads(match.group(0)) if match else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data.get("complete"), bool):
+        raise VisionSummaryError("vision figure check returned no verdict")
+    return {"complete": data["complete"], "reason": str(data.get("reason") or "")[:300]}
 
 
 def _image_data_url(path: Path) -> str:
