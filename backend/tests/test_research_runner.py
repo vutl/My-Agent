@@ -744,7 +744,8 @@ def test_failed_extraction_window_keeps_later_windows(env):
         research = runner._Runner(tid, env.deps, asyncio.Queue())
         await research.extract(env.store.subquestions(tid)[0], source, {}, 1)
     asyncio.run(main())
-    assert len(attempts) == 3 and len(env.store.cards(tid)) == 1
+    # Windows are capped per depth (breadth over depth); a failed first window still leaves the next one.
+    assert len(attempts) == runner.WINDOWS_PER_SOURCE["quick"] and len(env.store.cards(tid)) == 1
 
 
 @pytest.mark.parametrize("phase", ["search", "extract"])

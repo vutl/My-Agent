@@ -142,7 +142,11 @@ _PLACEHOLDER_TITLE = re.compile(
 
 
 ABSTRACT_MIN = 300      # characters: shorter "abstracts" are listing snippets
-ABSTRACT_BATCH = 10     # papers per abstract-extraction call
+ABSTRACT_BATCH = 12     # papers per abstract-extraction call
+# Breadth over depth: each full-text window is one extraction call, so a source gets its few most
+# relevant windows and a round reads a few sources in full; abstracts carry the rest of the field.
+WINDOWS_PER_SOURCE = {"quick": 2, "standard": 2, "deep": 4}
+FULL_READS = {"quick": 3, "standard": 4, "deep": 6}
 
 
 def paper_meta(paper):
@@ -997,7 +1001,7 @@ class _Runner:
         page = self.store.text(source)
         evidence_spans = self.store.spans(source)
         windows = (evidence_windows(evidence_spans, subq["text"]) if evidence_spans
-                   else page_windows(page, subq["text"]))
+                   else page_windows(page, subq["text"]))[:WINDOWS_PER_SOURCE.get(self.run()["depth"], 2)]
         for index, window in windows:
             # Library chunks can extend an already-read document (including its
             # last window); an index alone would hide that evidence on resume.
@@ -1108,16 +1112,17 @@ class _Runner:
                     if source["status"] != "unreadable":
                         sources[source["id"]] = source
                 rank_key = f"ranked_{iteration}"
+                full_reads = FULL_READS.get(self.run()["depth"], 4)
                 if rank_key not in state:
                     ranked = await self.llm("triage", dict(question=subq["text"], candidates=[
                         {**{k: source[k] for k in ("id", "url", "title", "domain", "published", "status")},
                          "quality": quality_label(source_quality(source), "en"),
                          "has_abstract": len((source.get("meta") or {}).get("abstract") or "") >= ABSTRACT_MIN}
                         for source in sources.values()]),
-                        '{"source_ids": [up to 6 candidate ids to read in full, ranked by relevance and quality], '
-                        '"abstract_ids": [up to 10 more relevant candidates with has_abstract, to cite from the abstract]}')
+                        f'{{"source_ids": [up to {full_reads} candidate ids to read in full, ranked by relevance and quality], '
+                        f'"abstract_ids": [up to {ABSTRACT_BATCH} more relevant candidates with has_abstract, to cite from the abstract]}}')
                     ids = [sid for sid in ranked.get("source_ids", []) if sid in sources]
-                    state[rank_key] = list(dict.fromkeys(ids or sources))[:6]
+                    state[rank_key] = list(dict.fromkeys(ids or sources))[:full_reads]
                     state[f"abstracts_{iteration}"] = [
                         sid for sid in dict.fromkeys(ranked.get("abstract_ids") or [])
                         if sid in sources and sid not in state[rank_key]
