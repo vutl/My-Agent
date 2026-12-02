@@ -14,7 +14,13 @@
   verified live (UAV relay scene).
 - Harness: live CI-fix on private sandbox PR #1 pushed after the user's approval; CI green. Chat
   approval in Agent-Harness also resumed and replied.
-- Not yet verified end to end: a new standard run with the figure selection (needs a run).
+- Verified on run aab5ae32 (same question): 4 paper figures placed (system model, pipeline,
+  framework, results). Found and fixed (`80890d17`): 32/103 drafted paragraphs were dropped for
+  stating the venue year from the quality label (now grounded by the source record); all 4 formulas
+  were rejected for "that work" (formula paragraphs now name the paper); a 592×160 sliver crop shown
+  (figures <200 px or >3.2:1 no longer offered). Rebuilt from cache (18 calls): 40 cited (35
+  peer-reviewed), 3 display formulas, 3 paper figures, icon diagram, 19-page PDF.
+- Known: some docling figure crops cut off part of a wide figure (SA-DRL pipeline, W33 p. 5).
 
 ## 2026-12-02 — More sources, source quality, evidence strength
 
