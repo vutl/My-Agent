@@ -2592,7 +2592,7 @@ def _caption_figure_crop_rect(page, caption_rect):
     graphic = _figure_graphics_above(page, caption_rect, column)
     if graphic is not None:
         # Keep the figure's own text: labels sit between the graphics and the caption, titles just above.
-        rect = fitz.Rect(max(column[0], min(graphic.x0, caption_rect.x0) - 6), max(page_rect.y0 + 8, graphic.y0 - 14),
+        rect = fitz.Rect(max(column[0], min(graphic.x0, caption_rect.x0) - 6), max(page_rect.y0 + 8, graphic.y0 - 4),
                          min(column[1], max(graphic.x1, caption_rect.x1) + 6), caption_rect.y0 - 1)
         # Labels beside the graphics ("Reconstructed Data") belong to the figure: widen to every word
         # inside the figure's band and column.
