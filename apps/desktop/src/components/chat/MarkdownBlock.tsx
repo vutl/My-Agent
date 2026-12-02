@@ -12,6 +12,8 @@ interface MarkdownBlockProps {
   resolveLink?: (href: string) => (() => void) | null;
   /** Renders a block image (`![alt](src)`); the default shows https images only. */
   renderImage?: (alt: string, src: string) => ReactNode;
+  /** Draws a finished fenced block (```chart, ```mermaid …); null shows it as code. */
+  renderCode?: (lang: string, content: string) => ReactNode | null;
 }
 
 interface SourceEntry {
@@ -37,7 +39,7 @@ type Block =
   | { type: "ul"; items: string[] }
   | { type: "ol"; items: string[] }
   | { type: "table"; headers: TableCell[]; rows: TableCell[][] }
-  | { type: "code"; lang: string; content: string }
+  | { type: "code"; lang: string; content: string; open?: boolean }
   | { type: "math"; content: string }
   | { type: "image"; alt: string; src: string }
   | { type: "paragraph"; content: string };
@@ -46,13 +48,14 @@ interface RenderContext {
   sourceMap: SourceMap;
   resolveLink?: (href: string) => (() => void) | null;
   renderImage?: (alt: string, src: string) => ReactNode;
+  renderCode?: (lang: string, content: string) => ReactNode | null;
 }
 
 const IMAGE_LINE = /^!\[([^\]]*)\]\((<[^>\s]+>|[^)\s]+)\)\s*$/;
 // "[W1]: #source-…" reference definitions: they only serve Markdown readers.
 const REFERENCE_DEFINITION = /^\[[^\]]+\]:\s+#[\w-]+\s*$/;
 
-export function MarkdownBlock({ content, sources = [], citations = [], isStreaming = false, resolveLink, renderImage }: MarkdownBlockProps) {
+export function MarkdownBlock({ content, sources = [], citations = [], isStreaming = false, resolveLink, renderImage, renderCode }: MarkdownBlockProps) {
   const blocks = useMemo(
     () => parseBlocks(content, { isStreaming }),
     [content, isStreaming]
@@ -60,7 +63,7 @@ export function MarkdownBlock({ content, sources = [], citations = [], isStreami
   if (blocks.length === 0) {
     return isStreaming ? <div className="markdown-block streaming" aria-busy="true" /> : null;
   }
-  const context: RenderContext = { sourceMap: buildSourceMap(sources, citations), resolveLink, renderImage };
+  const context: RenderContext = { sourceMap: buildSourceMap(sources, citations), resolveLink, renderImage, renderCode };
 
   return (
     <div className={`markdown-block${isStreaming ? " streaming" : ""}`} aria-busy={isStreaming}>
@@ -105,10 +108,11 @@ function parseBlocks(content: string, options: { isStreaming?: boolean } = {}): 
         codeLines.push(lines[index]);
         index += 1;
       }
-      if (index < lines.length) {
+      const closed = index < lines.length;
+      if (closed) {
         index += 1;
       }
-      blocks.push({ type: "code", lang, content: codeLines.join("\n").trimEnd() });
+      blocks.push({ type: "code", lang, content: codeLines.join("\n").trimEnd(), open: !closed && options.isStreaming });
       continue;
     }
 
@@ -243,7 +247,7 @@ function flushStreamingTail(lines: string[], start: number): Block | null {
     const firstLine = lines[start];
     const lang = firstLine.slice(3).trim().toLowerCase();
     const codeLines = lines.slice(start + 1);
-    return { type: "code", lang, content: codeLines.join("\n") };
+    return { type: "code", lang, content: codeLines.join("\n"), open: true };
   }
 
   return { type: "paragraph", content: remaining };
@@ -418,6 +422,9 @@ function renderBlock(block: Block, index: number, context: RenderContext): React
         </div>
       );
     case "code": {
+      // Visuals are drawn once their fence is closed; while streaming they show as code.
+      const drawn = !block.open && context.renderCode ? context.renderCode(block.lang, block.content) : null;
+      if (drawn) return <Fragment key={index}>{drawn}</Fragment>;
       const isDiagram =
         ["text", "ascii", "diagram", "architecture", "pipeline"].includes(block.lang) ||
         /[│▼►┌┐└┘─→]/.test(block.content);

@@ -3,13 +3,21 @@ import { headings, openReport } from "./ReportPanel";
 
 export const REPORT_MESSAGE_PREFIX = "task-report:";
 
+// Every finished background task saves its answer as "task-report:<task id>"; only a
+// research report opens with its title and the verification status line.
+const REPORT_HEAD = /^#\s+.+\n+(Trạng thái kiểm chứng|Verification status):\s*\S+/;
+
+export function isResearchReport(messageId: string, content: string): boolean {
+  return messageId.startsWith(REPORT_MESSAGE_PREFIX) && REPORT_HEAD.test(content);
+}
+
 /** The chat shows a finished research report as a card; the report opens in the side panel. */
 export function ReportCard({ taskId, content }: { taskId: string; content: string }) {
   const title = content.match(/^#\s+(.+)$/m)?.[1]?.trim() || "Báo cáo nghiên cứu";
   const sections = headings(content).length;
   const sources = new Set(content.match(/\[[WS]\d+\]/g) ?? []).size;
   const figures = (content.match(/^!\[/gm) ?? []).length;
-  const partial = /^Trạng thái kiểm chứng:\s*partial/m.test(content);
+  const partial = /^(Trạng thái kiểm chứng|Verification status):\s*partial/m.test(content);
   return (
     <section className="report-card">
       <div className="report-card__icon" aria-hidden="true">

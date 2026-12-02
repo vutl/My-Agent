@@ -1210,6 +1210,32 @@ def _check_number(
     return any(o.labels and _specified(o, context, evidence) for o in clear)
 
 
+_VISUAL_FENCE_RE = re.compile(r"^```(svg|mermaid|chart)[^\n]*\n(.*?)^```", re.DOTALL | re.MULTILINE)
+_SVG_TAG_RE = re.compile(r"<[^>]*>")
+_CHART_LAYOUT_RE = re.compile(r'"(?:min|max)"\s*:\s*-?[\d.]+|"reference"\s*:\s*\{[^{}]*\}')
+
+
+def mask_visual_layout(text: str) -> str:
+    """Blank the drawing instructions of visual blocks, keeping every offset.
+
+    SVG coordinates, sizes and colours, and a chart's axis limits and reference
+    lines, are layout, not claims. Text inside an SVG, Mermaid labels and a
+    chart's data values stay, so they are still grounded like prose numbers.
+    """
+    def blank(match: re.Match) -> str:
+        return re.sub(r"[^\n]", " ", match.group(0))
+
+    def fence(match: re.Match) -> str:
+        kind, body = match.group(1), match.group(2)
+        if kind == "svg":
+            body = _SVG_TAG_RE.sub(blank, body)
+        elif kind == "chart":
+            body = _CHART_LAYOUT_RE.sub(blank, body)
+        return " " * (match.start(2) - match.start(0)) + body + " " * (match.end(0) - match.end(2))
+
+    return _VISUAL_FENCE_RE.sub(fence, text)
+
+
 def ground_answer_numbers(
     answer: str,
     documents: list[dict],
@@ -1217,7 +1243,7 @@ def ground_answer_numbers(
     question: str | None = None,
 ) -> GroundingResult:
     result = GroundingResult()
-    text = str(answer or "")
+    text = mask_visual_layout(str(answer or ""))
     if not text.strip():
         return result
     evidence = _build_evidence(documents)

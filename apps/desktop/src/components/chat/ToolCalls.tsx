@@ -92,6 +92,15 @@ function ToolCallItem({ call }: { call: ToolCallCard }) {
                 alt={source.title}
                 title={source.path}
               />
+            ) : source.path && DOCUMENT_RE.test(source.path) ? (
+              <span key={source.id} className="tool-call__document">
+                <a href={workspaceFileUrl(source.path)} target="_blank" rel="noreferrer" title={source.path}>
+                  {documentIcon(source.path)} {source.title}
+                </a>
+                <a href={workspaceFileUrl(source.path, true)} download={source.title} title="Tải về" aria-label={`Tải ${source.title}`}>
+                  ↓
+                </a>
+              </span>
             ) : source.path ? (
               <button
                 key={source.id}
@@ -108,4 +117,17 @@ function ToolCallItem({ call }: { call: ToolCallCard }) {
       ) : null}
     </div>
   );
+}
+
+const DOCUMENT_RE = /\.(pdf|md|tex|typ|docx|xlsx|pptx|csv)$/i;
+
+function workspaceFileUrl(path: string, download = false): string {
+  return `${API_BASE_URL}/agent/workspace-file?path=${encodeURIComponent(path)}${download ? "&download=true" : ""}`;
+}
+
+function documentIcon(path: string): string {
+  if (/\.pdf$/i.test(path)) return "📕";
+  if (/\.docx$/i.test(path)) return "📘";
+  if (/\.(tex|typ)$/i.test(path)) return "📐";
+  return "📄";
 }

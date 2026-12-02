@@ -8,6 +8,7 @@ import {
   type ResearchListItem,
   type ResearchReport,
 } from "../../lib/api";
+import { renderVisualCode } from "../chat/visuals/VisualBlock";
 import { MarkdownBlock } from "../chat/MarkdownBlock";
 import { renderMarkdownImage } from "../chat/MarkdownImage";
 
@@ -216,8 +217,9 @@ function ReportView({ taskId, onBack, onClose }: { taskId: string; onBack: () =>
               </details>
             ) : null}
             <MarkdownBlock
-              content={report.text.replace(/^Trạng thái kiểm chứng:.*$/m, "")}
+              content={report.text.replace(/^(Trạng thái kiểm chứng|Verification status):.*$/m, "")}
               renderImage={renderMarkdownImage}
+              renderCode={renderVisualCode}
               resolveLink={(href) => (href === "evidence.md" && report.files.evidence ? () => setTab("evidence") : null)}
             />
           </>

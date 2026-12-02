@@ -2182,6 +2182,10 @@ span.source-chip { cursor: default; }
 .message-meta .aya-avatar { margin-right: 2px; vertical-align: middle; }
 .tool-call__image { max-width: 100%; max-height: 340px; border-radius: 8px; border: 1px solid var(--border, #e6e1f0); margin-top: 4px; background: #fff; }
 .tool-call__file { font-size: 12px; border: 1px solid #d9c8ff; border-radius: 6px; background: transparent; padding: 1px 6px; cursor: pointer; color: inherit; }
+.tool-call__document { display: inline-flex; align-items: stretch; font-size: 12px; border: 1px solid #d9c8ff; border-radius: 6px; overflow: hidden; }
+.tool-call__document a { padding: 2px 7px; color: inherit; text-decoration: none; }
+.tool-call__document a + a { border-left: 1px solid #d9c8ff; }
+.tool-call__document a:hover { background: #f3eefc; }
 
 /* ---- assistant notifications ---- */
 .aya-toasts { position: fixed; top: 16px; right: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; max-width: 340px; }
@@ -2608,3 +2612,41 @@ span.source-chip { cursor: default; }
 .markdown-figure__open img { display: block; max-width: 100%; max-height: 420px; margin: 0 auto; object-fit: contain; }
 .markdown-inline-image { max-width: 100%; vertical-align: middle; }
 .markdown-block a.markdown-cite { font-weight: 600; font-size: .92em; }
+
+/* ─── Visuals in answers: ```chart, ```mermaid, ```svg ──────────────────── */
+.visual-block, .chart-block {
+  margin: 6px 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: #fff;
+}
+.visual-block { overflow-x: auto; text-align: center; }
+.visual-block svg { max-width: 100%; height: auto; }
+.visual-block--mermaid { text-align: left; }
+.visual-block--mermaid svg { display: block; margin: 0 auto; height: auto; }
+.visual-block--loading { color: var(--t3); font-size: 13px; }
+.visual-error { margin: 6px 0; font-size: 12px; color: #8b3028; }
+.visual-error pre { margin-top: 6px; max-height: 200px; overflow: auto; }
+
+.chart-block__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.chart-block__title { font-size: 14px; font-weight: 650; color: var(--t1); }
+.chart-block__toggle {
+  border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--t2); font-size: 11px; padding: 2px 8px;
+}
+.chart-block__toggle:hover { background: var(--s3); color: var(--t1); }
+.chart-block__plot { position: relative; }
+.chart-block__plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-grid { stroke: #ececea; stroke-width: 1; }
+.chart-axis { stroke: #c9c9c5; stroke-width: 1; }
+.chart-reference { stroke: #9a9a96; stroke-width: 1.2; stroke-dasharray: 5 4; }
+.chart-tick { fill: var(--t3); font-size: 12px; }
+.chart-axis-label { fill: var(--t2); font-size: 12.5px; font-weight: 500; }
+.chart-label { fill: var(--t1); font-size: 12.5px; pointer-events: none; }
+.chart-tooltip {
+  position: absolute; z-index: 3; transform: translate(-50%, calc(-100% - 12px)); pointer-events: none;
+  display: flex; flex-direction: column; gap: 3px; min-width: 120px; padding: 8px 10px; border-radius: 8px;
+  background: #1f1f1d; color: #f2f2f0; font-size: 12px; box-shadow: var(--shadow-md); white-space: nowrap;
+}
+.chart-tooltip span { display: flex; align-items: center; gap: 6px; }
+.chart-tooltip i, .chart-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.chart-tooltip b { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
+.chart-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin-top: 6px; font-size: 12.5px; color: var(--t2); }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-block__note { margin: 8px 0 0; font-size: 12px; color: var(--t3); }

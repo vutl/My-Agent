@@ -917,6 +917,7 @@ def _general_chat_prompt(
         "- Do not reinterpret the question as a technical-document question unless the user explicitly asks about documents/files/sources/tools.\n"
         "- If you know the answer, answer normally. If you do not know, say so briefly.\n"
         "- For casual phrasing, match the user's vibe without becoming fake-friendly.\n\n"
+        f"{VISUALS_GUIDE}\n\n"
         "Now answer the latest user message only."
     )
 
@@ -1075,11 +1076,30 @@ def _rag_answer_voice(answer_language: str) -> str:
     )
 
 
+# The app draws these fenced blocks (apps/desktop/src/components/chat/visuals).
+VISUALS_GUIDE = (
+    "Visuals (the app draws these fenced blocks; use one only when it explains better than prose, at most 2 per answer):\n"
+    "- Comparison of several values, a trend, or a trade-off: ```chart with JSON "
+    '{"type":"bar"|"line"|"scatter","title":"…","x":{"label":"…","categories":["A","B"]},'
+    '"y":{"label":"…","unit":"%"},"series":[{"name":"…","data":[1.2,3.4]}],"note":"…"}. '
+    'Scatter/numeric x: data items {"x":1,"y":2,"label":"…"}; optional "reference":{"x":0,"y":0} for dashed zero lines. '
+    "At most 8 series, one y-axis. Every value must come from the evidence or the conversation; "
+    "if values are only illustrative, say so in \"note\".\n"
+    "- Flow, pipeline, architecture, lifecycle, taxonomy: ```mermaid (flowchart TD for more than 4 nodes, LR for short chains; "
+    "short node labels; quote labels with punctuation, e.g. A[\"Encoder + queue\"]).\n"
+    "- A concept sketch mermaid cannot express (axes with error bars, a layout, a geometric idea): ```svg with a viewBox, "
+    "plain shapes and text, no scripts, no external images.\n"
+    "- Data in rows and columns: a markdown table, not a chart.\n"
+    "Never put an image of a chart in a ```text block, and never wrap these blocks in another fence."
+)
+
+
 def _formatting_requirements(answer_intent: str) -> str:
     lines = [
         "Formatting requirements:",
         "- Tables: use proper GitHub-flavored markdown with a header row and |---|---| separator. One table block, no broken rows.",
-        "- Pipelines/architecture: one fenced ```text block with simple flow (A -> B -> C). No broken fences or stray backticks.",
+        "- Pipelines/architecture: a ```mermaid flowchart (see Visuals). No broken fences or stray backticks.",
+        VISUALS_GUIDE,
     ]
     if answer_intent in {"infer_structure", "compare"}:
         lines.append("- Prefer one compact diagram block over multiple fragmented ASCII snippets.")

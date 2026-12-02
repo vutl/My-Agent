@@ -5,13 +5,14 @@ import {
   figureDisplayCaption,
   isLowSignalFigure,
 } from "../../lib/figureCaption";
+import { renderVisualCode } from "./visuals/VisualBlock";
 import { MarkdownBlock } from "./MarkdownBlock";
 import { renderMarkdownImage } from "./MarkdownImage";
 import { AskCard } from "./AskCard";
 import { TaskCard } from "./TaskCard";
 import { ToolCalls } from "./ToolCalls";
 import { FigureLightbox, type FigurePreview } from "./FigureLightbox";
-import { REPORT_MESSAGE_PREFIX, ReportCard } from "../report/ReportCard";
+import { REPORT_MESSAGE_PREFIX, ReportCard, isResearchReport } from "../report/ReportCard";
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -51,7 +52,7 @@ export const MessageBubble = memo(function MessageBubble({ message, onAnswer }: 
         {message.task ? <TaskCard task={message.task} events={message.taskEvents} calls={taskCalls} /> : null}
         {otherCalls.length > 0 ? <ToolCalls calls={otherCalls} /> : null}
         {message.ask ? <AskCard ask={message.ask} onAnswer={onAnswer} /> : null}
-        {message.id.startsWith(REPORT_MESSAGE_PREFIX) && !message.pending ? (
+        {isResearchReport(message.id, message.content) && !message.pending ? (
           <ReportCard taskId={message.id.slice(REPORT_MESSAGE_PREFIX.length)} content={message.content} />
         ) : message.content || message.pending ? (
           <MarkdownBlock
@@ -60,6 +61,7 @@ export const MessageBubble = memo(function MessageBubble({ message, onAnswer }: 
             citations={message.citations}
             isStreaming={Boolean(message.pending)}
             renderImage={renderMarkdownImage}
+            renderCode={renderVisualCode}
           />
         ) : (
           <span className="message-placeholder">…</span>

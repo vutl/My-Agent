@@ -42,21 +42,33 @@ def decide_tool_call(run_id: str, call_id: str, decision: ToolCallDecision,
 
 
 @router.get("/workspace-file")
-def workspace_file(path: str, settings: Annotated[Settings, Depends(get_settings)]):
-    """Serve an image Aya created in her workspace (charts shown in chat)."""
+def workspace_file(path: str, settings: Annotated[Settings, Depends(get_settings)], download: bool = False):
+    """Serve a file Aya created in her workspace: charts shown in chat, documents to open or download."""
     from fastapi.responses import FileResponse
 
     workspace = Path(settings.assistant_workspace).expanduser().resolve()
     target = Path(path).expanduser().resolve()
     allowed = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml",
-               ".gif": "image/gif", ".webp": "image/webp"}
+               ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf",
+               ".md": "text/markdown; charset=utf-8", ".tex": "text/plain; charset=utf-8",
+               ".typ": "text/plain; charset=utf-8", ".csv": "text/csv; charset=utf-8",
+               ".txt": "text/plain; charset=utf-8",
+               ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+               ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+               ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
     try:
         target.relative_to(workspace)
     except ValueError:
         raise HTTPException(status_code=403, detail="Only files inside Aya's workspace are served") from None
-    if target.suffix.lower() not in allowed or not target.is_file():
-        raise HTTPException(status_code=404, detail="Not an image in the workspace")
-    return FileResponse(target, media_type=allowed[target.suffix.lower()])
+    suffix = target.suffix.lower()
+    if suffix not in allowed or not target.is_file() or any(part.startswith(".") for part in target.relative_to(workspace).parts[:-1] if part != ".aya_runs"):
+        raise HTTPException(status_code=404, detail="Not a servable file in the workspace")
+    inline = not download and (suffix in {".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".pdf"})
+    # An SVG opened on its own must not run scripts on the backend's origin.
+    headers = {"Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"} \
+        if suffix == ".svg" else None
+    return FileResponse(target, media_type=allowed[suffix], filename=target.name, headers=headers,
+                        content_disposition_type="inline" if inline else "attachment")
 
 
 @router.get("/runs/{run_id}")
