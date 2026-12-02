@@ -1250,18 +1250,25 @@ def test_expansion_after_last_round_becomes_further_direction(env):
     assert "No verified evidence found." not in report
 
 
-def test_conflicts_ignore_the_subquestion_count_but_expansions_do_not(env):
+def test_a_full_plan_still_researches_its_expansions_within_their_own_slots(env):
+    # Run 67a458ea planned the maximum 6 subquestions; the coverage review proposed 6 adjacent
+    # directions and every one became an unresearched "further direction".
     tid = start(env, auto_approve=True)
-    full = [dict(text=f"Question number {i} about evidence", angle="numbers", source_hints=["web"]) for i in range(8)]
+    full = [dict(text=f"Question number {i} about evidence", angle="numbers", source_hints=["web"]) for i in range(6)]
     env.store.replace_subquestions(tid, full)
     env.store.update(tid, stage="research", depth="standard", budget=DEPTHS["standard"], brief=dict(objective="Goal"))
     env.client.overrides["reflect"] = dict(answered=False, new_queries=[])
-    env.client.overrides["coverage"] = dict(expansions=[dict(text="A related future direction")],
+    env.client.overrides["coverage"] = dict(
+        expansions=[dict(text=f"Adjacent direction number {i} worth reading") for i in range(4)],
         conflicts=[dict(text="Resolve conflicting quantity values", angle="opposing_views")])
     asyncio.run(collect(env, tid))
-    origins = [q["origin"] for q in env.store.subquestions(tid)]
-    assert origins.count("conflict") == 1 and "expansion" not in origins
-    assert "A related future direction" in env.store.get(tid)["brief"]["further_directions"]
+    questions = env.store.subquestions(tid)
+    expansions = [q["text"] for q in questions if q["origin"] == "expansion"]
+    assert expansions == ["Adjacent direction number 0 worth reading", "Adjacent direction number 1 worth reading"]
+    assert sum(q["origin"] == "conflict" for q in questions) == 1
+    further = env.store.get(tid)["brief"]["further_directions"]
+    assert "Adjacent direction number 2 worth reading" in further and "Adjacent direction number 0 worth reading" not in further
+    assert all(q["status"] != "pending" for q in questions)        # admitted questions were researched
 
 
 def test_claim_cannot_state_a_number_missing_from_its_quote():
@@ -1699,23 +1706,29 @@ def test_resume_reconciles_active_report_interval_once(env, monkeypatch, phase, 
     asyncio.run(main())
 
 
-def test_expansion_requires_funded_report_slot(env):
+@pytest.mark.parametrize("lead_calls_left", [10, 1])
+def test_expansion_requires_funded_report_slot(env, lead_calls_left):
+    """An expansion beyond the report's sections is admitted only when unspent lead calls fund its section."""
     from dataclasses import asdict
-    from app.services.research_report_budget import ReportAllowance
+    from app.services.research_report_budget import ReportAllowance, collection_budget
     tid = start(env, auto_approve=True)
     env.store.replace_subquestions(tid, QUESTIONS[:1])
     allowance = ReportAllowance(1, 0, "deterministic", "extract", 2, 180)
     env.store.update(tid, stage="research", depth="standard", budget=DEPTHS["standard"],
                      brief=dict(report_allowance=asdict(allowance)))
-    env.client.overrides["coverage"] = dict(expansions=[dict(text="An unfunded additional question")], conflicts=[])
+    run = env.store.get(tid)
+    env.store.add_usage(tid, lead_calls=collection_budget(run)["lead_calls"] - lead_calls_left)
+    env.client.overrides["coverage"] = dict(expansions=[dict(text="An additional adjacent question")], conflicts=[])
     async def main():
         worker = runner._Runner(tid, env.deps, asyncio.Queue())
         worker.resolve_allowance()
         await worker.between_rounds(1)
     asyncio.run(main())
     run = env.store.get(tid)
-    assert len(env.store.subquestions(tid)) == 1 and "An unfunded additional question" in run["brief"]["further_directions"]
-    assert run["brief"]["report_allowance"]["calls"] == 2
+    funded = lead_calls_left > 2
+    assert (len(env.store.subquestions(tid)) == 2) is funded
+    assert ("An additional adjacent question" in run["brief"].get("further_directions", [])) is not funded
+    assert run["brief"]["report_allowance"]["calls"] == (4 if funded else 2)
 
 
 @pytest.mark.parametrize("stop", ["cancel", "lease", "deadline"])

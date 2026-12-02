@@ -16,9 +16,9 @@ from app.services.research_fulltext_store import FIGURE_DEFAULTS, FulltextStoreM
 from app.services.research_workspace import atomic_write_text, owned_path, remove_scratch, workspace_lease
 
 DEPTHS = {
-    "quick": {"subq": (3, 4), "rounds": 1, "pages": 15, "lead_calls": 10, "worker_calls": 40, "seconds": 600},
-    "standard": {"subq": (4, 6), "rounds": 2, "pages": 70, "lead_calls": 24, "worker_calls": 120, "seconds": 1800},
-    "deep": {"subq": (8, 12), "rounds": 4, "pages": 100, "lead_calls": 40, "worker_calls": 300, "seconds": 3600},
+    "quick": {"subq": (3, 4), "expansions": 0, "rounds": 1, "pages": 15, "lead_calls": 10, "worker_calls": 40, "seconds": 600},
+    "standard": {"subq": (4, 6), "expansions": 2, "rounds": 2, "pages": 70, "lead_calls": 24, "worker_calls": 120, "seconds": 1800},
+    "deep": {"subq": (8, 12), "expansions": 4, "rounds": 4, "pages": 100, "lead_calls": 40, "worker_calls": 300, "seconds": 3600},
 }
 STAGES = {"scope", "clarify", "plan", "awaiting_approval", "research", "synthesis", "done"}
 ANGLES = {"background", "state_of_the_art", "numbers", "opposing_views", "recent_news", "local_context", "how_to"}

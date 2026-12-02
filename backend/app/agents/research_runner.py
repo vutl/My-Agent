@@ -1292,10 +1292,15 @@ class _Runner:
         if (final or allowance.frozen or round >= run["budget"]["rounds"] or run["user_finish"]
                 or collection_ratio(run) >= 0.8 or time.monotonic() >= self.collection_deadline):
             return False
-        if origin != "conflict" and len(current) >= run["budget"]["subq"][1]:
+        if origin == "expansion":
+            # Expansions (adjacent directions the evidence revealed) have their own slots: a plan that
+            # used every subquestion slot must not turn them all into unresearched "further directions".
+            if sum(q["origin"] == "expansion" for q in current) >= run["budget"].get("expansions", 0):
+                return False
+        elif origin != "conflict" and len(current) >= run["budget"]["subq"][1]:
             return False
         if len(current) >= allowance.primary_capacity:
-            if origin != "conflict":
+            if origin not in {"conflict", "expansion"}:
                 return False
             # Reclassify an optional pair first. Otherwise secure a genuinely
             # unspent collection pair and its extra concurrent batch time.

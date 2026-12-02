@@ -111,7 +111,8 @@ ROLES = {
         "written as a new subquestion. When a subquestion is partial or missing because few works address it "
         "directly, expand outward rather than repeating it: the neighbouring line of work whose methods or "
         "results could carry over (name it), so the report can say what transfers and what does not. "
-        "Write subquestion texts in the report language."
+        "List expansions most valuable first: only the first few are researched, the rest are reported as further "
+        "directions. Write subquestion texts in the report language."
     ),
 }
 
