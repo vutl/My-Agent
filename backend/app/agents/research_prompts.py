@@ -45,7 +45,19 @@ ROLES = {
         "over aggregators, recent sources for time-sensitive questions, and different publishers over many "
         "pages from one site. Leave out candidates about a different task or domain that only share a keyword. "
         "Skip spam, SEO listicles, login walls and near-duplicates of a better candidate. "
+        "Weigh each candidate's quality (peer-reviewed and official sources over preprints, preprints over blogs; "
+        "well-cited and recent work over obscure or stale work) together with relevance. "
+        "source_ids are read in full. abstract_ids are further relevant papers that have an abstract (has_abstract) "
+        "and are worth citing from their abstract alone: list them so the report covers the field broadly. "
         "Return only ids from the candidates."
+    ),
+    "extract_abstracts": (
+        "Extract evidence cards from these paper abstracts for the subquestion; skip abstracts that do not bear "
+        "on it. At most 3 cards per paper, each with the paper's source_id. Use the same rules as for pages: "
+        "the quote is copied character for character from that paper's abstract (one passage, at most 300 "
+        "characters); the claim says what the quote establishes and adds nothing; every number in the claim is in "
+        "the quote; locator is 'Abstract'. An abstract states what the authors claim, so confidence is medium at "
+        "most, and a claimed improvement is the authors' claim, not an independent result."
     ),
     "triage_links": (
         "Choose links from the supplied list that most likely hold primary evidence for the subquestion: the "

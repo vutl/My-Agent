@@ -27,7 +27,7 @@ def test_render_keeps_kinds_coverage_and_bidirectional_audit(example):
     assert "A cautiously supported interpretation." in report and "An experiment to consider." in report
     assert "**Interpretation:**" not in report and "**Proposal:**" not in report
     assert report.index("## Key conclusions") < report.index("Practical trade-offs") < report.index("Verification status")
-    assert "(accessed 2026-11-14; abstract only)" in report and "budget" in report and "not a complete answer" in report
+    assert "(web page; accessed 2026-11-14; abstract only)" in report and "budget" in report and "not a complete answer" in report
     assert "report.md#claim-1" in evidence and "report.md#claim-2" in evidence
     assert "Native passage." in evidence and "native\\_caption" in evidence and "contradicts" in evidence
     assert "Native passage." not in report and "[Evidence appendix](evidence.md)" in report

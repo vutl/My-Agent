@@ -6,6 +6,7 @@ import re
 from urllib.parse import quote, urlsplit
 
 from app.agents.research_report_math import POLICY, scan, typst_string
+from app.services.research_quality import quality_label, quality_summary, source_quality
 from app.agents.research_report_visuals import chart_spec, chart_svg, diagram_mermaid, diagram_svg, fenced
 from app.agents.research_synthesis import inventory, valid_extract
 
@@ -19,7 +20,7 @@ WORDS = {
         visual="based on a model-generated figure description", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
         accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions",
         read_full="full text", read_abstract="abstract only", read_excerpt="excerpt", read_partial="partial text",
-        read_unknown="coverage unknown", pages="pages", figure_n="Figure", figure_source="Source", page="p.",
+        read_unknown="coverage unknown", pages="pages", lang="en", quality="Cited sources", figure_n="Figure", figure_source="Source", page="p.",
         chart_note="drawn by Aya from the reviewed table above", diagram_note="diagram drawn by Aya from the cited sources"),
     "vi": dict(summary="Kết luận chính", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
@@ -29,7 +30,7 @@ WORDS = {
         visual="dựa trên mô tả hình do mô hình tạo", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
         accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu",
         read_full="toàn văn", read_abstract="chỉ tóm tắt", read_excerpt="trích đoạn", read_partial="một phần",
-        read_unknown="chưa rõ phạm vi đọc", pages="trang", figure_n="Hình", figure_source="Nguồn", page="tr.",
+        read_unknown="chưa rõ phạm vi đọc", pages="trang", lang="vi", quality="Nguồn được trích", figure_n="Hình", figure_source="Nguồn", page="tr.",
         chart_note="Aya vẽ từ bảng đã kiểm chứng ở trên", diagram_note="sơ đồ Aya tổng hợp từ các nguồn được trích"),
 }
 
@@ -168,7 +169,8 @@ def source_reading(source, words):
     if isinstance(total, int) and isinstance(parsed, int) and total and status not in {"abstract_only", "excerpt"}:
         kind += f", {parsed}/{total} {words['pages']}"
     date = str(source.get("fetched_at") or "")[:10] or "?"
-    return f"({words['accessed']} {date}; {kind})"
+    quality = quality_label(source_quality(source), words["lang"])
+    return f"({quality}; {words['accessed']} {date}; {kind})"
 
 
 def report_content(*, run, result, cards, sources, subquestions=(), images=None, figures=None):
@@ -307,6 +309,10 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
                          ", ".join(f"[{label}]" + (f" {words['page']} {pages[0][0]}" if pages else "")
                                    for label, _target, pages in refs)))
     heading(2, words["limitations"])
+    cited_now = [sources[cards[identity]["source_id"]] for identity in used]
+    if cited_now:
+        unique = list({source["id"]: source for source in cited_now}.values())
+        paragraph(f"{words['quality']}: {len(unique)} — {quality_summary(unique, words['lang'])}.")
     paragraph(f"{words['status']}: {result.status}.")
     paragraph(f"{words['stop']}: {run.get('stop_reason') or 'unknown'}.")
     if result.status != "interim":

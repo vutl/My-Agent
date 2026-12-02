@@ -49,6 +49,8 @@ def migrate_fulltext(connection):
         "coverage_json": "TEXT NOT NULL DEFAULT '{}'",
         "processing": "TEXT NOT NULL DEFAULT 'pending'", "revision": "TEXT", "spans_path": "TEXT", "pdf_url": "TEXT",
         "pdf_attempts_json": "TEXT NOT NULL DEFAULT '[]'",
+        # Scholarly metadata from the search hit (venue, year, citations, DOI, abstract) for quality and breadth.
+        "meta_json": "TEXT NOT NULL DEFAULT '{}'",
     })
     _add_missing_columns(connection, "research_cards", {"provenance_json": "TEXT NOT NULL DEFAULT '[]'"})
 

@@ -219,6 +219,9 @@ class ResearchStore(FulltextStoreMixin):
             if existing:
                 connection.execute("INSERT OR IGNORE INTO research_source_aliases(task_id,canonical_url,source_id) VALUES (?,?,?)",
                                    (task_id, key, existing["id"]))
+                if hit.get("meta"):
+                    connection.execute("UPDATE research_sources SET meta_json=? WHERE id=? AND meta_json='{}'",
+                                       (_json(hit["meta"]), existing["id"]))
                 connection.execute("INSERT OR IGNORE INTO research_source_urls(task_id,url,source_id) VALUES (?,?,?)",
                                    (task_id, url, existing["id"]))
                 if hit.get("pdf_url"):
@@ -233,6 +236,9 @@ class ResearchStore(FulltextStoreMixin):
             connection.execute("INSERT OR IGNORE INTO research_source_aliases(task_id,canonical_url,source_id) VALUES (?,?,?)", (task_id, key, source["id"]))
             if hit.get("pdf_url"):
                 connection.execute("UPDATE research_sources SET pdf_url=? WHERE id=?", (hit["pdf_url"], source["id"]))
+            if hit.get("meta"):
+                connection.execute("UPDATE research_sources SET meta_json=? WHERE id=? AND meta_json='{}'",
+                                   (_json(hit["meta"]), source["id"]))
             connection.execute("INSERT OR IGNORE INTO research_source_urls(task_id,url,source_id) VALUES (?,?,?)",
                                (task_id, url, source["id"]))
             return self._get_source(connection, source["id"])

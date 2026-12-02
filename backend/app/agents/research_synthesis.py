@@ -15,6 +15,7 @@ import re
 import unicodedata
 
 from app.agents.research_report_math import prose_parts
+from app.services.research_quality import quality_label, source_quality
 from app.agents.research_report_visuals import VisualContractError, diagram_text, parse_chart, parse_diagram
 
 
@@ -29,6 +30,8 @@ VOICE = (
     "Explain mechanisms and why they matter, compare works by what they actually do differently, evaluate strengths and "
     "weaknesses, flag easy misconceptions, and say plainly where evidence is thin. Give your own judgement in the first "
     "person of Aya ('Aya cho rằng…', 'theo đánh giá của Aya…'; English: 'I think…') and never for what a source states. "
+    "Each card's source.quality says what kind of source it is: let peer-reviewed and official evidence carry the "
+    "argument, mark preprints and abstract-only claims as such where it matters, and never let a blog outweigh a paper. "
     "Say whose judgement it is once, where it starts, not in every sentence or bullet. Prefer short, plain sentences "
     "and cut hedges that add nothing; one clear caveat beats five. "
     "Name the works, methods and venues you discuss. Never write about 'cards', 'excerpts', 'trích đoạn', 'bằng chứng được "
@@ -364,7 +367,8 @@ async def synthesize(*, question, language, cards, sources, max_sections, call, 
     if not cards:
         return Synthesis([], [], [], "partial")
     fields = ("title", "kind", "content_status", "coverage", "fetched_at", "label")
-    evidence = {identity: {**card, "source": {k: sources[card["source_id"]].get(k) for k in fields}}
+    evidence = {identity: {**card, "source": {**{k: sources[card["source_id"]].get(k) for k in fields},
+                                              "quality": quality_label(source_quality(sources[card["source_id"]]), "en")}}
                 for identity, card in cards.items() if card["source_id"] in sources}
     if len(evidence) != len(cards):
         raise SynthesisContractError("Card source is unavailable")
