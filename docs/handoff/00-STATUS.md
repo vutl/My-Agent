@@ -21,6 +21,12 @@
   (figures <200 px or >3.2:1 no longer offered). Rebuilt from cache (18 calls): 40 cited (35
   peer-reviewed), 3 display formulas, 3 paper figures, icon diagram, 19-page PDF.
 - Known: some docling figure crops cut off part of a wide figure (SA-DRL pipeline, W33 p. 5).
+  Now caught (`5e1e7456`): the vision model checks each chosen figure for a cut-off crop before it
+  is shown (≤6 per report, cached); on aab5ae32 it left out the SA-DRL pipeline and the UAV
+  cognitive-system figure (transmitter half only), kept the complete results figure.
+- Vietnamese terms (`20fd8f3e`): chat, report writers and Vietnamese research steps keep English
+  terms of art (downstream task, payload, policy, ablation, MEC ...) instead of coined translations
+  (app/agents/style.py). Live chat and an aab5ae32 rebuild (18 calls) read like practitioners write.
 
 ## 2026-12-02 — More sources, source quality, evidence strength
 

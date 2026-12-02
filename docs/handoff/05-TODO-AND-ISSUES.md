@@ -12,8 +12,8 @@
 ## 2026-12-02 — Research figures follow-up
 
 - Figure crops: docling sometimes cuts a wide figure (aab5ae32: SA-DRL pipeline shows 2.5 of 4
-  stages). Options: re-crop from the page between caption and the text block above, or a vision
-  completeness check on the ≤4 chosen figures at report time.
+  stages). The vision check now leaves such figures out; recovering them needs a re-crop from the
+  page (caption position up to the text block above, full text width).
 - Captions can absorb body text after the caption line (Lya-HiPPO "Fig. 3"); trim at the caption's end.
 - Vision budget (8 calls, first 3 papers) is spent first-come during collection; consider spending it
   on the figures chosen for the report instead, or on overview captions first.
