@@ -1,5 +1,21 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-02 — Live standard run 65e3f1df, and fixes
+
+- Run: 26 sources read, 13 cited, 107 cards; 10 sections, 2 Aya-drawn diagrams, 2 tables,
+  4 paper figures; status partial (every subquestion stopped on time).
+- Fixed (`13ce9bca`), with tests:
+  - the visuals reservation came out of collection time → standard is 1800 s;
+  - paper figures were kept whenever a claim quoted their caption (POMDP/QMIX/benchmark plots) →
+    the visuals step now picks at most 4 worth showing (re-run on this run's evidence: kept the
+    two UAV figures, dropped three background ones);
+  - an on-topic figure lost its image: two "Figure 1." lines on a page led to one crop and the
+    second caption became an imageless asset → they share the crop;
+  - a source titled "Client Challenge" (bot-check title from search) → PDF metadata/largest title.
+- Chat drawing (`3c171dcc`): built-in SVG icons (drone, person, house, car, tower, building…);
+  "vẽ/draw … sơ đồ" no longer routes to library figure retrieval (it was refused).
+- Full backend: **3030 passed, 10 skipped**.
+
 ## 2026-12-02 — Report panel, visuals in answers, document export
 
 - **R4b report panel** (`65a6fca5`). A finished research report shows in the chat as a card
