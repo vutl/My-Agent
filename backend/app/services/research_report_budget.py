@@ -43,7 +43,8 @@ def report_allowance(run, *, concurrency=2):
     budget, used = run["budget"], run.get("usage", {})
     primary, comparison, outline, overview = {
         "quick": (4, 0, "deterministic", "extract"),
-        "standard": (8, 0, "model", "extract"),
+        # A model-written overview: an extracted one repeats section paragraphs verbatim.
+        "standard": (8, 0, "model", "model"),
         "deep": (12, 2, "model", "model"),
     }[run["depth"]]
     allowance = ReportAllowance(primary, comparison, outline, overview, 0, 0,

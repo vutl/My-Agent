@@ -7,10 +7,11 @@ from app.services.research_report_budget import available_sections, collection_b
 
 
 @pytest.mark.parametrize("depth,primary,comparisons,calls,seconds", [
-    ("quick", 4, 0, 8, 330), ("standard", 8, 0, 17, 705), ("deep", 12, 2, 31, 1305)])
+    ("quick", 4, 0, 8, 330), ("standard", 8, 0, 19, 855), ("deep", 12, 2, 31, 1305)])
 def test_reservation_is_inside_original_budget(depth, primary, comparisons, calls, seconds):
     run = dict(depth=depth, budget=DEPTHS[depth], usage=dict(lead_calls=2), brief={})
     allowance = report_allowance(run)
+    assert allowance.overview_mode == ("extract" if depth == "quick" else "model")
     assert (allowance.primary_capacity, allowance.comparison_capacity, allowance.calls, allowance.seconds) == (
         primary, comparisons, calls, seconds)
     run["brief"]["report_allowance"] = asdict(allowance)

@@ -17,7 +17,7 @@ from app.services.research_workspace import atomic_write_text, owned_path, remov
 
 DEPTHS = {
     "quick": {"subq": (3, 4), "rounds": 1, "pages": 15, "lead_calls": 10, "worker_calls": 40, "seconds": 600},
-    "standard": {"subq": (5, 8), "rounds": 2, "pages": 40, "lead_calls": 20, "worker_calls": 120, "seconds": 1500},
+    "standard": {"subq": (5, 8), "rounds": 2, "pages": 40, "lead_calls": 24, "worker_calls": 120, "seconds": 1650},
     "deep": {"subq": (8, 12), "rounds": 4, "pages": 100, "lead_calls": 40, "worker_calls": 300, "seconds": 3600},
 }
 STAGES = {"scope", "clarify", "plan", "awaiting_approval", "research", "synthesis", "done"}

@@ -209,7 +209,7 @@ def test_plan_count_clip_edit_api_start_and_conflict(env):
     assert env.api.post(f"/research/{tid}/plan", json=body).status_code == 200
     subqs = env.store.subquestions(tid)
     assert len(subqs) == 1 and subqs[0]["origin"] == "user"
-    assert env.tasks.get(tid).budget["max_seconds"] == 1500
+    assert env.tasks.get(tid).budget["max_seconds"] == DEPTHS["standard"]["seconds"]
     assert env.api.post(f"/research/{tid}/plan", json=body).status_code == 409
     asyncio.run(collect(env, tid))
     assert env.tasks.get(tid).status == "done"
