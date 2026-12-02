@@ -285,7 +285,7 @@ export function ChartBlock({ source }: { source: string }) {
             {spec.xLabel ? <text x={PAD.left + plotW / 2} y={H - 10} textAnchor="middle" className="chart-axis-label">{spec.xLabel}</text> : null}
             {spec.yLabel ? (
               <text transform={`translate(14 ${PAD.top + plotH / 2}) rotate(-90)`} textAnchor="middle" className="chart-axis-label">
-                {spec.yLabel}{spec.unit ? ` (${spec.unit})` : ""}
+                {spec.yLabel}{spec.unit && !spec.yLabel.includes(spec.unit) ? ` (${spec.unit})` : ""}
               </text>
             ) : null}
           </svg>

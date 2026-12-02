@@ -49,7 +49,7 @@ def test_format_parity_figures_sources_and_localization(report_input):
     assert r"$x_1 = \frac{a}{b}$" in md
     assert '#mi("a < b")' in typ and '#mitex("c > d")' in typ
     assert 'font: "Libertinus Serif", lang: "vi"' in typ and 'font: "New Computer Modern Math"' in typ
-    assert "#table(columns: 3" in typ
+    assert "#table(columns: (1.3fr, 1fr, 0.7fr)" in typ
     assert typ.index("#table(") < typ.index("#figure(") < typ.index("Giới hạn")
     assert md.index("| Quan hệ") < md.index("assets/aa.png") < md.index("Giới hạn")
     assert "Hình 1. — Nguồn: " in typ and "*Hình 1.* — Nguồn: [W1]" in md

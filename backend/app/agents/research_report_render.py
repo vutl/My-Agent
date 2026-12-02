@@ -6,6 +6,7 @@ import re
 from urllib.parse import quote, urlsplit
 
 from app.agents.research_report_math import POLICY, scan, typst_string
+from app.agents.research_report_visuals import chart_spec, chart_svg, diagram_mermaid, diagram_svg, fenced
 from app.agents.research_synthesis import inventory, valid_extract
 
 
@@ -18,7 +19,8 @@ WORDS = {
         visual="Visual inference (model-generated description)", proposal="Proposal", quote="Retained quote", locator="Locator", origin="Provenance", used="Used by claims",
         accessed="accessed", rejected="Rejected draft items", missing="Unanswered research questions",
         read_full="full text", read_abstract="abstract only", read_excerpt="excerpt", read_partial="partial text",
-        read_unknown="coverage unknown", pages="pages", figure_n="Figure", figure_source="Source", page="p."),
+        read_unknown="coverage unknown", pages="pages", figure_n="Figure", figure_source="Source", page="p.",
+        chart_note="drawn by Aya from the reviewed table above", diagram_note="diagram drawn by Aya from the cited sources"),
     "vi": dict(summary="Trả lời ngắn và kết luận", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
         partial="Một số nhận định hoặc mục chưa được kiểm chứng đầy đủ; đây chưa phải câu trả lời hoàn chỉnh.",
@@ -27,7 +29,8 @@ WORDS = {
         visual="Suy luận từ hình ảnh (mô tả do mô hình tạo)", proposal="Đề xuất", quote="Trích dẫn được giữ lại", locator="Vị trí", origin="Nguồn gốc", used="Dùng cho nhận định",
         accessed="truy cập", rejected="Nhận định nháp bị loại", missing="Câu hỏi nghiên cứu còn thiếu",
         read_full="toàn văn", read_abstract="chỉ tóm tắt", read_excerpt="trích đoạn", read_partial="một phần",
-        read_unknown="chưa rõ phạm vi đọc", pages="trang", figure_n="Hình", figure_source="Nguồn", page="tr."),
+        read_unknown="chưa rõ phạm vi đọc", pages="trang", figure_n="Hình", figure_source="Nguồn", page="tr.",
+        chart_note="Aya vẽ từ bảng đã kiểm chứng ở trên", diagram_note="sơ đồ Aya tổng hợp từ các nguồn được trích"),
 }
 
 
@@ -214,8 +217,14 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
                    for p in cards[c].get("provenance", [])) for c in refs)
 
     def block(item):
-        nonlocal claim_index
+        nonlocal claim_index, figure_number
         claim_index += 1
+        if item.get("diagram"):
+            figure_number += 1
+            diagram = item["diagram"]
+            events.append(dict(type="diagram", diagram=diagram, claim=claim_index, refs=citations(item["card_ids"]),
+                               title=f"{words['figure_n']} {figure_number}. {diagram['title']}", note=words["diagram_note"]))
+            return
         prefix = words[item["kind"]] + ": "
         if generated(item["card_ids"]):
             prefix = words["visual"] + ": " + prefix
@@ -258,6 +267,11 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
                                  warning=words["visual"] if generated(row["card_ids"]) else ""))
                 section_used.update(row["card_ids"])
             events.append(dict(type="table", columns=table["columns"] + [words["sources"]], rows=rows))
+            spec = chart_spec(table, table["chart"]) if table.get("chart") and table["rows"] else None
+            if spec:
+                figure_number += 1
+                events.append(dict(type="chart", spec=spec, note=words["chart_note"],
+                                   title=f"{words['figure_n']} {figure_number}. {spec['title']}"))
         asset_sources = {}
         for identity in sorted(section_used):
             for provenance in cards[identity].get("provenance", []):
@@ -340,6 +354,11 @@ def render(*, run, result, cards, sources, subquestions=(), images=None, figures
         elif kind == "figure":
             lines += [f'![{escape(event["title"])}]({event["path"]})', "",
                       "*" + escape(event["title"]) + "* — " + words["figure_source"] + ": " + refs(event)]
+        elif kind == "chart":
+            lines += [fenced("chart", event["spec"]), "", "*" + escape(event["title"]) + "* — " + escape(event["note"])]
+        elif kind == "diagram":
+            lines += [f'<a id="claim-{event["claim"]}"></a>', fenced("mermaid", diagram_mermaid(event["diagram"])), "",
+                      "*" + escape(event["title"]) + "* — " + escape(event["note"]) + ": " + refs(event)]
         elif kind == "table":
             # CommonMark pipe tables cannot contain raw pipes/newlines in math.
             # Use an HTML table for those cells, preserving formula bodies exactly.
@@ -417,7 +436,13 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None, f
     lines = ['#import "@preview/mitex:0.2.6": mi, mitex',
              '#set text(font: "Libertinus Serif", lang: "' + language + '")',
              '#show math.equation: set text(font: "New Computer Modern Math")',
-             '#set page(margin: 22mm)', '#set par(justify: true)']
+             '#set page(margin: 22mm)', '#set par(justify: true)',
+             # Tables: ragged cells, smaller text, English words may hyphenate instead of overflowing.
+             '#show table: set par(justify: false)',
+             '#show table: set text(size: 8.5pt, hyphenate: true)',
+             '#show table.cell: set text(lang: "en")',
+             '#set table(stroke: 0.4pt + luma(205), inset: 5pt, fill: (x, y) => if y == 0 { luma(236) })',
+             '#show table.cell.where(y: 0): strong']
     def pages(entries):
         links = ", ".join('#link(' + typst_string(url) + ')[' + typst_text(str(page)) + ']'
                           for page, url in entries if safe_source_url(url.split("#")[0]))
@@ -447,12 +472,23 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None, f
                          '  [#figure(image(' + typst_string(event["path"]) + ', width: width, height: height, fit: "contain"), '
                          'caption: caption, gap: 0.65em, numbering: none, placement: none)]\n'
                          '})')
+        elif kind == "chart":
+            lines.append('#figure(image(bytes(' + typst_string(chart_svg(event["spec"])) + '), format: "svg", width: 92%), '
+                         'caption: [' + typst_text(event["title"] + " — " + event["note"]) + '], numbering: none)')
+        elif kind == "diagram":
+            svg = diagram_svg(event["diagram"])
+            natural = float(re.search(r'width="([\d.]+)"', svg).group(1))
+            lines.append('#figure(image(bytes(' + typst_string(svg) + '), format: "svg", width: '
+                         + f"{min(100, natural / 6.6):.0f}%" + '), caption: [' + typst_text(event["title"] + " — "
+                         + event["note"] + ": ") + refs(event) + '], numbering: none) <claim-' + str(event["claim"]) + '>')
         elif kind == "table":
             cells = ['[' + typst_text(c) + ']' for c in event["columns"]]
             for row in event["rows"]:
                 cells.extend('[' + typst_text(c, math=True) + ']' for c in row["cells"])
                 cells.append('[' + refs(row) + ' ' + typst_text(row["warning"]) + ']')
-            lines.append('#table(columns: ' + str(len(event["columns"])) + ', ' + ',\n'.join(cells) + ')')
+            count = len(event["columns"])
+            widths = "(" + ", ".join(["1.3fr"] + ["1fr"] * (count - 2) + ["0.7fr"]) + ")"
+            lines.append('#table(columns: ' + widths + ', ' + ',\n'.join(cells) + ')')
         elif kind == "source":
             source = event["source"]
             url = safe_source_url(source["url"])

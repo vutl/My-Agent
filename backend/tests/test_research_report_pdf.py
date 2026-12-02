@@ -234,3 +234,19 @@ def test_missing_working_directory_error_is_not_compiler_unavailability(tmp_path
     monkeypatch.setattr(research_report_pdf.subprocess, "Popen", missing_directory)
     with pytest.raises(FileNotFoundError):
         compile_report(staging=tmp_path, typst='#text("text")', binary=binary)
+
+
+def test_report_pdf_draws_chart_and_diagram(tmp_path, cached_typst, monkeypatch):
+    from test_research_report_visuals import report
+
+    monkeypatch.setenv("TYPST_PACKAGE_CACHE_PATH", str(cached_typst))
+    data = report()
+    md, evidence, _ = render(**data)
+    typst = render_typst(**data)
+    assert typst.count('format: "svg"') == 2
+    files = export_report(workspace=tmp_path / "workspace", task_id="visuals", status="partial",
+                          report=md, evidence=evidence, typst=typst, assets={})
+    assert files.pdf_status == "available", files.pdf_reason
+    text = "".join(page.get_text() for page in fitz.open(files.pdf))
+    for expected in ["Hình 1. Semantic UAV link", "Hình 2. Accuracy", "Wireless channel", "75.3"]:
+        assert expected in text

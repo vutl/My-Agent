@@ -7,7 +7,7 @@ from app.services.research_report_budget import available_sections, collection_b
 
 
 @pytest.mark.parametrize("depth,primary,comparisons,calls,seconds", [
-    ("quick", 4, 0, 8, 330), ("standard", 8, 0, 19, 855), ("deep", 12, 2, 31, 1305)])
+    ("quick", 4, 0, 8, 330), ("standard", 8, 0, 21, 1005), ("deep", 12, 2, 33, 1455)])
 def test_reservation_is_inside_original_budget(depth, primary, comparisons, calls, seconds):
     run = dict(depth=depth, budget=DEPTHS[depth], usage=dict(lead_calls=2), brief={})
     allowance = report_allowance(run)
@@ -41,7 +41,7 @@ def test_time_reservation_is_clamped_and_concurrency_aware(seconds, concurrency)
     assert 0 <= allowance.seconds <= seconds
     assert allowance.calls <= 40
     if seconds == 3600:
-        assert allowance.seconds == 2355
+        assert allowance.seconds == 2505
     elif seconds == 0:
         assert allowance.calls == 0 and collection_ratio(run) == 1
 

@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass, field
 import math
 
 
-POLICY_VERSION = "research-report-budget-v2"
+POLICY_VERSION = "research-report-budget-v2-visuals"
 PUBLICATION_SECONDS = 30.0
 
 
@@ -23,6 +23,8 @@ class ReportAllowance:
     limitations: list[str] = field(default_factory=list)
     frozen: bool = False
     model_policy: dict = field(default_factory=dict)
+    # One write/review pair that adds comparison tables, charts and diagrams to the accepted report.
+    visuals: bool = False
 
     @property
     def sections(self):
@@ -30,7 +32,7 @@ class ReportAllowance:
 
     @property
     def model_calls(self):
-        return int(self.outline_mode == "model") + 2 * int(self.overview_mode == "model")
+        return int(self.outline_mode == "model") + 2 * int(self.overview_mode == "model") + 2 * int(self.visuals)
 
     def required_seconds(self):
         return PUBLICATION_SECONDS + 75 * (self.model_calls + 2 * math.ceil(self.sections / self.concurrency))
@@ -48,7 +50,7 @@ def report_allowance(run, *, concurrency=2):
         "deep": (12, 2, "model", "model"),
     }[run["depth"]]
     allowance = ReportAllowance(primary, comparison, outline, overview, 0, 0,
-                                concurrency=max(1, min(2, concurrency)))
+                                concurrency=max(1, min(2, concurrency)), visuals=run["depth"] != "quick")
     remaining_calls = max(0, budget["lead_calls"] - used.get("lead_calls", 0))
     remaining_time = max(0.0, budget["seconds"] - used.get("seconds", 0))
 
@@ -59,6 +61,9 @@ def report_allowance(run, *, concurrency=2):
     # Primary write/review pairs always outrank optional work.
     while not fits() and allowance.comparison_capacity:
         allowance.comparison_capacity -= 1
+    if not fits() and allowance.visuals:
+        allowance.visuals = False
+        allowance.limitations.append("no_visuals")
     if not fits():
         allowance.overview_mode = "extract"
     if not fits():

@@ -90,6 +90,8 @@ class ScriptedClient:
                                      kind="finding", card_ids=[c["id"] for c in data["evidence"]])], tables=[])
         elif role == "report_verify":
             value = dict(verdicts=[dict(id=x["id"], supported=True, reason="Supported by the quotes") for x in data["items"]])
+        elif role == "report_visuals":
+            value = dict(blocks=[], tables=[], diagrams=[])
         elif role == "triage_links":
             value = dict(links=data["links"][:2])
         else:
@@ -1464,10 +1466,11 @@ def test_deep_expands_eight_to_twelve_with_reserved_reviewed_sections(env):
     assert len(payload["verification"]["coverage"]["questions"]) == 12
     assert set(payload["verification"]["coverage"]["questions"].values()) == {"reviewed"}
     assert all("## " + q["text"] in payload["text"] for q in questions)
-    assert reservations and set(reservations) == {31}
-    assert run["brief"]["report_allowance"]["calls"] == 31
+    assert reservations and set(reservations) == {33}
+    assert run["brief"]["report_allowance"]["calls"] == 33
     assert run["usage"]["lead_calls"] <= 40 and run["usage"]["seconds"] <= 3600
-    assert run["brief"]["report_allowance"]["consumed_calls"] == 27
+    # 27 + the visuals write (nothing to review when it proposes no visual)
+    assert run["brief"]["report_allowance"]["consumed_calls"] == 28
     assert sum(c["messages"][0]["content"].startswith("RESEARCH_REPORT_SECTION\n") for c in env.client.seen) == 12
     sizes = [len(json.dumps(c, ensure_ascii=False)) for c in env.client.seen]
     assert max(sizes) < 250000
