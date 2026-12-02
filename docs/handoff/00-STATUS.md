@@ -27,6 +27,10 @@
 - Re-crop: a figure the vision check finds cut off is rebuilt from its PDF page layout
   (research_figure_crop.py) and checked again; aab5ae32 now shows the full SA-DRL pipeline and UAV
   cognitive system figures (rebuild, 0 text calls).
+- Limits section: "còn thiếu" listed every subquestion not marked covered (7/8 in aab5ae32, though 7
+  had reviewed sections). Now split into unanswered (no reviewed evidence) vs answered-but-provisional
+  (collection stopped first); stop reason in words. aab5ae32 stopped on worker calls (107) after one
+  round with 8 subquestions: standard budget is tight for 8 subquestions (open decision).
 - Vietnamese terms (`20fd8f3e`): chat, report writers and Vietnamese research steps keep English
   terms of art (downstream task, payload, policy, ablation, MEC ...) instead of coined translations
   (app/agents/style.py). Live chat and an aab5ae32 rebuild (18 calls) read like practitioners write.
