@@ -1,5 +1,31 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-02 — Report panel, visuals in answers, document export
+
+- **R4b report panel** (`65a6fca5`). A finished research report shows in the chat as a card
+  (title, sections, sources, figures); "Mở báo cáo" opens it in a right-hand panel:
+  - status, depth, date;
+  - PDF/Markdown/Typst open and download;
+  - outline, then tabs for report, evidence appendix and sources;
+  - `[W#]` citations scroll to the source entry; figures zoom.
+  - The sidebar's "Báo cáo nghiên cứu" lists every run.
+  - API: `GET /research`, `GET /research/{id}/report`, `GET /research/{id}/report/{pdf|markdown|evidence|typst}`
+    (files only from `~/Aya/reports`).
+  - Every finished background task saves its answer as `task-report:<id>`; only messages that open
+    with a title and the verification status line are treated as research reports.
+- **Visuals in answers** (`97f80b0d`). The app draws ```chart (JSON spec → SVG, tooltips, legend,
+  table view), ```mermaid (lazy, strict, sanitised) and ```svg (DOMPurify) blocks. Prompts (general
+  chat, RAG, tool loop) say when to use each; chart values need a source or a "minh hoạ" note.
+  Numeric grounding masks SVG attributes and chart axis limits but still checks chart values.
+- **make_document tool**. Markdown → styled PDF (pandoc 3.14 + Typst), docx, tex, LaTeX PDF
+  (tectonic 0.17), typ, md under `~/Aya/documents/<date>-<title>/`. pandoc and tectonic were installed
+  with Homebrew; the first tectonic run downloads its bundle (~3 min). Tool cards open or download
+  the files (`/agent/workspace-file` now serves documents; SVG is sandboxed).
+- Live-checked: a chart + mermaid answer, and a 1-page PDF + Word plan with a matplotlib figure.
+- Full backend: **3017 passed, 10 skipped**; `tsc` clean.
+- Next: charts/diagrams and comparison tables inside research reports (grounded in evidence cards,
+  drawn in both the panel and the PDF).
+
 ## 2026-12-02 — First live standard research runs, and the bugs they exposed
 
 Question: UAV + RL + semantic communication, Vietnamese, standard depth. Three runs.

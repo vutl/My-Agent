@@ -382,3 +382,4 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
 - Comparison/conjunction admission, uncropped portrait figures and app-rendered math tables are covered by isolated regressions, including Markdown fallback delivery. **R4b remains pending**; independent report-quality review and live research runs were not performed.
 
 - 2026-12-01 — Chained comparison admission/prose validation now preserves supported formulas across sections, overviews and table cells, with HTML/control regressions. **R4b remains pending**; independent report-quality review and live research runs remain outside this fix.
+- 2026-12-02 — Research reports still have no charts, diagrams or comparison tables: add an evidence-grounded visual step (every chart value tied to a card quote), drawn in the panel and in the Typst PDF. Mermaid blocks in make_document PDFs stay as code (no server-side renderer).
