@@ -1,5 +1,20 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-03 — Validation on three different questions; fixes from it
+
+Runs (standard, audited with `scripts/research_audit.py`): 67a458ea GNN traffic forecasting from taxi GPS
+(vi), b907ba8b GLP-1 RA for MASLD (vi, medical), 84bad74a RAG evaluation (en).
+- All three: every subquestion judged by reflect; round 2 ran (stop max_rounds, not budget); no
+  unanswered subquestion; plans included an adjacent-work subquestion (e.g. tirzepatide/co-agonists).
+- Found and fixed:
+  - expansions were refused when the plan used all subquestion slots (6 good adjacent directions
+    became unresearched "further directions"): own slots, standard 2 / deep 4 (`c4a97c4f`);
+  - arXiv hits had no venue, so AAAI/NeurIPS/CIKM papers counted as preprints (17/40, 49/66): OpenAlex
+    lookup before triage (`cb64adc9`); 84bad74a rebuilt: peer-reviewed/official 17 → 26 of 54;
+  - one unknown card id in the outline turned 84bad74a into an interim list of quotes: outline is
+    repaired / falls back to the question scaffold (`c6d8245b`); report rebuilt (16 calls).
+- Not yet validated live: expansions admitted in round 2 (fake-run tests only), venue lookup at triage.
+
 ## 2026-12-03 — Research reads around narrow topics; round 2 gets budget; caption trim; audit
 
 - All three standard runs on the UAV question stopped after round 1: round 1 got every worker call,

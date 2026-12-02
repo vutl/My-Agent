@@ -9,6 +9,12 @@
   - the status label ("verified") is not localised;
   - text after display math starts with a stray space.
 
+## 2026-12-03 — Research follow-ups
+
+- Validate live: a standard run where the coverage review's expansions are admitted (needs user OK).
+- GLP-1 run cited 20 of 55 read sources: check why so many read sources produce no accepted claims.
+- DCRNN-style conference papers on OpenReview (ICLR) still look like preprints (OpenAlex has no link).
+
 ## 2026-12-02 — Research figures follow-up
 
 - Figure re-crop works from page layout (vector/raster graphics); a figure drawn as a page-wide
