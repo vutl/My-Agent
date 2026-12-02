@@ -1,5 +1,21 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-02 — More sources, source quality, evidence strength
+
+- Run 5174f393 read 38 sources but cited 3: the v7 voice made sections longer than the old 12-block
+  limit and 6/8 sections were dropped whole. Fixed (`cae9d2e9`: trim at 40 blocks, never drop); the
+  run's report was rebuilt from cache (10 calls): 24 cited sources, 22 peer-reviewed.
+- Breadth (`156e809a`, `ae1e479b`): paper search metadata kept (meta_json); triage picks up to 12
+  papers per round cited from their abstracts in one batched call (quotes checked, abstract-only,
+  confidence ≤ medium); full reads capped (4/round standard, 2 windows/source) so a second round runs.
+- Quality (`156e809a`): tiers peer_reviewed / official / preprint / library / web / low; triage,
+  writers and reviewer see them; sources list shows "bài báo có bình duyệt · venue · year · N trích
+  dẫn"; limits section counts tiers; low sources give no cards.
+- Evidence strength (`30976b25`): each key conclusion is tagged strong / moderate / weak from its
+  sources' tiers and reading depth (no model call).
+- Rebuild helper used: scratchpad `rebuild_report.py` (build_report on a finished run + new answer
+  event). Worth turning into an API if reports are rebuilt often.
+
 ## 2026-12-02 — Report voice rewrite (`612883c7`)
 
 - Compared against the ChatGPT deep-research PDFs in `pdf/` (SwarmBridge set): thesis first, analyst
