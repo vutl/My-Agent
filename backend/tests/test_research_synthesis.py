@@ -502,3 +502,16 @@ def test_block_styles_subheadings_and_bullets():
     _, _, rejected = draft_items({"blocks": [{"style": "bullets", "items": ["Pump A used 99 watts.", "Pump B too."],
                                               "kind": "finding", "card_ids": ["a"]}]}, cards)
     assert rejected and "Number absent" in rejected[0]["reason"]
+
+
+def test_long_structured_sections_are_trimmed_not_dropped():
+    from app.agents.research_synthesis import MAX_BLOCKS
+
+    cards = inventory(CARDS)
+    paragraph = {"text": "Pump A used 42 watts in cold weather.", "kind": "finding", "card_ids": ["a"]}
+    blocks = [{"style": "subheading", "text": f"Part {chr(65 + i % 26)}"} if i % 3 == 0 else paragraph
+              for i in range(MAX_BLOCKS + 5)]
+    items, _, rejected = draft_items({"blocks": blocks[:20], "tables": []}, cards)
+    assert len(items) == 20 and not rejected                 # 20 blocks: a normal structured section
+    items, _, rejected = draft_items({"blocks": blocks, "tables": [], "diagrams": [{}] * 3}, cards)
+    assert len(items) == MAX_BLOCKS and rejected[0]["reason"] == f"trimmed to {MAX_BLOCKS} blocks"

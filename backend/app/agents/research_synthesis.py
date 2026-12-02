@@ -22,6 +22,7 @@ from app.agents.research_report_visuals import VisualContractError, diagram_text
 VERSION = "research-synthesis-v7-narrative"
 KINDS = {"finding", "inference", "proposal"}
 STYLES = {"paragraph", "bullets", "quote", "subheading"}
+MAX_BLOCKS, MAX_TABLES = 40, 3
 
 # How a strong research briefing reads; shared by the section and overview writers.
 VOICE = (
@@ -222,9 +223,15 @@ def evidence_item(item, cards, refs, text):
 def draft_items(draft, cards):
     if not isinstance(draft, dict) or not isinstance(draft.get("blocks"), list) or not isinstance(draft.get("tables", []), list):
         raise SynthesisContractError("Malformed section")
-    if len(draft["blocks"]) > 12 or len(draft.get("tables", [])) > 3:
-        raise SynthesisContractError("Section exceeds bounded shape")
     items, rejected, tables = [], [], []
+    # A long section is trimmed, never thrown away whole: subheadings and bullets make a well-structured
+    # section longer than a list of paragraphs.
+    if len(draft["blocks"]) > MAX_BLOCKS:
+        rejected.append({"id": "blocks", "reason": f"trimmed to {MAX_BLOCKS} blocks"})
+        draft = {**draft, "blocks": draft["blocks"][:MAX_BLOCKS]}
+    if len(draft.get("tables") or []) > MAX_TABLES:
+        rejected.append({"id": "tables", "reason": f"trimmed to {MAX_TABLES} tables"})
+        draft = {**draft, "tables": draft["tables"][:MAX_TABLES]}
     for index, block in enumerate(draft["blocks"]):
         try:
             if isinstance(block, dict) and block.get("style") == "subheading":
@@ -265,8 +272,9 @@ def draft_items(draft, cards):
                 rejected.append({"id": f"t{ti}chart", "reason": str(exc)})
         tables.append(entry)
     diagrams = draft.get("diagrams") or []
-    if not isinstance(diagrams, list) or len(diagrams) > 2:
+    if not isinstance(diagrams, list):
         raise SynthesisContractError("Malformed diagrams")
+    diagrams = diagrams[:2]
     for di, raw in enumerate(diagrams):
         identity = f"d{di}"
         try:
