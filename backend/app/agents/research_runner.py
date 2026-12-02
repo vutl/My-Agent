@@ -72,6 +72,9 @@ def vision_figure_check(settings):
     return figure_check
 
 
+REFLECT_RESERVE = 1          # worker calls kept per subquestion share for the evaluator's verdict
+
+
 class _CollectionDeadline(ResearchDeadline):
     """Collection time expired; the reserved report time is still available."""
 
@@ -490,7 +493,7 @@ class _Runner:
         self.store.update(self.task_id, stage=stage, stage_detail=None)
         await self.emit(dict(type="stage", stage=stage))
 
-    async def model_call(self, fn, *, lead=False, report=False):
+    async def model_call(self, fn, *, lead=False, report=False, role=None):
         """One logical uncached call, including scheduler waits and quota retries."""
         counter = "lead_calls" if lead else "worker_calls"
         check = self.check_report_work if report else self.check_retry
@@ -524,7 +527,8 @@ class _Runner:
                         self.check_step(counter)
                         share = self.subq_share.get() if counter == "worker_calls" else None
                         if share is not None:
-                            if share["used"] >= share["limit"]:
+                            # The last call of every share is kept for the evaluator (reflect).
+                            if share["used"] >= share["limit"] - (0 if role == "reflect" else REFLECT_RESERVE):
                                 raise _ShareSpent
                             share["used"] += 1
                     self.store.add_usage(self.task_id, **{counter: 1})
@@ -565,7 +569,7 @@ class _Runner:
                 {"role": "system", "content": system}, {"role": "user", "content": content}])
         if report and len(json.dumps(request, ensure_ascii=False)) >= 250000:
             raise SynthesisContractError("Complete model request exceeds safety cap")
-        response = await self.model_call(lambda: self.deps.client.chat(**request), lead=lead, report=report)
+        response = await self.model_call(lambda: self.deps.client.chat(**request), lead=lead, report=report, role=role)
         raw = response.message.strip()
         if raw.startswith("```"):
             raw = "\n".join(raw.splitlines()[1:-1])
@@ -1094,7 +1098,7 @@ class _Runner:
 
     def share_spent(self):
         share = self.subq_share.get()
-        return share is not None and share["used"] >= share["limit"]
+        return share is not None and share["used"] >= share["limit"] - REFLECT_RESERVE
 
     async def worker(self, subq, round):
         token = self.start_share(subq)
@@ -1128,67 +1132,73 @@ class _Runner:
             for iteration in range(state.get("iteration", 0), 2):
                 if self.run()["user_finish"]:
                     break
-                candidates = []
-                for query in state["queries"]:
-                    candidates.extend(await self.search(subq, query, round))
-                candidates.extend(await self.library(subq, state, round))
-                sources = {}
-                for hit in candidates:
-                    try:
-                        source = self.store.source(self.task_id, hit)
-                    except ValueError:
-                        continue
-                    if source["id"] not in sources and source["status"] == "found":
-                        await self.emit({"type": "source", **{k: source[k] for k in ("title", "domain", "status", "label")}, "source_id": source["id"]})
-                    if source["status"] != "unreadable":
-                        sources[source["id"]] = source
-                rank_key = f"ranked_{iteration}"
-                full_reads = FULL_READS.get(self.run()["depth"], 4)
-                if rank_key not in state:
-                    ranked = await self.llm("triage", dict(question=subq["text"], candidates=[
-                        {**{k: source[k] for k in ("id", "url", "title", "domain", "published", "status")},
-                         "quality": quality_label(source_quality(source), "en"),
-                         "has_abstract": len((source.get("meta") or {}).get("abstract") or "") >= ABSTRACT_MIN}
-                        for source in sources.values()]),
-                        f'{{"source_ids": [up to {full_reads} candidate ids to read in full, ranked by relevance and quality], '
-                        f'"abstract_ids": [up to {ABSTRACT_BATCH} more relevant candidates with has_abstract, to cite from the abstract]}}')
-                    ids = [sid for sid in ranked.get("source_ids", []) if sid in sources]
-                    state[rank_key] = list(dict.fromkeys(ids or sources))[:full_reads]
-                    state[f"abstracts_{iteration}"] = [
-                        sid for sid in dict.fromkeys(ranked.get("abstract_ids") or [])
-                        if sid in sources and sid not in state[rank_key]
-                        and len((sources[sid].get("meta") or {}).get("abstract") or "") >= ABSTRACT_MIN][:ABSTRACT_BATCH]
-                    self.store.checkpoint(subq["id"], state=state)
-                if not self.share_spent():
-                    await self.extract_abstracts(subq, state.get(f"abstracts_{iteration}") or [], state, round)
-                for source_id in state[rank_key]:
-                    if self.share_spent():
-                        break
-                    source = self.store.get_source(source_id)
-                    if source is None:
-                        continue
-                    source = await self.read(source)
-                    await self.extract(subq, source, state, round)
-                # Follow at most two links from first-hop pages, never links of links.
-                hop_key = f"hops_{iteration}"
-                if hop_key not in state:
-                    links = list(dict.fromkeys(link for sid in state[rank_key]
-                        for link in (self.store.get_source(sid) or {}).get("links", [])))
-                    remaining = max(0, 2 - len(state.get("hops_used", [])))
-                    if links and remaining and not self.run()["user_finish"]:
-                        selection = await self.llm("triage_links", dict(question=subq["text"], links=links),
-                            '{"links": [up to 2 URLs from the supplied references/source/PDF links only]}')
-                        chosen = list(dict.fromkeys(x for x in selection.get("links", []) if x in links))[:remaining]
-                    else:
-                        chosen = []
-                    state[hop_key] = chosen
-                    state.setdefault("hops_used", []).extend(chosen)
-                    self.store.checkpoint(subq["id"], state=state)
-                for link in state[hop_key]:
-                    if self.share_spent():
-                        break
-                    source = await self.read(dict(url=link, title=link))
-                    await self.extract(subq, source, state, round)
+                spent = False
+                try:
+                    candidates = []
+                    for query in state["queries"]:
+                        candidates.extend(await self.search(subq, query, round))
+                    candidates.extend(await self.library(subq, state, round))
+                    sources = {}
+                    for hit in candidates:
+                        try:
+                            source = self.store.source(self.task_id, hit)
+                        except ValueError:
+                            continue
+                        if source["id"] not in sources and source["status"] == "found":
+                            await self.emit({"type": "source", **{k: source[k] for k in ("title", "domain", "status", "label")}, "source_id": source["id"]})
+                        if source["status"] != "unreadable":
+                            sources[source["id"]] = source
+                    rank_key = f"ranked_{iteration}"
+                    full_reads = FULL_READS.get(self.run()["depth"], 4)
+                    if rank_key not in state:
+                        ranked = await self.llm("triage", dict(question=subq["text"], candidates=[
+                            {**{k: source[k] for k in ("id", "url", "title", "domain", "published", "status")},
+                             "quality": quality_label(source_quality(source), "en"),
+                             "has_abstract": len((source.get("meta") or {}).get("abstract") or "") >= ABSTRACT_MIN}
+                            for source in sources.values()]),
+                            f'{{"source_ids": [up to {full_reads} candidate ids to read in full, ranked by relevance and quality], '
+                            f'"abstract_ids": [up to {ABSTRACT_BATCH} more relevant candidates with has_abstract, to cite from the abstract]}}')
+                        ids = [sid for sid in ranked.get("source_ids", []) if sid in sources]
+                        state[rank_key] = list(dict.fromkeys(ids or sources))[:full_reads]
+                        state[f"abstracts_{iteration}"] = [
+                            sid for sid in dict.fromkeys(ranked.get("abstract_ids") or [])
+                            if sid in sources and sid not in state[rank_key]
+                            and len((sources[sid].get("meta") or {}).get("abstract") or "") >= ABSTRACT_MIN][:ABSTRACT_BATCH]
+                        self.store.checkpoint(subq["id"], state=state)
+                    if not self.share_spent():
+                        await self.extract_abstracts(subq, state.get(f"abstracts_{iteration}") or [], state, round)
+                    for source_id in state[rank_key]:
+                        if self.share_spent():
+                            break
+                        source = self.store.get_source(source_id)
+                        if source is None:
+                            continue
+                        source = await self.read(source)
+                        await self.extract(subq, source, state, round)
+                    # Follow at most two links from first-hop pages, never links of links.
+                    hop_key = f"hops_{iteration}"
+                    if hop_key not in state:
+                        links = list(dict.fromkeys(link for sid in state[rank_key]
+                            for link in (self.store.get_source(sid) or {}).get("links", [])))
+                        remaining = max(0, 2 - len(state.get("hops_used", [])))
+                        if links and remaining and not self.run()["user_finish"]:
+                            selection = await self.llm("triage_links", dict(question=subq["text"], links=links),
+                                '{"links": [up to 2 URLs from the supplied references/source/PDF links only]}')
+                            chosen = list(dict.fromkeys(x for x in selection.get("links", []) if x in links))[:remaining]
+                        else:
+                            chosen = []
+                        state[hop_key] = chosen
+                        state.setdefault("hops_used", []).extend(chosen)
+                        self.store.checkpoint(subq["id"], state=state)
+                    for link in state[hop_key]:
+                        if self.share_spent():
+                            break
+                        source = await self.read(dict(url=link, title=link))
+                        await self.extract(subq, source, state, round)
+                except _ShareSpent:
+                    # This subquestion's share is used up: the evaluator still judges what was found
+                    # (its call is reserved), so the report knows what is answered and what is thin.
+                    spent = True
                 reflect_key = f"reflect_{iteration}"
                 if reflect_key not in state:
                     reflection = await self.llm("reflect", dict(question=subq["text"], cards=self.compact_cards(subq["id"])),
@@ -1197,7 +1207,7 @@ class _Runner:
                     self.store.checkpoint(subq["id"], state=state)
                 reflection = state[reflect_key]
                 answered = reflection.get("answered") is True
-                if answered or not reflection.get("new_queries") or iteration == 1:
+                if answered or not reflection.get("new_queries") or iteration == 1 or spent:
                     break
                 state["queries"] = [q[:300] for q in reflection["new_queries"][:3] if isinstance(q, str)]
                 state["iteration"] = iteration + 1

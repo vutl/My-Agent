@@ -1824,3 +1824,18 @@ def test_every_subquestion_gets_a_share_of_worker_calls(env, monkeypatch):
     searched = {q["id"]: bool(env.store.queries(tid, q["id"], 1)) for q in env.store.subquestions(tid)}
     assert len(searched) == 3 and all(searched.values()), searched
     assert env.store.get(tid)["usage"]["worker_calls"] <= 9
+
+
+def test_the_evaluator_judges_every_subquestion_even_when_its_share_runs_out(env, monkeypatch):
+    # Run aab5ae32: 4 of 8 subquestions used their share on reading and extraction and never got
+    # the evaluator's verdict (answered? what to search next?). Its call is now kept back.
+    from app.services import research
+    monkeypatch.setitem(research.DEPTHS["quick"], "worker_calls", 9)
+    env.settings.research_workers = 1
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    assert env.tasks.get(tid).status == "done"
+    for q in env.store.subquestions(tid):
+        if env.store.queries(tid, q["id"], 1):
+            assert any(key.startswith("reflect_") for key in q["state"]), q["text"]
+    assert env.store.get(tid)["usage"]["worker_calls"] <= 9
