@@ -88,8 +88,11 @@ def audit(connection, task_id):
     long_captions = [c for c in shown if len(c) > 220]
     row("INFO", "paper figures", f"offered {len(coverage.get('figures_offered') or [])}, selected {len(selected)}, "
                                  f"shown {len(shown)}, re-cropped {sum(1 for v in checks.values() if v.get('recropped'))}")
-    row("PASS" if all(v.get("complete") is not False or k not in selected for k, v in checks.items()) else "FAIL",
-        "shown figures complete", f"{sum(1 for v in checks.values() if v.get('complete'))}/{len(checks)} checked complete")
+    retained = set(payload.get("retained_asset_ids") or [])
+    cut_shown = [k for k, v in checks.items() if v.get("complete") is False and k in retained]
+    row("PASS" if not cut_shown else "FAIL", "no cut-off figure shown",
+        f"{sum(1 for v in checks.values() if v.get('complete'))}/{len(checks)} checked complete; "
+        f"{sum(1 for v in checks.values() if v.get('complete') is False)} left out; {len(cut_shown)} cut-off shown")
     row("PASS" if not long_captions else "FAIL", "captions end where the figure's caption ends",
         f"{len(long_captions)} over 220 chars" + (f": {long_captions[0][:120]}…" if long_captions else ""))
     trimmed = coverage.get("figure_captions") or {}

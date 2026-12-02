@@ -247,6 +247,15 @@ class ResearchStore(FulltextStoreMixin):
         with connect(self.db_path) as connection:
             return [_decode(r) for r in connection.execute("SELECT * FROM research_sources WHERE task_id=? ORDER BY rowid", (task_id,))]
 
+    def merge_meta(self, source_id, updates):
+        """Add scholarly metadata learned after the source was stored (e.g. where a preprint was published)."""
+        with connect(self.db_path) as connection:
+            row = connection.execute("SELECT meta_json FROM research_sources WHERE id=?", (source_id,)).fetchone()
+            if row is None:
+                return
+            meta = {**json.loads(row[0] or "{}"), **updates}
+            connection.execute("UPDATE research_sources SET meta_json=? WHERE id=?", (_json(meta), source_id))
+
     def get_source(self, source_id):
         with connect(self.db_path) as connection:
             return self._get_source(connection, source_id)

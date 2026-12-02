@@ -85,3 +85,75 @@ def test_abstracts_become_cited_abstract_only_sources(env, monkeypatch):
                and len((s.get("meta") or {}).get("abstract") or "") >= runner.ABSTRACT_MIN]
     assert uncited
     assert json.dumps(cards[0]["provenance"]) == "[]"
+
+
+def test_an_arxiv_paper_published_at_a_venue_counts_as_peer_reviewed(monkeypatch):
+    """Run 67a458ea: GMAN (AAAI), TimeXer (NeurIPS) and STAEformer (CIKM) came from the arXiv search,
+    which has no venue, and were all labelled preprints."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.agents import research_runner
+
+    stored = {
+        "a": dict(id="a", url="http://arxiv.org/abs/1911.08415v2", title="GMAN", kind="paper", meta=dict(venue="", year=2019)),
+        "b": dict(id="b", url="https://arxiv.org/pdf/2404.12460", title="Map matching", kind="paper", meta=dict(venue="")),
+        "c": dict(id="c", url="https://example.org/blog", title="Blog", kind="web", meta={}),
+    }
+
+    class Store:
+        def merge_meta(self, source_id, updates):
+            stored[source_id]["meta"] = {**stored[source_id]["meta"], **updates}
+
+        def get_source(self, source_id):
+            return stored[source_id]
+
+    asked = []
+
+    async def venues(ids, settings=None):
+        asked.append(sorted(ids))
+        return {"1911.08415": dict(venue="Proceedings of the AAAI Conference on Artificial Intelligence", year=2020,
+                                   citations=2550, doi="10.1609/aaai.v34i01.5477"),
+                "2404.12460": dict(venue="", year=2024, citations=9, doi="")}
+    monkeypatch.setattr(research_runner, "published_venues", venues)
+    runner = SimpleNamespace(store=Store(), settings=None)
+    result = asyncio.run(research_runner._Runner.enrich_venues(runner, dict(stored)))
+    assert asked == [["1911.08415", "2404.12460"]]                 # only arXiv papers without a venue
+    assert source_quality(result["a"])["tier"] == "peer_reviewed"
+    assert source_quality(result["b"])["tier"] == "preprint" and result["b"]["meta"]["citations"] == 9
+    asyncio.run(research_runner._Runner.enrich_venues(runner, dict(stored)))
+    assert len(asked) == 1                                          # looked up once per paper
+
+    async def down(ids, settings=None):
+        raise TimeoutError
+    monkeypatch.setattr(research_runner, "published_venues", down)
+    fresh = {"d": dict(id="d", url="https://arxiv.org/abs/2001.02908", title="STTN", kind="paper", meta={})}
+    stored.update(fresh)
+    assert asyncio.run(research_runner._Runner.enrich_venues(runner, dict(fresh)))["d"]["meta"] == {}   # best effort
+
+
+def test_openalex_maps_published_versions_back_to_their_arxiv_ids(monkeypatch):
+    from app.tools import research_sources
+
+    class Response:
+        def json(self):
+            return {"results": [
+                {"doi": "https://doi.org/10.1609/aaai.v34i01.5477", "publication_year": 2020, "cited_by_count": 2550,
+                 "locations": [{"source": {"display_name": "Proceedings of the AAAI Conference on Artificial Intelligence",
+                                           "type": "conference"}, "version": "publishedVersion", "landing_page_url": "https://ojs.aaai.org/x"},
+                               {"source": {"display_name": "arXiv", "type": "repository"}, "version": "submittedVersion",
+                                "landing_page_url": "https://arxiv.org/abs/1911.08415"}]},
+                {"doi": "https://doi.org/10.48550/arxiv.2404.12460", "publication_year": 2024, "cited_by_count": 9,
+                 "locations": [{"source": {"display_name": "arXiv", "type": "repository"}, "version": "submittedVersion"}]}]}
+
+    seen = []
+
+    async def get(client, url, **kwargs):
+        seen.append(kwargs["params"]["filter"])
+        return Response()
+    monkeypatch.setattr(research_sources, "_get", get)
+    found = asyncio.run(research_sources.published_venues(["1911.08415", "2404.12460", "not-an-id"]))
+    assert seen == ["doi:10.48550/arxiv.1911.08415|10.48550/arxiv.2404.12460"]
+    assert found["1911.08415"]["venue"].startswith("Proceedings of the AAAI") and found["1911.08415"]["doi"] == "10.1609/aaai.v34i01.5477"
+    assert found["2404.12460"] == dict(venue="", year=2024, citations=9, doi="")
+    assert research_sources.arxiv_id("https://ar5iv.labs.arxiv.org/html/1905.10709") == "1905.10709"

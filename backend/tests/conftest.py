@@ -332,3 +332,13 @@ def offline_figure_check(monkeypatch):
     """Reports never ask the real vision model in tests."""
     from app.agents import research_runner
     monkeypatch.setattr(research_runner, "vision_figure_check", lambda settings: None)
+
+
+@pytest.fixture(autouse=True)
+def offline_venue_lookup(monkeypatch):
+    """Research tests never call OpenAlex for published venues."""
+    from app.agents import research_runner
+
+    async def none(ids, settings=None):
+        return {}
+    monkeypatch.setattr(research_runner, "published_venues", none)

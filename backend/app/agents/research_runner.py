@@ -25,7 +25,7 @@ from app.services.numeric_grounding import _number_candidates
 from app.services.research import ANGLES, DEPTHS, HINTS, ResearchStore, budget_ratio
 from app.tools.search_providers import setting
 from app.tools.web import FetchedDocument, fetch_document, search_hits
-from app.tools.research_sources import find_papers
+from app.tools.research_sources import arxiv_id, find_papers, published_venues
 from app.tools.scholarly import scholarly_identity, scholarly_pdf_links, scholarly_conflict
 from app.services.research_evidence import normalise as _normalise, quote_matches, card_provenance
 from app.services.research_workspace import atomic_write_text, workspace_lease, owned_path
@@ -1113,6 +1113,36 @@ class _Runner:
         share = self.subq_share.get()
         return share is not None and share["used"] >= share["limit"] - REFLECT_RESERVE
 
+    async def enrich_venues(self, sources):
+        """arXiv hits carry no venue, so a published paper (AAAI, NeurIPS, a journal) looked like a preprint.
+        Look up where each was published (one OpenAlex request per 50 papers) before quality is judged.
+        Best effort: on failure the papers stay preprints, as before."""
+        todo = {}
+        for source in sources.values():
+            meta = source.get("meta") or {}
+            identity = arxiv_id(source.get("url") or "") or arxiv_id(source.get("pdf_url") or "")
+            venue = str(meta.get("venue") or "")
+            if identity and not meta.get("venue_checked") and (not venue or "arxiv" in venue.casefold()):
+                todo.setdefault(identity, []).append(source["id"])
+        if not todo:
+            return sources
+        try:
+            found = await asyncio.wait_for(published_venues(list(todo), self.settings), 30)
+        except Exception:
+            return sources
+        for identity, source_ids in todo.items():
+            record = found.get(identity, {})
+            updates = {"venue_checked": True}
+            if record.get("venue"):
+                updates.update(venue=record["venue"], doi=record.get("doi") or "")
+            if isinstance(record.get("citations"), int):
+                updates["citations"] = record["citations"]
+            if record.get("year"):
+                updates.setdefault("year", record["year"])
+            for source_id in source_ids:
+                self.store.merge_meta(source_id, updates)
+        return {key: self.store.get_source(source["id"]) or source for key, source in sources.items()}
+
     async def worker(self, subq, round):
         token = self.start_share(subq, round)
         try:
@@ -1164,6 +1194,7 @@ class _Runner:
                     rank_key = f"ranked_{iteration}"
                     full_reads = FULL_READS.get(self.run()["depth"], 4)
                     if rank_key not in state:
+                        sources = await self.enrich_venues(sources)
                         ranked = await self.llm("triage", dict(question=subq["text"], candidates=[
                             {**{k: source[k] for k in ("id", "url", "title", "domain", "published", "status")},
                              "quality": quality_label(source_quality(source), "en"),

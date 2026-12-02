@@ -220,6 +220,46 @@ async def _papers(source: str, query: str, count: int, year: int | None, setting
         return result
 
 
+ARXIV_ID = re.compile(r"(?:arxiv\.org/(?:abs|pdf)/|ar5iv(?:\.labs\.arxiv)?\.org/(?:abs|html)/|arxiv\.)(\d{4}\.\d{4,5})", re.I)
+
+
+def arxiv_id(url: str) -> str:
+    """The new-style arXiv id in an arXiv, ar5iv or arXiv-DOI URL ('' otherwise)."""
+    match = ARXIV_ID.search(url or "")
+    return match.group(1) if match else ""
+
+
+async def published_venues(ids: list[str], settings=None) -> dict[str, dict]:
+    """Where arXiv papers were published, from OpenAlex (which merges a preprint with its journal or
+    conference version): {arxiv id: {venue, year, citations, doi}}; venue is '' when only the preprint
+    is known. Unknown ids are left out. One request per 50 ids."""
+    found = {}
+    ids = list(dict.fromkeys(i for i in ids if re.fullmatch(r"\d{4}\.\d{4,5}", i or "")))
+    params_base = {"select": "doi,publication_year,cited_by_count,locations", "per-page": 50}
+    if mailto := setting(settings, "openalex_mailto"):
+        params_base["mailto"] = mailto
+    headers = dict(_HEADERS)
+    if key := setting(settings, "openalex_api_key"):
+        headers["Authorization"] = f"Bearer {key}"
+    async with httpx.AsyncClient(timeout=20, headers=headers, follow_redirects=True) as client:
+        for start in range(0, len(ids), 50):
+            batch = ids[start:start + 50]
+            params = {**params_base, "filter": "doi:" + "|".join(f"10.48550/arxiv.{i}" for i in batch)}
+            data = (await _get(client, "https://api.openalex.org/works", params=params)).json()
+            for work in data.get("results", []):
+                locations = work.get("locations") or []
+                matched = {arxiv_id(l.get("landing_page_url") or "") or arxiv_id(l.get("pdf_url") or "") for l in locations}
+                matched |= {arxiv_id(work.get("doi") or "")}
+                published = next((l for l in locations if (l.get("source") or {}).get("type") in {"journal", "conference"}
+                                  and l.get("version") == "publishedVersion"), None)
+                record = dict(venue=((published or {}).get("source") or {}).get("display_name") or "",
+                              year=work.get("publication_year"), citations=work.get("cited_by_count"),
+                              doi=_doi(work.get("doi") or "") if published else "")
+                for identity in matched & set(batch):
+                    found[identity] = record
+    return found
+
+
 class _PaperResults(list):
     """List core result retaining adapter health for the existing tool receipt."""
     def __init__(self, papers, providers):
