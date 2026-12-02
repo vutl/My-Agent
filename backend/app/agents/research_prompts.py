@@ -3,6 +3,8 @@
 The first line of every system prompt stays the ``RESEARCH_<ROLE>`` marker
 (tests key fake responses on it); these instructions follow it.
 """
+from app.agents.style import VIETNAMESE_TERMS
+
 
 CONTEXT = (
     "You are one step of Aya's deep-research pipeline. Other steps search the web, academic indexes and "
@@ -119,6 +121,8 @@ def output_limit(role, depth):
 def system_prompt(role: str, schema: str, *, untrusted_rule: str, language: str | None = None) -> str:
     language_rule = (f"Report language: {language}. Write every prose field (claims, subquestions, notes, "
                      "assumptions) in it; quotes stay in the page's language.") if language else ""
+    if language and str(language).startswith("vi"):
+        language_rule += " " + VIETNAMESE_TERMS
     parts = [f"RESEARCH_{role.upper()}", CONTEXT, ROLES.get(role, ""), language_rule,
              "You are Aya. " + untrusted_rule, f"Return JSON only: {schema}"]
     return "\n".join(part for part in parts if part)

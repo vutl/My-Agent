@@ -533,3 +533,15 @@ def test_a_cited_sources_year_and_venue_are_grounded_numbers():
 def test_formula_paragraphs_must_name_their_work():
     assert "names the work it comes from" in INSTRUCTIONS["report_section"]
     assert "symbol for symbol" in INSTRUCTIONS["report_verify"]
+
+
+def test_vietnamese_keeps_english_terms_of_art_everywhere_aya_writes():
+    from app.agents.graph import ANSWER_STYLE
+    from app.agents.research_prompts import system_prompt
+    from app.agents.style import VIETNAMESE_TERMS
+
+    assert "downstream task" in VIETNAMESE_TERMS
+    assert VIETNAMESE_TERMS in INSTRUCTIONS["report_section"] and VIETNAMESE_TERMS in INSTRUCTIONS["report_overview"]
+    assert VIETNAMESE_TERMS in ANSWER_STYLE
+    assert VIETNAMESE_TERMS in system_prompt("scope", "{}", untrusted_rule="", language="vi")
+    assert VIETNAMESE_TERMS not in system_prompt("scope", "{}", untrusted_rule="", language="en")

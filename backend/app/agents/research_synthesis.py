@@ -17,6 +17,7 @@ import unicodedata
 from app.agents.research_report_math import prose_parts
 from app.services.research_quality import quality_label, source_quality
 from app.agents.research_report_visuals import VisualContractError, diagram_text, parse_chart, parse_diagram
+from app.agents.style import VIETNAMESE_TERMS
 from app.agents.svg_icons import ICON_NAMES
 
 
@@ -43,6 +44,7 @@ VOICE = (
     "parallel points, quote (one sentence the reader should remember) and subheading ({style:'subheading',text}, a short "
     "question or claim, no card_ids) to break a long section. kind (finding|inference|proposal) is metadata for the "
     "reviewer; an inference or proposal must still read as Aya's judgement in its wording. "
+    + VIETNAMESE_TERMS + " "
 )
 
 NUMBER = re.compile(r"(?<!\w)[+−-]?\d+(?:[.,]\d+)*(?:[eE][+−-]?\d+)?")

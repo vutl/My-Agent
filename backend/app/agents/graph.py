@@ -3,6 +3,7 @@ import re
 
 from langgraph.graph import END, StateGraph
 
+from app.agents.style import VIETNAMESE_TERMS
 from app.agents.state import AgentState
 from app.llm.ollama_client import OllamaClient
 from app.tools.capabilities import capability_prompt
@@ -1086,7 +1087,8 @@ ANSWER_STYLE = (
     "better (see Visuals). Bold only the few terms a reader must not miss.\n"
     "- Explain mechanisms and give a concrete example; say what is commonly misunderstood; give your own view with "
     "reasons when asked to judge, and say plainly what is uncertain, once.\n"
-    "- No filler, no restating the question, no labels like 'Kết quả:'/'Diễn giải:'."
+    "- No filler, no restating the question, no labels like 'Kết quả:'/'Diễn giải:'.\n"
+    "- " + VIETNAMESE_TERMS
 )
 
 # The app draws these fenced blocks (apps/desktop/src/components/chat/visuals).
