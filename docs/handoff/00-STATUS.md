@@ -1,5 +1,18 @@
 # 00 — Status snapshot (updated 2026-12-02)
 
+## 2026-12-02 — Report voice rewrite (`612883c7`)
+
+- Compared against the ChatGPT deep-research PDFs in `pdf/` (SwarmBridge set): thesis first, analyst
+  voice with positions, argument (claim → reason → evidence → implication), question/claim headings,
+  bullets/quotes/math/tables, light citations, no meta-talk.
+- Synthesis v7: VOICE guide for section and overview writers; block styles paragraph/bullets/quote/
+  subheading; kinds are review metadata (no visible "Kết quả:/Diễn giải:/Đề xuất:"); "Kết luận chính"
+  first; status line moved to the limits section; citations `[W4 tr. 3]` (one page link).
+- Chat/RAG/tool-loop prompts share ANSWER_STYLE.
+- MarkdownBlock infinite loop fixed (paragraph starting like an unclosed `$$`): likely the earlier
+  browser freeze.
+- Re-synthesis on run 65e3f1df evidence (~30 calls) reads as a briefing; sample PDF checked.
+
 ## 2026-12-02 — Live standard run 65e3f1df, and fixes
 
 - Run: 26 sources read, 13 cited, 107 cards; 10 sections, 2 Aya-drawn diagrams, 2 tables,

@@ -513,3 +513,4 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/04-DONE-before-
 - 2026-12-02 — R4b report side panel and report card; ```chart/```mermaid/```svg rendering in chat with prompt guidance; numeric grounding masks visual layout; make_document tool (PDF via Typst, docx, tex, LaTeX PDF via tectonic, md).
 - 2026-12-02 — Research report visuals: reviewed comparison tables, charts drawn only from reviewed table cells, reviewed diagrams; SVG in the Typst PDF; cleaner Typst tables.
 - 2026-12-02 — Live standard run 65e3f1df; paper-figure selection by the visuals step; shared crops for duplicate captions; placeholder source titles; SVG icon set; drawing-request routing fix.
+- 2026-12-02 — Research report voice rewrite (synthesis v7: briefing voice, block styles, conclusions first, compact citations); ANSWER_STYLE for chat; MarkdownBlock stall fix.
