@@ -252,3 +252,58 @@ export function searchHybrid(input: {
     collection_id: input.collection_id || null
   });
 }
+
+// ─── Research reports ──────────────────────────────────────────────────────
+
+export interface ResearchListItem {
+  task_id: string;
+  question: string;
+  depth: string;
+  stage: string;
+  status: string;
+  conversation_id: string | null;
+  created_at: string;
+  report_status: string | null;
+  has_report: boolean;
+}
+
+export interface ResearchReportSource {
+  id: string;
+  title: string;
+  url: string | null;
+}
+
+export type ReportFileKind = "pdf" | "markdown" | "evidence" | "typst";
+
+export interface ResearchReport {
+  task_id: string;
+  question: string;
+  depth: string;
+  created_at: string;
+  text: string;
+  sources: ResearchReportSource[];
+  report_status: string | null;
+  report_reason: string | null;
+  pdf_status: string | null;
+  pdf_reason: string | null;
+  files: Record<ReportFileKind, boolean>;
+  folder: string | null;
+}
+
+export function listResearchReports(limit = 30): Promise<ResearchListItem[]> {
+  return readJson<ResearchListItem[]>(`/research?limit=${limit}`);
+}
+
+export function getResearchReport(taskId: string): Promise<ResearchReport> {
+  return readJson<ResearchReport>(`/research/${encodeURIComponent(taskId)}/report`);
+}
+
+export function reportFileUrl(taskId: string, kind: ReportFileKind, download = false): string {
+  return `${API_BASE_URL}/research/${encodeURIComponent(taskId)}/report/${kind}${download ? "?download=true" : ""}`;
+}
+
+export async function getReportText(taskId: string, kind: "evidence" | "markdown"): Promise<string> {
+  const response = await fetch(reportFileUrl(taskId, kind), { signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  return response.text();
+}

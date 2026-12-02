@@ -3,7 +3,7 @@ import json
 import sqlite3
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pathlib import Path
 
@@ -82,6 +82,75 @@ def create(body: CreateResearch, settings: Config):
     except (ValueError, KeyError, sqlite3.IntegrityError):
         raise HTTPException(422, "Invalid research request") from None
     return {"task_id": task_id}
+
+
+@router.get("")
+def reports(settings: Config, limit: int = Query(30, ge=1, le=200)):
+    """Recent research runs, newest first, for the report panel's list."""
+    with connect(settings.sqlite_db_path) as connection:
+        rows = connection.execute(
+            "SELECT r.task_id, r.question, r.depth, r.stage, r.created_at, t.status, t.conversation_id "
+            "FROM research_runs r JOIN tasks t ON t.id = r.task_id ORDER BY r.created_at DESC LIMIT ?", (limit,)).fetchall()
+    result = []
+    for row in rows:
+        answer = _report_payload(settings.sqlite_db_path, row["task_id"])
+        result.append(dict(task_id=row["task_id"], question=row["question"], depth=row["depth"], stage=row["stage"],
+                           status=row["status"], conversation_id=row["conversation_id"], created_at=row["created_at"],
+                           report_status=answer.get("report_status") if answer else None, has_report=bool(answer)))
+    return result
+
+
+def _report_payload(db_path, task_id):
+    """The research's final report answer (not an answer to one of its questions)."""
+    with connect(db_path) as connection:
+        row = connection.execute(
+            "SELECT payload_json FROM task_events WHERE task_id=? AND kind='answer' "
+            "AND json_extract(payload_json, '$.ask_seq') IS NULL AND json_extract(payload_json, '$.text') IS NOT NULL "
+            "ORDER BY seq DESC LIMIT 1", (task_id,)).fetchone()
+    return json.loads(row["payload_json"]) if row else None
+
+
+REPORT_FILES = {"pdf": ("pdf", "application/pdf", "report.pdf"),
+                "markdown": ("report", "text/markdown; charset=utf-8", "report.md"),
+                "evidence": ("evidence", "text/markdown; charset=utf-8", "evidence.md"),
+                "typst": ("typst", "text/plain; charset=utf-8", "report.typ")}
+
+
+def _export_path(settings, payload, kind):
+    """An exported file of the report, only from inside the workspace's reports folder."""
+    raw = ((payload or {}).get("exports") or {}).get(REPORT_FILES[kind][0])
+    if not raw:
+        return None
+    root = (settings.assistant_workspace / "reports").resolve()
+    path = Path(raw).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        return None
+    return path
+
+
+@router.get("/{task_id}/report")
+def report(task_id: str, settings: Config):
+    run = _store(settings, task_id).get(task_id)
+    payload = _report_payload(settings.sqlite_db_path, task_id)
+    if payload is None:
+        raise HTTPException(404, "Report not ready")
+    files = {kind: _export_path(settings, payload, kind) is not None for kind in REPORT_FILES}
+    folder = _export_path(settings, payload, "markdown")
+    return dict(task_id=task_id, question=run["question"], depth=run["depth"], created_at=run["created_at"],
+                text=payload["text"], sources=payload.get("sources") or [], report_status=payload.get("report_status"),
+                report_reason=payload.get("report_reason"), pdf_status=payload.get("pdf_status"),
+                pdf_reason=payload.get("pdf_reason"), files=files, folder=str(folder.parent) if folder else None)
+
+
+@router.get("/{task_id}/report/{kind}")
+def report_file(task_id: str, kind: Literal["pdf", "markdown", "evidence", "typst"], settings: Config, download: bool = False):
+    _store(settings, task_id)
+    path = _export_path(settings, _report_payload(settings.sqlite_db_path, task_id), kind)
+    if path is None:
+        raise HTTPException(404, "Report file not found")
+    _, media_type, name = REPORT_FILES[kind]
+    return FileResponse(path, media_type=media_type, filename=name,
+                        content_disposition_type="attachment" if download else "inline")
 
 
 @router.get("/{task_id}")

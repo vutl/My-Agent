@@ -6,10 +6,12 @@ import {
   isLowSignalFigure,
 } from "../../lib/figureCaption";
 import { MarkdownBlock } from "./MarkdownBlock";
+import { renderMarkdownImage } from "./MarkdownImage";
 import { AskCard } from "./AskCard";
 import { TaskCard } from "./TaskCard";
 import { ToolCalls } from "./ToolCalls";
 import { FigureLightbox, type FigurePreview } from "./FigureLightbox";
+import { REPORT_MESSAGE_PREFIX, ReportCard } from "../report/ReportCard";
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -49,12 +51,15 @@ export const MessageBubble = memo(function MessageBubble({ message, onAnswer }: 
         {message.task ? <TaskCard task={message.task} events={message.taskEvents} calls={taskCalls} /> : null}
         {otherCalls.length > 0 ? <ToolCalls calls={otherCalls} /> : null}
         {message.ask ? <AskCard ask={message.ask} onAnswer={onAnswer} /> : null}
-        {message.content || message.pending ? (
+        {message.id.startsWith(REPORT_MESSAGE_PREFIX) && !message.pending ? (
+          <ReportCard taskId={message.id.slice(REPORT_MESSAGE_PREFIX.length)} content={message.content} />
+        ) : message.content || message.pending ? (
           <MarkdownBlock
             content={message.content}
             sources={message.sources}
             citations={message.citations}
             isStreaming={Boolean(message.pending)}
+            renderImage={renderMarkdownImage}
           />
         ) : (
           <span className="message-placeholder">…</span>

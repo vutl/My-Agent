@@ -1,4 +1,4 @@
-import { Fragment, ReactNode, useMemo } from "react";
+import { Fragment, MouseEvent, ReactNode, useMemo } from "react";
 import katex from "katex";
 
 import type { Citation, RetrievedDocument } from "../../lib/types";
@@ -8,6 +8,10 @@ interface MarkdownBlockProps {
   sources?: RetrievedDocument[];
   citations?: Citation[];
   isStreaming?: boolean;
+  /** Resolves a relative link (e.g. `evidence.md` in a report); null leaves it as text. */
+  resolveLink?: (href: string) => (() => void) | null;
+  /** Renders a block image (`![alt](src)`); the default shows https images only. */
+  renderImage?: (alt: string, src: string) => ReactNode;
 }
 
 interface SourceEntry {
@@ -35,9 +39,20 @@ type Block =
   | { type: "table"; headers: TableCell[]; rows: TableCell[][] }
   | { type: "code"; lang: string; content: string }
   | { type: "math"; content: string }
+  | { type: "image"; alt: string; src: string }
   | { type: "paragraph"; content: string };
 
-export function MarkdownBlock({ content, sources = [], citations = [], isStreaming = false }: MarkdownBlockProps) {
+interface RenderContext {
+  sourceMap: SourceMap;
+  resolveLink?: (href: string) => (() => void) | null;
+  renderImage?: (alt: string, src: string) => ReactNode;
+}
+
+const IMAGE_LINE = /^!\[([^\]]*)\]\((<[^>\s]+>|[^)\s]+)\)\s*$/;
+// "[W1]: #source-…" reference definitions: they only serve Markdown readers.
+const REFERENCE_DEFINITION = /^\[[^\]]+\]:\s+#[\w-]+\s*$/;
+
+export function MarkdownBlock({ content, sources = [], citations = [], isStreaming = false, resolveLink, renderImage }: MarkdownBlockProps) {
   const blocks = useMemo(
     () => parseBlocks(content, { isStreaming }),
     [content, isStreaming]
@@ -45,11 +60,11 @@ export function MarkdownBlock({ content, sources = [], citations = [], isStreami
   if (blocks.length === 0) {
     return isStreaming ? <div className="markdown-block streaming" aria-busy="true" /> : null;
   }
-  const sourceMap = buildSourceMap(sources, citations);
+  const context: RenderContext = { sourceMap: buildSourceMap(sources, citations), resolveLink, renderImage };
 
   return (
     <div className={`markdown-block${isStreaming ? " streaming" : ""}`} aria-busy={isStreaming}>
-      {blocks.map((block, index) => renderBlock(block, index, sourceMap))}
+      {blocks.map((block, index) => renderBlock(block, index, context))}
     </div>
   );
 }
@@ -131,6 +146,17 @@ function parseBlocks(content: string, options: { isStreaming?: boolean } = {}): 
       }
     }
 
+    if (REFERENCE_DEFINITION.test(line.trim())) {
+      index += 1;
+      continue;
+    }
+    const image = line.trim().match(IMAGE_LINE);
+    if (image) {
+      blocks.push({ type: "image", alt: image[1], src: image[2].replace(/^<|>$/g, "") });
+      index += 1;
+      continue;
+    }
+
     const heading = line.match(/^(#{1,4})\s+(.+)$/);
     if (heading) {
       blocks.push({ type: "heading", level: heading[1].length, content: heading[2].trim() });
@@ -176,6 +202,8 @@ function parseBlocks(content: string, options: { isStreaming?: boolean } = {}): 
         /^(\$\$|\\\[)/.test(current.trim()) ||
         /^(#{1,4})\s+/.test(current) ||
         reportAnchor(current) !== null ||
+        IMAGE_LINE.test(current.trim()) ||
+        REFERENCE_DEFINITION.test(current.trim()) ||
         (current === "<table>" && parseReportTable(lines, index) !== null) ||
         isTableStart(lines, index) ||
         /^\s*(-|\*)\s+/.test(current) ||
@@ -332,29 +360,29 @@ function decodeReportText(value: string): string {
   return value.replace(/&(?:amp|lt|gt|quot|#x27|#36);/g, (entity) => entities[entity]);
 }
 
-function renderTableCell(cell: TableCell, sourceMap: SourceMap): ReactNode {
-  if (typeof cell === "string") return renderInline(cell, sourceMap);
+function renderTableCell(cell: TableCell, context: RenderContext): ReactNode {
+  if (typeof cell === "string") return renderInline(cell, context);
   return cell.map((part, index) => {
     switch (part.type) {
       case "text": return <Fragment key={index}>{part.content}</Fragment>;
       case "math": return <span key={index} dangerouslySetInnerHTML={{ __html: renderLatex(part.content, part.display) }} />;
-      case "link": return <a key={index} href={`#${part.target}`}>[{part.content}]</a>;
+      case "link": return <a key={index} href={`#${part.target}`} onClick={scrollToAnchor}>[{part.content}]</a>;
       case "anchor": return <a key={index} id={part.target} />;
     }
   });
 }
 
-function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNode {
+function renderBlock(block: Block, index: number, context: RenderContext): ReactNode {
   switch (block.type) {
     case "anchor":
       return <a key={index} id={block.target} />;
     case "heading":
-      return renderHeading(block.level, block.content, index, sourceMap);
+      return renderHeading(block.level, block.content, index, context);
     case "ul":
       return (
         <ul key={index}>
           {block.items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInline(item, sourceMap)}</li>
+            <li key={itemIndex}>{renderInline(item, context)}</li>
           ))}
         </ul>
       );
@@ -362,7 +390,7 @@ function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNo
       return (
         <ol key={index}>
           {block.items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInline(item, sourceMap)}</li>
+            <li key={itemIndex}>{renderInline(item, context)}</li>
           ))}
         </ol>
       );
@@ -373,7 +401,7 @@ function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNo
             <thead>
               <tr>
                 {block.headers.map((header, headerIndex) => (
-                  <th key={headerIndex}>{renderTableCell(header, sourceMap)}</th>
+                  <th key={headerIndex}>{renderTableCell(header, context)}</th>
                 ))}
               </tr>
             </thead>
@@ -381,7 +409,7 @@ function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNo
               {block.rows.map((row, rowIndex) => (
                 <tr key={rowIndex}>
                   {row.map((cell, cellIndex) => (
-                    <td key={cellIndex}>{renderTableCell(cell, sourceMap)}</td>
+                    <td key={cellIndex}>{renderTableCell(cell, context)}</td>
                   ))}
                 </tr>
               ))}
@@ -407,13 +435,21 @@ function renderBlock(block: Block, index: number, sourceMap: SourceMap): ReactNo
           dangerouslySetInnerHTML={{ __html: renderLatex(block.content, true) }}
         />
       );
+    case "image":
+      return (
+        <Fragment key={index}>
+          {context.renderImage ? context.renderImage(block.alt, block.src)
+            : /^https:\/\//i.test(block.src) ? <img className="markdown-inline-image" alt={block.alt} src={block.src} />
+            : <p>{block.alt}</p>}
+        </Fragment>
+      );
     case "paragraph":
       return (
         <p key={index}>
           {block.content.split("\n").map((line, lineIndex) => (
             <Fragment key={lineIndex}>
               {lineIndex > 0 ? <br /> : null}
-              {renderInline(line, sourceMap)}
+              {renderInline(line, context)}
             </Fragment>
           ))}
         </p>
@@ -427,20 +463,43 @@ function renderHeading(
   level: number,
   text: string,
   key: string | number,
-  sourceMap: SourceMap
+  context: RenderContext
 ): ReactNode {
-  const content = renderInline(text, sourceMap);
+  const content = renderInline(text, context);
   if (level === 1) return <h1 key={key}>{content}</h1>;
   if (level === 2) return <h2 key={key}>{content}</h2>;
   if (level === 3) return <h3 key={key}>{content}</h3>;
   return <h4 key={key}>{content}</h4>;
 }
 
-function renderInline(text: string, sourceMap: SourceMap): ReactNode[] {
-  const parts = text
-    .split(/(\\\(.+?\\\)|\$\$[^$\n]+\$\$|\$[^$\n]+\$|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|\[[^\]]+\])/g)
-    .filter(Boolean);
+const INLINE_TOKENS = new RegExp(
+  [
+    String.raw`\\\(.+?\\\)`,                                   // \( … \)
+    String.raw`\$\$[^$\n]+\$\$`, String.raw`\$[^$\n]+\$`,          // $$ … $$, $ … $
+    String.raw`!?\[[^\]\n]+\]\((?:<[^>\s]+>|[^)\s]+)\)`,          // [text](url), ![alt](src)
+    String.raw`<https?:\/\/[^>\s]+>`,                             // <https://…>
+    String.raw`\\\[[^\]\n]*?\\\]`,                                // \[W1\] (escaped brackets)
+    String.raw`\*\*[^*]+\*\*`, String.raw`\*[^*\n]+\*`, "`[^`]+`", String.raw`\[[^\]]+\]`,
+  ].map((pattern) => `(?:${pattern})`).join("|"),
+  "g",
+);
+const INLINE_LINK = /^(!?)\[([^\]\n]+)\]\((?:<([^>\s]+)>|([^)\s]+))\)$/;
+
+function renderInline(text: string, context: RenderContext): ReactNode[] {
+  const { sourceMap } = context;
+  const parts = splitTokens(text, INLINE_TOKENS);
   return parts.map((part, index) => {
+    const link = part.match(INLINE_LINK);
+    if (link) {
+      return renderLink(link[2], link[3] ?? link[4], index, context, link[1] === "!");
+    }
+    if (/^<https?:\/\/[^>\s]+>$/.test(part)) {
+      const url = part.slice(1, -1);
+      return renderLink(url, url, index, context);
+    }
+    if (/^\\\[[^\]\n]*?\\\]$/.test(part)) {
+      return <Fragment key={index}>[{part.slice(2, -2)}]</Fragment>;
+    }
     if (part.startsWith("\\(") && part.endsWith("\\)")) {
       return (
         <span key={index} dangerouslySetInnerHTML={{ __html: renderLatex(part.slice(2, -2), false) }} />
@@ -494,8 +553,70 @@ function renderInline(text: string, sourceMap: SourceMap): ReactNode[] {
   });
 }
 
+function splitTokens(text: string, pattern: RegExp): string[] {
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    const at = match.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    parts.push(match[0]);
+    last = at + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+function renderLink(label: string, href: string, key: number, context: RenderContext, image = false): ReactNode {
+  if (image) {
+    return /^https:\/\//i.test(href)
+      ? <img key={key} className="markdown-inline-image" alt={label} src={href} />
+      : <Fragment key={key}>{label}</Fragment>;
+  }
+  if (/^#[A-Za-z][\w-]*$/.test(href)) {
+    // Report citations ([W4](#source-…)) read as labels, not as bare words.
+    const citation = /^[WS]\d+$/.test(label);
+    return (
+      <a key={key} href={href} onClick={scrollToAnchor} className={citation ? "markdown-cite" : undefined}>
+        {citation ? `[${label}]` : label}
+      </a>
+    );
+  }
+  if (/^https?:\/\//i.test(href)) {
+    return (
+      <a key={key} href={href} target="_blank" rel="noopener noreferrer" title={href}>
+        {label}
+      </a>
+    );
+  }
+  const open = context.resolveLink?.(href);
+  if (open) {
+    return (
+      <a key={key} href={href} onClick={(event) => { event.preventDefault(); open(); }}>
+        {label}
+      </a>
+    );
+  }
+  return <Fragment key={key}>{label}</Fragment>;
+}
+
+/** In-document links (#source-…, #claim-…) scroll inside the rendered block that holds them. */
+function scrollToAnchor(event: MouseEvent<HTMLAnchorElement>) {
+  const id = event.currentTarget.getAttribute("href")?.slice(1);
+  if (!id) return;
+  event.preventDefault();
+  const scope = event.currentTarget.closest("[data-anchor-scope]") ?? event.currentTarget.closest(".markdown-block");
+  const target = scope?.querySelector<HTMLElement>(`#${CSS.escape(id)}`) ?? document.getElementById(id);
+  if (!target) return;
+  // An empty <a id> has no box: scroll to what follows it.
+  const box = (target.textContent ? target : target.parentElement?.tagName === "TD" ? target.parentElement : target.nextElementSibling) as HTMLElement | null;
+  (box ?? target).scrollIntoView({ behavior: "smooth", block: "start" });
+  const flash = (box ?? target);
+  flash.classList.add("markdown-flash");
+  window.setTimeout(() => flash.classList.remove("markdown-flash"), 1600);
+}
+
 function renderPlainText(text: string, key: string | number): ReactNode {
-  const cleaned = cleanupOrphanMarkdown(text);
+  const cleaned = cleanupOrphanMarkdown(text).replace(/\\([\\`*_{}\[\]()#+\-.!|>])/g, "$1");
   const label = cleaned.match(/^([^:\n]{2,64}:)(\s+.+)$/);
   if (label && !/[.!?]$/.test(label[1])) {
     return (

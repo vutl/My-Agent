@@ -5,6 +5,7 @@ import { AgentTracePanel } from "../components/agent/AgentTracePanel";
 import { AyaStage } from "../components/avatar/AyaStage";
 import { ChatWindow } from "../components/chat/ChatWindow";
 import { Composer, type AgentReasoningMode } from "../components/chat/Composer";
+import { OPEN_REPORT_EVENT, ReportPanel, openReport } from "../components/report/ReportPanel";
 import {
   deleteConversation,
   getAgentDebugTrace,
@@ -77,6 +78,17 @@ export function ChatPage({ model, historySlot, onOpenChat, stageCollapsed, onSta
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [reportPanel, setReportPanel] = useState<{ open: boolean; taskId: string | null }>({ open: false, taskId: null });
+
+  // Report cards in the chat (and the history sidebar) open a report in the side panel.
+  useEffect(() => {
+    function onOpenReport(event: Event) {
+      const detail = (event as CustomEvent<{ taskId: string | null }>).detail;
+      setReportPanel({ open: true, taskId: detail?.taskId ?? null });
+    }
+    window.addEventListener(OPEN_REPORT_EVENT, onOpenReport);
+    return () => window.removeEventListener(OPEN_REPORT_EVENT, onOpenReport);
+  }, []);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState("checking backend");
   const [historyError, setHistoryError] = useState("");
@@ -740,7 +752,7 @@ export function ChatPage({ model, historySlot, onOpenChat, stageCollapsed, onSta
   }
 
   return (
-    <div className={stageCollapsed ? "chat-page chat-page--stage-collapsed" : "chat-page"}>
+    <div className={reportPanel.open ? "chat-page chat-page--report" : stageCollapsed ? "chat-page chat-page--stage-collapsed" : "chat-page"}>
       <section className="chat-surface">
         <ChatWindow
           messages={messages}
@@ -767,7 +779,13 @@ export function ChatPage({ model, historySlot, onOpenChat, stageCollapsed, onSta
           onCancel={cancelStream}
         />
       </section>
-      {stageCollapsed ? (
+      {reportPanel.open ? (
+        <ReportPanel
+          taskId={reportPanel.taskId}
+          onSelect={(taskId) => setReportPanel({ open: true, taskId })}
+          onClose={() => setReportPanel({ open: false, taskId: null })}
+        />
+      ) : stageCollapsed ? (
         <button type="button" className="aya-stage-reopen" onClick={() => onStageCollapsedChange(false)} title="Hiện Aya">
           <span aria-hidden="true">‹</span> Aya
           <span className={`aya-stage__dot aya-stage__dot--${stageState}`} aria-hidden="true" />
@@ -789,6 +807,9 @@ export function ChatPage({ model, historySlot, onOpenChat, stageCollapsed, onSta
             onClick={startNewConversation}
           >
             <span aria-hidden="true">＋</span> Cuộc trò chuyện mới
+          </button>
+          <button type="button" className="conversation-reports-button" onClick={() => openReport(null)}>
+            <span aria-hidden="true">▤</span> Báo cáo nghiên cứu
           </button>
           <div className="conversation-history-header">Gần đây</div>
           {historyError ? <p className="conversation-history-error">{historyError}</p> : null}

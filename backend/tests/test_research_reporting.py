@@ -350,3 +350,58 @@ def test_owner_loss_after_compilation_cannot_publish(env, monkeypatch):
         invoke(env, Model(), check=check)
     assert not list(env[0].assistant_workspace.rglob("manifest.json"))
     assert not list(env[0].assistant_workspace.rglob(".research-report-*"))
+
+
+def test_report_api_serves_the_final_report_and_only_workspace_files(env, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.research import router
+    from app.core.config import get_settings
+    from app.services.tasks import TaskStore
+
+    settings, tid, _store = env
+    report = invoke(env, Model())
+    tasks = TaskStore(settings.sqlite_db_path)
+    payload = report.answer_payload("budget")
+    tasks.append_event(tid, "answer", {"ask_seq": 1, "text": "Bắt đầu"})   # an answer to the plan question
+    tasks.append_event(tid, "answer", payload)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_settings] = lambda: settings
+    api = TestClient(app)
+
+    listed = api.get("/research").json()
+    assert [(x["task_id"], x["has_report"], x["report_status"]) for x in listed] == [(tid, True, "verified")]
+    body = api.get(f"/research/{tid}/report").json()
+    assert body["text"] == report.text and body["sources"][0]["id"] == "W1"
+    assert body["files"]["markdown"] and body["files"]["evidence"]
+    markdown = api.get(f"/research/{tid}/report/markdown?download=true")
+    assert markdown.status_code == 200 and "attachment" in markdown.headers["content-disposition"]
+    assert markdown.text == report.files.report.read_text(encoding="utf-8")
+    assert api.get(f"/research/{tid}/report/evidence").status_code == 200
+    assert api.get(f"/research/{tid}/report/secrets").status_code == 422
+    assert api.get("/research/missing/report").status_code == 404
+
+    # A payload pointing outside the workspace's reports folder is never served.
+    outside = tmp_path / "outside.md"
+    outside.write_text("private", encoding="utf-8")
+    tasks.append_event(tid, "answer", {**payload, "exports": {**payload["exports"], "report": str(outside)}})
+    assert api.get(f"/research/{tid}/report/markdown").status_code == 404
+    assert api.get(f"/research/{tid}/report").json()["files"]["markdown"] is False
+
+
+def test_report_api_reports_not_ready_without_a_final_answer(env):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.research import router
+    from app.core.config import get_settings
+
+    settings, tid, _store = env
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_settings] = lambda: settings
+    api = TestClient(app)
+    assert api.get(f"/research/{tid}/report").status_code == 404
+    assert api.get("/research").json()[0]["has_report"] is False
