@@ -25,7 +25,11 @@ ROLES = {
         "Write the research plan for the request. `objective`: one sentence saying what the final report will "
         "answer, phrased as the report's goal (not 'make a plan'). `subquestions`: the requested count, each "
         "answerable from sources, specific (names, metrics, time window), not overlapping; together they cover "
-        "the request. Pick each angle honestly; `source_hints` say where evidence lives (academic for papers, "
+        "the request. Choose the count within the range by how broad the request is. A good survey also reads "
+        "around the topic: when the request is an intersection of fields (A + B + C) or a niche where few works "
+        "may address it head-on, include one subquestion on the closest adjacent work it can borrow from (the "
+        "same problem without one ingredient, or the same technique in a neighbouring setting) and what would "
+        "transfer. Pick each angle honestly; `source_hints` say where evidence lives (academic for papers, "
         "official for standards, laws, vendor docs and statistics, news for recent events, forums for "
         "practitioner experience, library for the user's own documents, web otherwise). `outline`: the "
         "sections of the final report. `assumptions`: interpretations of the request carried over from scope "
@@ -94,8 +98,9 @@ ROLES = {
     "reflect": (
         "Judge whether the evidence cards answer the subquestion. answered=true only when the cards answer it "
         "directly, from at least two independent sources or one authoritative primary source. new_queries "
-        "target the specific gaps (missing numbers, missing comparisons, a newer source); leave it empty when "
-        "answered. leads: names, papers, datasets or repositories the cards mention that should be checked. "
+        "target the specific gaps (missing numbers, missing comparisons, a newer source); when the searches so "
+        "far found few works on the exact topic, aim some queries at the closest neighbouring work instead of "
+        "rephrasing the same query; leave it empty when answered. leads: names, papers, datasets or repositories the cards mention that should be checked. "
         "conflicts: cards that disagree, with their ids."
     ),
     "coverage": (
@@ -103,7 +108,10 @@ ROLES = {
         "{\"status\": \"covered|partial|missing\", \"note\": short reason}. conflicts: specific disagreements "
         "between sources worth resolving, each written as a new subquestion. expansions: important adjacent "
         "questions the evidence reveals (a competing method, a newer result, a missing comparison), each "
-        "written as a new subquestion. Write subquestion texts in the report language."
+        "written as a new subquestion. When a subquestion is partial or missing because few works address it "
+        "directly, expand outward rather than repeating it: the neighbouring line of work whose methods or "
+        "results could carry over (name it), so the report can say what transfers and what does not. "
+        "Write subquestion texts in the report language."
     ),
 }
 

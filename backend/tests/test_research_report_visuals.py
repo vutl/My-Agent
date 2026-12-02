@@ -240,3 +240,48 @@ def test_layer_skipping_edges_go_around_the_boxes_between():
     assert len(curves) == 1                       # controller → relay skips a layer: around the left side
     view = [float(v) for v in svg.split('viewBox="')[1].split('"')[0].split()]
     assert view[0] < -40                          # the canvas grew to the left for the curve and its label
+
+
+@pytest.mark.parametrize("proposed,kept", [
+    ("Fig. 1: A UAV-assisted semantic communication network", True),       # cut where the caption ends
+    ("Fig. 1:  a uav-assisted semantic  communication network", True),     # spacing and case do not matter
+    ("Fig. 1: A UAV-assisted network for semantic communication", False),  # rewritten: not a prefix
+    ("Fig. 1", False),                                                     # names nothing
+    ("A UAV-assisted semantic communication network", False),              # lost its label
+])
+def test_a_trimmed_caption_must_be_the_start_of_the_parsed_one(proposed, kept):
+    from app.agents.research_synthesis import caption_prefix
+    parsed = ("Fig. 1: A UAV-assisted semantic communication network transmit beamforming, and trajectory. "
+              "The joint optimization of semantic extraction and UAVs' trajectories enables ...")
+    result = caption_prefix(parsed, proposed)
+    assert (result is not None) is kept
+    if kept:
+        assert result == "Fig. 1: A UAV-assisted semantic communication network"   # the parsed text, not the model's
+
+
+def test_report_shows_the_trimmed_caption_of_a_chosen_figure():
+    import asyncio
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from app.agents.research_synthesis import synthesize
+    from test_research_synthesis import CARDS as PUMP_CARDS, MemoryCheckpoint, Model, SOURCES as PUMP_SOURCES
+
+    parsed = "Fig. 3. System model of the pump loop. II. RELATED WORK Prior pumps used ..."
+
+    class Picker(Model):
+        async def __call__(self, role, data, schema):
+            if role == "report_visuals":
+                return dict(blocks=[], tables=[], diagrams=[], figures=[
+                    {"id": "fig-a", "caption": "Fig. 3. System model of the pump loop."},
+                    {"id": "fig-r", "caption": "Fig. 8. Efficiency improved by 40% over time"}])   # invented: dropped
+            return await super().__call__(role, data, schema)
+
+    policy = SimpleNamespace(primary_capacity=2, comparison_capacity=0, outline_mode="model", overview_mode="model",
+                             concurrency=2, visuals=True, model_policy={})
+    figures = [dict(id="fig-a", source_id="s1", page=3, caption=parsed),
+               dict(id="fig-r", source_id="s1", page=8, caption="Fig. 8. Efficiency over time")]
+    result = asyncio.run(synthesize(question="Which pump?", language="en", cards=deepcopy(PUMP_CARDS), sources=PUMP_SOURCES,
+                                    max_sections=2, call=Picker(), checkpoint=MemoryCheckpoint(), check=lambda: None,
+                                    policy=policy, figures=figures))
+    assert result.coverage["figure_captions"] == {"fig-a": "Fig. 3. System model of the pump loop."}

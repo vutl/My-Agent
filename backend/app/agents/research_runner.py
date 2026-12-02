@@ -72,6 +72,16 @@ def vision_figure_check(settings):
     return figure_check
 
 
+FIRST_ROUND_SHARE = 0.6     # of the collection's worker calls, when later rounds follow
+
+
+def round_cap(total, round, rounds):
+    """Worker calls rounds 1..round may spend together: 60% for the first, the rest spread over later rounds."""
+    if rounds <= 1 or round >= rounds:
+        return total
+    return int(total * (FIRST_ROUND_SHARE + (1 - FIRST_ROUND_SHARE) * (round - 1) / (rounds - 1)))
+
+
 REFLECT_RESERVE = 1          # worker calls kept per subquestion share for the evaluator's verdict
 
 
@@ -1087,12 +1097,15 @@ class _Runner:
             await self.emit(dict(type="cards", subq_id=subq["id"], added=added, rejected=rejected,
                                  reasons=dict(reasons)))
 
-    def start_share(self, subq):
-        """This worker's part of the remaining worker calls: an equal split among the subquestions of
-        the round that have not finished, so calls left by early finishers go to later ones."""
+    def start_share(self, subq, round=1):
+        """This worker's part of the round's remaining worker calls: an equal split among the subquestions
+        of the round that have not finished, so calls left by early finishers go to later ones. A round
+        may not spend what later rounds need (round_cap): without that, round 1 took every call and the
+        coverage review, its expansions (adjacent directions) and gap-filling round never ran."""
         run = self.run()
         limits = collection_budget(run) if self.allowance else run["budget"]
-        remaining = max(0, limits["worker_calls"] - run["usage"].get("worker_calls", 0))
+        cap = round_cap(limits["worker_calls"], round, run["budget"]["rounds"])
+        remaining = max(0, cap - run["usage"].get("worker_calls", 0))
         waiting = max(1, len(self.open_subqs))
         return self.subq_share.set(dict(limit=max(3, remaining // waiting), used=0))
 
@@ -1101,7 +1114,7 @@ class _Runner:
         return share is not None and share["used"] >= share["limit"] - REFLECT_RESERVE
 
     async def worker(self, subq, round):
-        token = self.start_share(subq)
+        token = self.start_share(subq, round)
         try:
             await self._worker(subq, round)
         finally:

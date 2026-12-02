@@ -120,6 +120,8 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
                 or asset.get("metadata", {}).get("quality_status") == "rejected"):
             continue
         check()
+        # The figure's own caption (the visuals step cut off body text a parser ran into it).
+        asset = {**asset, "caption": result.coverage.get("figure_captions", {}).get(asset["id"]) or asset.get("caption")}
         if figure_check is not None and checked < FIGURE_CHECKS:
             checked += 1
             verdict = await checked_figure(checkpoint, figure_check, asset)
@@ -129,8 +131,9 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
                 if recropped is not None:
                     again = await checked_figure(checkpoint, figure_check, {**asset, **recropped})
                     if again.get("complete") is True:
-                        asset = store.replace_asset_image(task_id, asset["id"], recropped["image_path"],
-                                                          width=recropped.get("width"), height=recropped.get("height"))
+                        asset = {**store.replace_asset_image(task_id, asset["id"], recropped["image_path"],
+                                                             width=recropped.get("width"), height=recropped.get("height")),
+                                 "caption": asset["caption"]}
                         verdict = {**again, "recropped": True}
             result.coverage.setdefault("figure_checks", {})[asset["id"]] = verdict
             if verdict.get("complete") is False:
@@ -144,7 +147,7 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
             name = hashlib.sha256(data).hexdigest() + path.suffix.lower()
             assets[name] = data
             images[asset["id"]] = "assets/" + name
-            figures[asset["id"]] = dict(caption=asset.get("caption"), page=asset.get("page"), source_id=asset["source_id"])
+            figures[asset["id"]] = dict(caption=asset["caption"], page=asset.get("page"), source_id=asset["source_id"])
     if wanted - images.keys():
         if result.status == "verified":
             result.status = "partial"

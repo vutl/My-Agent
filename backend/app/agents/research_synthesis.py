@@ -37,6 +37,9 @@ VOICE = (
     "argument, mark preprints and abstract-only claims as such where it matters, and never let a blog outweigh a paper. "
     "Say whose judgement it is once, where it starts, not in every sentence or bullet. Prefer short, plain sentences "
     "and cut hedges that add nothing; one clear caveat beats five. "
+    "Use evidence from adjacent lines of work (the same problem without one ingredient, or the same method in a "
+    "neighbouring setting) when it helps, but say it is adjacent and argue what would transfer to the asked topic "
+    "and what would not; never present it as direct evidence. "
     "Name the works, methods and venues you discuss. Never write about 'cards', 'excerpts', 'trích đoạn', 'bằng chứng được "
     "giao', 'the evidence assigned to this section', the sources provided or the review: talk about the research itself. "
     "Never begin a block with a label such as 'Kết quả:', 'Diễn giải:', 'Đề xuất:', 'Finding:' or 'Result:'. "
@@ -89,7 +92,7 @@ INSTRUCTIONS = {
     ),
     "report_visuals": (
         "You add visuals to an accepted research report; you do not write prose. Use only the supplied evidence cards. "
-        "Return {blocks:[],tables:[{section_id,columns,rows:[{cells,card_ids}],chart}],diagrams:[{section_id,title,nodes:[{id,label,icon}],edges:[{from,to,label}],kind,card_ids}],figures:[{id,section_id}]}. "
+        "Return {blocks:[],tables:[{section_id,columns,rows:[{cells,card_ids}],chart}],diagrams:[{section_id,title,nodes:[{id,label,icon}],edges:[{from,to,label}],kind,card_ids}],figures:[{id,section_id,caption}]}. "
         + "Diagram nodes that are physical entities may carry an icon (one of " + ", ".join(ICON_NAMES) + "): drone for a UAV, tower for a base station or access point, server for an edge or cloud server, person/people for users, car for a vehicle, satellite, camera for a sensor, phone/laptop for a device, robot, building/house; leave it out for abstract steps. "
         "section_id is the id of the section the visual belongs to. Add what a strong survey would show: (1) a comparison table of "
         "the works (one row per paper or method; columns such as task/scenario, model or algorithm, what is optimised, "
@@ -103,7 +106,10 @@ INSTRUCTIONS = {
         "the evidence supports no useful visual. Also choose figures from the supplied paper figures (at most 4), each with the "
         "section_id it illustrates: these are the cited papers' own figures, shown with their original caption, as a strong survey "
         "would reproduce them. Prefer the system model, architecture or framework figure of a work central to the question, then a "
-        "result plot behind a claim in that section; judge by the caption. Leave out background theory figures, figures of other "
+        "result plot behind a claim in that section; judge by the caption. Give each chosen figure its caption: copied from the "
+        "start of the supplied caption and cut where the figure's own caption ends, because parsers run body text, or the line "
+        "of the other column, into it ('Fig. 1: A UAV-assisted network transmit beamforming, and trajectory. The joint ...' "
+        "becomes 'Fig. 1: A UAV-assisted network'); copy, never rewrite. Leave out background theory figures, figures of other "
         "problems and plots of unrelated benchmarks. An empty list shows no paper figure."
     ),
     "report_verify": (
@@ -383,6 +389,20 @@ OVERVIEW_FIGURE = re.compile(r"system model|network model|architecture|framework
 REAL_CAPTION = re.compile(r"^\s*(?:fig(?:ure)?\.?|hình)\s*\d+", re.I)
 
 
+def caption_prefix(parsed, proposed):
+    """``proposed`` when it is the start of ``parsed`` (ignoring spacing and case) and still names the
+    figure; otherwise None. A parser often runs the next paragraph, or the other column's line, into
+    a caption: the true caption is then a prefix of what was parsed."""
+    if not parsed or not proposed:
+        return None
+    flat = lambda text: " ".join(str(text).split())
+    parsed, proposed = flat(parsed), flat(proposed).rstrip()
+    label = REAL_CAPTION.match(proposed)
+    if not label or len(proposed) < label.end() + 3 or not parsed.casefold().startswith(proposed.casefold()):
+        return None
+    return parsed[:len(proposed)]
+
+
 def figure_candidates(result, cards, sources, available):
     """Paper figures to offer the visuals step: from the papers the accepted sections cite.
 
@@ -523,7 +543,7 @@ async def synthesize(*, question, language, cards, sources, max_sections, call, 
                     '"tables":[{"columns":["..."],"rows":[{"cells":["..."],"card_ids":["..."]}],'
                     '"chart":{"type":"bar","category_column":0,"value_columns":[1],"title":"...","unit":"..."}}],'
                     '"diagrams":[{"title":"...","nodes":[{"id":"A","label":"...","icon":"(optional) drone"}],"edges":[{"from":"A","to":"B","label":"..."}],'
-                    '"kind":"finding|inference","card_ids":["..."]}],"figures":[{"id":"(report_visuals only) figure id","section_id":"..."}]}')
+                    '"kind":"finding|inference","card_ids":["..."]}],"figures":[{"id":"(report_visuals only) figure id","section_id":"...","caption":"Fig. N ... (own caption only)"}]}')
     review_schema = '{"verdicts":[{"id":"...","supported":true,"reason":"..."}]}'
 
     def review_data(items, assigned):
@@ -537,9 +557,11 @@ async def synthesize(*, question, language, cards, sources, max_sections, call, 
             for entry in draft["figures"]:
                 entry = {"id": entry} if isinstance(entry, str) else entry
                 if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"] not in {c["id"] for c in chosen}:
-                    chosen.append(dict(id=entry["id"], section_id=entry.get("section_id") if isinstance(entry.get("section_id"), str) else None))
+                    chosen.append(dict(id=entry["id"], section_id=entry.get("section_id") if isinstance(entry.get("section_id"), str) else None,
+                                       caption=entry.get("caption") if isinstance(entry.get("caption"), str) else None))
             figure_choice["ids"] = [c["id"] for c in chosen[:4]]
             figure_choice["sections"] = {c["id"]: c["section_id"] for c in chosen[:4] if c["section_id"]}
+            figure_choice["captions"] = {c["id"]: c["caption"] for c in chosen[:4] if c["caption"]}
         items, tables, invalid = draft_items(draft, assigned)
         items = [{**item, "section_title": title, "section_id": identity} for item in items]
         return items, tables, invalid
@@ -627,6 +649,12 @@ async def synthesize(*, question, language, cards, sources, max_sections, call, 
             # The report shows only these paper figures (build_report filters retained images by it).
             coverage["figures_selected"] = sorted(set(figure_choice["ids"]) & set(figures))
             coverage["figures_offered"] = sorted(figures)
+            # The figure's own caption, cut where the parser ran body text into it; kept only when it
+            # is the start of the parsed caption (the model may cut, never write).
+            full = {f["id"]: f.get("caption") for f in figures_available}
+            coverage["figure_captions"] = {
+                asset_id: trimmed for asset_id in coverage["figures_selected"]
+                if (trimmed := caption_prefix(full.get(asset_id), figure_choice.get("captions", {}).get(asset_id)))}
             # Where each chosen figure is shown: its section, else the first section citing its paper.
             sections = {section["id"] for section in result}
             coverage["figure_sections"] = {

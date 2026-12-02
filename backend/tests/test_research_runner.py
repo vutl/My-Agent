@@ -1839,3 +1839,37 @@ def test_the_evaluator_judges_every_subquestion_even_when_its_share_runs_out(env
         if env.store.queries(tid, q["id"], 1):
             assert any(key.startswith("reflect_") for key in q["state"]), q["text"]
     assert env.store.get(tid)["usage"]["worker_calls"] <= 9
+
+
+def test_round_caps_leave_the_later_rounds_their_calls():
+    assert runner.round_cap(120, 1, 2) == 72 and runner.round_cap(120, 2, 2) == 120
+    assert runner.round_cap(300, 1, 4) == 180 and runner.round_cap(300, 4, 4) == 300
+    assert runner.round_cap(40, 1, 1) == 40
+
+
+@pytest.mark.parametrize("first_share,expanded", [(runner.FIRST_ROUND_SHARE, True), (1.0, False)])
+def test_hungry_first_round_still_leaves_room_to_expand(env, monkeypatch, first_share, expanded):
+    # Runs aab5ae32/6a69982c: every subquestion kept asking for more (answered=false, new queries), round 1
+    # took all 120 worker calls, and the coverage review never added its adjacent directions.
+    monkeypatch.setattr(runner, "FIRST_ROUND_SHARE", first_share)
+    tid = start(env, auto_approve=True)
+    env.store.replace_subquestions(tid, QUESTIONS)
+    budget = {**DEPTHS["standard"], "worker_calls": 40}
+    env.store.update(tid, stage="research", depth="standard", budget=budget, brief=dict(objective="Goal"))
+    env.client.overrides["reflect"] = dict(answered=False, new_queries=["deeper one", "deeper two", "deeper three"])
+    env.client.overrides["coverage"] = dict(expansions=[dict(text="The neighbouring line of work that could transfer")],
+                                            conflicts=[])
+    asyncio.run(collect(env, tid))
+    questions = env.store.subquestions(tid)
+    assert any(q["origin"] == "expansion" for q in questions) is expanded
+    assert (env.store.get(tid)["round"] == 2) is expanded
+    assert env.store.get(tid)["usage"]["worker_calls"] <= 40
+
+
+def test_prompts_read_around_a_narrow_topic():
+    from app.agents.research_prompts import ROLES
+    from app.agents.research_synthesis import VOICE
+    assert "closest adjacent work" in ROLES["plan"] and "how broad the request is" in ROLES["plan"]
+    assert "expand outward" in ROLES["coverage"]
+    assert "closest neighbouring work" in ROLES["reflect"]
+    assert "never present it as direct evidence" in VOICE
