@@ -32,6 +32,11 @@
   (collection stopped first); stop reason in words. aab5ae32 stopped on worker calls (107) after one
   round with 8 subquestions. Decided (user): standard plans 4-6 subquestions; the evaluator (reflect)
   now always gets its reserved call (4 of 8 subquestions had never been judged).
+- Run 6a69982c (same question, 6 subquestions): every subquestion judged by reflect, 5/6 got a
+  second pass; 49 read, 86 cards, 34 cited (23 peer-reviewed, 10 preprints); all 6 answered
+  (reviewed) but none "covered" (reflect wants 2 independent direct sources; the UAV+RL+semcom
+  intersection is thin); 3 paper figures, all vision-checked complete; English terms of art in
+  subquestions and prose; 17-page PDF. Captions can still carry body text (W11 Fig. 1).
 - Vietnamese terms (`20fd8f3e`): chat, report writers and Vietnamese research steps keep English
   terms of art (downstream task, payload, policy, ablation, MEC ...) instead of coined translations
   (app/agents/style.py). Live chat and an aab5ae32 rebuild (18 calls) read like practitioners write.
