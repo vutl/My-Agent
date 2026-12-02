@@ -61,6 +61,7 @@ def test_pdf_docx_and_typst_are_built(tmp_path):
     assert created["pdf"].read_bytes().startswith(b"%PDF") and created["docx"].stat().st_size > 0
     typ = created["typ"].read_text(encoding="utf-8")
     assert "#set table(" in typ and "VisDrone" in typ and "assets/fig.png" in typ
+    assert "justify: false" in typ
     # Section numbering starts at 1: the "##" sections were lifted to level 1.
     assert "= Tóm tắt" in typ and "== Tóm tắt" not in typ
 
@@ -72,6 +73,9 @@ def test_tool_validates_input_and_reports_files(tmp_path):
     assert not asyncio.run(make_document({"title": "", "markdown": "y"}, context)).ok
     result = asyncio.run(make_document({"title": "Ghi chú", "markdown": "Nội dung", "formats": ["md"]}, context))
     assert result.ok and result.sources[0].path.endswith(".md")
+    if _binary("pandoc") and _binary("typst"):
+        pdf = asyncio.run(make_document({"title": "Ghi chú", "markdown": "Nội dung", "formats": ["pdf"]}, context))
+        assert pdf.ok and "(1 page)" in pdf.content
     assert Path(result.data["files"]["md"]).is_relative_to((tmp_path / "ws" / "documents").resolve())
 
 

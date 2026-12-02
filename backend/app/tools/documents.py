@@ -50,6 +50,8 @@ TYPST_STYLE = r"""
 )
 #show table.cell.where(y: 0): set text(fill: white, weight: "bold")
 #show table: set text(size: 9.5pt)
+#show table: set par(justify: false)
+#set table(align: left + top)
 #show figure.caption: set text(size: 9pt, fill: luma(90))
 #show raw.where(block: true): block.with(fill: luma(246), inset: 9pt, radius: 4pt, width: 100%)
 #show quote: block.with(stroke: (left: 2pt + accent), inset: (left: 10pt, y: 4pt))
@@ -224,6 +226,18 @@ def build_document(*, title: str, markdown: str, formats: list[str], folder: Pat
     return created, problems
 
 
+def _pages(path: Path) -> str:
+    if path.suffix.lower() != ".pdf":
+        return ""
+    try:
+        import pymupdf
+
+        with pymupdf.open(path) as document:
+            return f" ({document.page_count} page{'s' if document.page_count != 1 else ''})"
+    except Exception:  # noqa: BLE001 (a page count is a courtesy)
+        return ""
+
+
 async def make_document(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
     title = " ".join(str(arguments.get("title") or "").split())[:160]
     markdown = str(arguments.get("markdown") or "")
@@ -246,7 +260,7 @@ async def make_document(arguments: dict[str, Any], context: ToolContext) -> Tool
                                                 formats=[str(f) for f in formats], folder=folder, workspace=workspace)
     if not created:
         return _fail("Could not create the document: " + "; ".join(problems))
-    lines = [f"Created in {folder}:"] + [f"- {kind}: {path}" for kind, path in created.items()]
+    lines = [f"Created in {folder}:"] + [f"- {kind}: {path}{_pages(path)}" for kind, path in created.items()]
     if problems:
         lines.append("Problems: " + "; ".join(problems))
     missing = [f for f in formats if f not in created]
