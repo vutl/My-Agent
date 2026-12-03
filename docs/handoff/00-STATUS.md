@@ -17,7 +17,13 @@ Runs (standard, audited with `scripts/research_audit.py`): 67a458ea GNN traffic 
   STGNN/road-sensor line got 5 cards, one got none); venue lookup ran on 207 arXiv sources; 4 paper
   figures, all checked complete, captions trimmed, 1 re-cropped. But fewer sources: 34 read / 21 cited
   (was 64 / 40), 76 cards (was 113): round 1 now stops at 60% and round 2 splits the rest over 8
-  questions (~5 calls each, mostly queries/triage/reflect). Open decision: raise standard worker calls.
+  questions (~5 calls each, mostly queries/triage/reflect). Decided: standard 170 worker calls, 40 min.
+- 8af9997b (170) stalled 13 min: reflect wrote Vietnamese sentence queries, arXiv returned the 73-page
+  Gemini 2.5 report, its Docling parse held the host-wide lock. Fixed `86f97329` (English keyword
+  follow-ups; research Docling only for PDFs <= 30 pages).
+- 0ab42a9d (same question, all fixes): audit all PASS. 161/170 calls in 25 min, round 2 with 2
+  expansions (probe-based traffic state estimation: 9 cards), 69 read / 38 cited, 26 peer-reviewed or
+  official (was 19/40), 141 cards (was 113), 4 paper figures complete, 2 charts.
 
 ## 2026-12-03 — Research reads around narrow topics; round 2 gets budget; caption trim; audit
 
