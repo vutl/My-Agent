@@ -905,6 +905,24 @@ def test_worker_error_is_bounded_and_does_not_expose_vendor_error(env):
     assert sum(e["kind"] == "error" for e in env.tasks.events(tid)) == 3
 
 
+def test_malformed_worker_json_is_asked_once_more(env):
+    chat, broken = env.client.chat, []
+
+    async def flaky(**kwargs):
+        role = kwargs["messages"][0]["content"].splitlines()[0].removeprefix("RESEARCH_").lower()
+        if role == "queries" and not broken:
+            broken.append(role)
+            env.client.seen.append(kwargs)
+            return SimpleNamespace(message='{"queries": ["unterminated')
+        return await chat(**kwargs)
+
+    env.client.chat = flaky
+    tid = start(env, auto_approve=True)
+    asyncio.run(collect(env, tid))
+    assert broken and env.tasks.get(tid).status == "done"
+    assert not [e for e in env.tasks.events(tid) if e["kind"] == "error"]
+
+
 def test_malformed_plan_fails_once_without_repeated_worker_retries(env):
     env.client.overrides["plan"] = dict(subquestions=[])
     tid = start(env, auto_approve=True)

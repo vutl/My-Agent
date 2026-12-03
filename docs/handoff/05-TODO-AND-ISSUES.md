@@ -1,5 +1,7 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
-- [x] 2026-12-03 Research window ranking fixed (BM25 + English queries); not yet checked in a live run.
+- [x] 2026-12-03 Research window ranking fixed (BM25 + English queries); checked live in 5e146990.
+- 2026-12-03 Papers found by web search on a host outside `PUBLISHER_HOSTS` (e.g. pdfs.semanticscholar.org,
+  personal sites) still count as web pages: look up the title in the paper index to get the venue.
 - 2026-12-03 Enable hourly file backup: add `FILE_BACKUP_ENABLED=true` to `backend/.env`, restart the backend.
 - 2026-12-03 Scheduled research follow-ups:
   - quick depth: 1 of 4 subquestions never reached reflect (d580de77); REFLECT_RESERVE does not hold at 40 calls;

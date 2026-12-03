@@ -27,7 +27,9 @@ PUBLISHER_HOSTS = ("ieeexplore.ieee.org", "dl.acm.org", "link.springer.com", "sc
                    "tandfonline.com", "iopscience.iop.org", "frontiersin.org", "pnas.org", "cell.com", "jmlr.org",
                    "isca-archive.org", "ijcai.org", "aaai.org", "usenix.org", "plos.org", "bmj.com", "thelancet.com",
                    "nejm.org", "cambridge.org", "academic.oup.com", "sagepub.com", "hindawi.com", "elsevier.com",
-                   "computer.org", "researchgate.net")
+                   "computer.org", "researchgate.net", "vldb.org", "sciopen.com", "igi-global.com", "emerald.com",
+                   "worldscientific.com", "degruyter.com", "ascelibrary.org", "inderscience.com", "jstage.jst.go.jp",
+                   "pubs.acs.org", "pubs.rsc.org", "journals.aps.org", "theiet.org", "biomedcentral.com")
 OFFICIAL_SUFFIXES = (".gov", ".gov.vn", ".gov.uk", ".edu", ".edu.vn", ".ac.uk", ".ac.kr", ".ac.jp", ".int", ".mil")
 OFFICIAL_HOSTS = ("3gpp.org", "ietf.org", "w3.org", "iso.org", "itu.int", "who.int", "europa.eu", "oecd.org",
                   "un.org", "nist.gov", "python.org", "pytorch.org", "kernel.org", "rust-lang.org")

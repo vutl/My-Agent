@@ -1,5 +1,16 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-03 — Live check of the window ranking (standard run 5e146990, GNN traffic question)
+
+- Same question as 0ab42a9d: 71 read / 47 cited (was 69 / 40), 159/170 worker calls, 32 min (was 25);
+  4 complete figures shown (12 offered, was 4); 0 unanswered; PDF with Aya header and emphasis.
+- Audit FAIL 7/8 judged by reflect: subquestion 2 was researched in round 1 (31 cards, reflected), but in
+  round 2 one malformed JSON reply to the `queries` step skipped its round. Worker LLM steps now ask once more
+  on malformed JSON (`_Runner.llm`); report calls keep their own contract handling.
+- Cited "trang web" rose 4 → 12: 5 GitHub/LibCity pages on the TaxiBJ dataset (fit the dataset subquestion),
+  2 reports, and 5 papers reached through web search on publisher hosts not in `PUBLISHER_HOSTS`
+  (VLDB, SciOpen, IGI Global). Host list extended with common publishers.
+
 ## 2026-12-03 — Research reads the right passages (BM25 + English queries)
 
 - Extraction reads 2 windows (~3,000 chars) per source. They were ranked by word overlap with the subquestion,

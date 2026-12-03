@@ -157,3 +157,10 @@ def test_openalex_maps_published_versions_back_to_their_arxiv_ids(monkeypatch):
     assert found["1911.08415"]["venue"].startswith("Proceedings of the AAAI") and found["1911.08415"]["doi"] == "10.1609/aaai.v34i01.5477"
     assert found["2404.12460"] == dict(venue="", year=2024, citations=9, doi="")
     assert research_sources.arxiv_id("https://ar5iv.labs.arxiv.org/html/1905.10709") == "1905.10709"
+
+
+def test_a_paper_pdf_found_by_web_search_on_a_publisher_host_is_peer_reviewed():
+    for url in ("https://www.vldb.org/pvldb/vol15/p2733-shao.pdf",
+                "https://www.sciopen.com/local/article_pdf/10.26599/BDMA.2025.9020069.pdf"):
+        assert source_quality(dict(url=url, kind="web", status="read", chars=50000))["tier"] == "peer_reviewed"
+    assert source_quality(dict(url="https://www.bmc.com/blogs/x", kind="web"))["tier"] == "web"
