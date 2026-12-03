@@ -1,0 +1,521 @@
+{
+ "note": "Authored 2026-12-03 by an independent agent: Vietnamese subquestions, English search queries, relevant 3,000-char windows (step 2,700) of the PDF text (pymupdf, pages concatenated).",
+ "papers": [
+  "ASPIRE.pdf",
+  "CMDM.pdf",
+  "Communication-Efficient Collaborative Perception via Information Filling with Codebook.pdf",
+  "Generative_Semantic_Communication_Diffusion_Models_Beyond_Bit_Recovery.pdf",
+  "Semantic-Driven_Multi-UAV_Cooperative_Communication_With_Joint_Positioning_and_Resource_Allocation.pdf",
+  "WhiSER.pdf",
+  "wav2small.pdf",
+  "GBAN.pdf"
+ ],
+ "items": [
+  {
+   "paper": 0,
+   "subq": "Các nghiên cứu nhận dạng cảm xúc giọng nói đa phương thức (âm thanh và văn bản) đánh giá trên những bộ dữ liệu nào và theo giao thức huấn luyện/kiểm tra ra sao?",
+   "queries": [
+    "multimodal speech emotion recognition datasets evaluation protocol",
+    "IEMOCAP MSP-Podcast cross validation four-class emotion",
+    "audio text emotion recognition experimental setup"
+   ],
+   "relevant": [
+    7
+   ]
+  },
+  {
+   "paper": 0,
+   "subq": "Làm thế nào các mô hình SER có thể tận dụng dự đoán arousal-valence như tín hiệu hướng dẫn để cải thiện phân loại cảm xúc rời rạc?",
+   "queries": [
+    "arousal valence guidance categorical emotion classification",
+    "dimensional emotion prediction multi-task speech emotion recognition",
+    "dimensional supervision refine emotion decision boundary"
+   ],
+   "relevant": [
+    4,
+    5
+   ]
+  },
+  {
+   "paper": 0,
+   "subq": "So với các hệ thống SER trước đây trên IEMOCAP, hiệu năng phân loại và hồi quy arousal/valence của các phương pháp đa phương thức gần đây khác nhau thế nào?",
+   "queries": [
+    "IEMOCAP speech emotion recognition comparison state of the art accuracy",
+    "multimodal emotion recognition arousal valence CCC comparison",
+    "audio-text fusion emotion recognition benchmark results"
+   ],
+   "relevant": [
+    8
+   ]
+  },
+  {
+   "paper": 0,
+   "subq": "Những hạn chế nào còn tồn tại khi dùng nhãn chiều cảm xúc (arousal, valence, dominance) để dẫn hướng phân loại cảm xúc, và hướng nghiên cứu tiếp theo là gì?",
+   "queries": [
+    "limitations dimensional guidance speech emotion recognition",
+    "dominance dimension emotion recognition difficulty",
+    "future work emotion recognition arousal valence annotations"
+   ],
+   "relevant": [
+    14,
+    13
+   ]
+  },
+  {
+   "paper": 0,
+   "subq": "Mô hình nhận dạng cảm xúc đa phương thức có bền vững khi văn bản lấy từ nhận dạng giọng nói tự động thay vì phiên âm chuẩn không?",
+   "queries": [
+    "ASR transcripts robustness multimodal emotion recognition",
+    "Whisper transcription errors speech emotion recognition text",
+    "noisy transcripts effect on valence prediction"
+   ],
+   "relevant": [
+    12,
+    13
+   ]
+  },
+  {
+   "paper": 1,
+   "subq": "Các phương pháp học bán giám sát cho nhận dạng cảm xúc đa phương thức lấy dữ liệu không nhãn từ đâu và chọn mẫu, tiền xử lý chúng như thế nào?",
+   "queries": [
+    "semi-supervised multimodal emotion recognition unlabeled data",
+    "unlabeled meeting video corpus emotion sampling",
+    "IEMOCAP MELD data split emotion classes"
+   ],
+   "relevant": [
+    10,
+    9
+   ]
+  },
+  {
+   "paper": 1,
+   "subq": "Cơ chế căn chỉnh phân bố biểu diễn giữa các modality (âm thanh, hình ảnh, ngôn ngữ) hoạt động ra sao và làm sao tránh biểu diễn bị suy biến?",
+   "queries": [
+    "cross-modal distribution matching emotion recognition",
+    "maximum mean discrepancy multimodal representation alignment",
+    "autoencoder latent representation collapse unpaired samples"
+   ],
+   "relevant": [
+    8,
+    7
+   ]
+  },
+  {
+   "paper": 1,
+   "subq": "Học bán giám sát cải thiện được bao nhiêu so với huấn luyện có giám sát hoàn toàn trên IEMOCAP với các tổ hợp modality khác nhau?",
+   "queries": [
+    "semi-supervised versus fully supervised emotion recognition IEMOCAP",
+    "multimodal emotion recognition weighted accuracy unweighted accuracy",
+    "unlabeled data improves emotion classification"
+   ],
+   "relevant": [
+    12,
+    15
+   ]
+  },
+  {
+   "paper": 1,
+   "subq": "Modality hoặc lớp cảm xúc nào cho kết quả kém trong nhận dạng cảm xúc đa phương thức và nguyên nhân là gì?",
+   "queries": [
+    "visual modality weak emotion recognition IEMOCAP",
+    "confusion matrix neutral emotion multimodal",
+    "error analysis multimodal emotion recognition"
+   ],
+   "relevant": [
+    12,
+    14
+   ]
+  },
+  {
+   "paper": 1,
+   "subq": "So với các mô hình nhận dạng cảm xúc hội thoại dùng ngữ cảnh và thông tin người nói, mô hình không dùng thông tin bổ trợ đạt kết quả thế nào trên MELD?",
+   "queries": [
+    "MELD emotion recognition in conversation comparison",
+    "conversational emotion recognition context speaker information baselines",
+    "weighted F1 MELD acoustic lexical"
+   ],
+   "relevant": [
+    13,
+    12
+   ]
+  },
+  {
+   "paper": 2,
+   "subq": "Các nghiên cứu về cảm nhận hợp tác (collaborative perception) 3D được đánh giá trên những bộ dữ liệu, cảm biến và thiết lập thực nghiệm nào?",
+   "queries": [
+    "collaborative 3D object detection datasets DAIR-V2X OPV2V",
+    "vehicle-to-everything cooperative perception experimental setup",
+    "LiDAR camera heterogeneous agents benchmark"
+   ],
+   "relevant": [
+    10
+   ]
+  },
+  {
+   "paper": 2,
+   "subq": "Làm thế nào để biểu diễn thông điệp trong cảm nhận hợp tác sao cho giảm băng thông truyền mà vẫn giữ thông tin cho tác vụ phát hiện?",
+   "queries": [
+    "codebook message compression collaborative perception",
+    "vector quantization feature communication multi-agent detection",
+    "communication-efficient message representation integer codes"
+   ],
+   "relevant": [
+    8,
+    9
+   ]
+  },
+  {
+   "paper": 2,
+   "subq": "So với các phương pháp tiết kiệm băng thông hiện có, hệ thống đề xuất giảm chi phí truyền thông và cải thiện độ chính xác phát hiện ở mức nào?",
+   "queries": [
+    "communication-efficient collaborative perception perception-communication trade-off",
+    "Where2comm comparison communication volume reduction",
+    "collaborative detection average precision bandwidth"
+   ],
+   "relevant": [
+    11
+   ]
+  },
+  {
+   "paper": 2,
+   "subq": "Thiết kế hàm tiện ích và mức nhu cầu thông tin trong chiến lược chọn thông điệp ảnh hưởng thế nào đến kết quả (nghiên cứu ablation)?",
+   "queries": [
+    "ablation message selection utility collaborative perception",
+    "information demand parameter bandwidth trade-off",
+    "redundancy among collaborators selection strategy"
+   ],
+   "relevant": [
+    12
+   ]
+  },
+  {
+   "paper": 2,
+   "subq": "Các phương pháp chọn lọc và biểu diễn thông điệp trước đây trong cảm nhận hợp tác có những hạn chế gì về chi phí truyền thông?",
+   "queries": [
+    "limitations of intermediate feature collaboration communication cost",
+    "When2com Where2comm message selection redundancy",
+    "late fusion versus intermediate fusion collaborative perception"
+   ],
+   "relevant": [
+    3,
+    1
+   ]
+  },
+  {
+   "paper": 3,
+   "subq": "Các nghiên cứu truyền thông ngữ nghĩa dùng mô hình sinh huấn luyện và đánh giá trên những bộ dữ liệu nào, và mô phỏng nhiễu kênh truyền ra sao?",
+   "queries": [
+    "generative semantic communication image datasets Cityscapes COCO-Stuff",
+    "noisy channel simulation PSNR training diffusion model",
+    "semantic image synthesis communication experimental setup"
+   ],
+   "relevant": [
+    9
+   ]
+  },
+  {
+   "paper": 3,
+   "subq": "Có những cơ chế nào giúp mô hình khuếch tán (diffusion) tại phía thu bền vững với nhiễu kênh khi tái tạo ảnh từ thông tin ngữ nghĩa nhận được?",
+   "queries": [
+    "robust diffusion model noisy semantic map channel",
+    "semantic communication denoising receiver generative",
+    "image transmission semantic segmentation map diffusion"
+   ],
+   "relevant": [
+    6,
+    5
+   ]
+  },
+  {
+   "paper": 3,
+   "subq": "So sánh truyền thông ngữ nghĩa dựa trên mô hình sinh với các phương pháp JSCC về độ chính xác phát hiện đối tượng và băng thông sử dụng?",
+   "queries": [
+    "semantic communication versus deep joint source-channel coding comparison",
+    "object detection accuracy low bit rate image transmission",
+    "DeepJSCC SwinJSCC bandwidth comparison"
+   ],
+   "relevant": [
+    19
+   ]
+  },
+  {
+   "paper": 3,
+   "subq": "Việc chỉ truyền thông tin ngữ nghĩa của các lớp đối tượng quan trọng gây ra những hạn chế gì cho ảnh tái tạo và các tác vụ phía sau?",
+   "queries": [
+    "limitations semantic map transmission generated image",
+    "background details lost semantic communication",
+    "perceptual similarity LPIPS generative reconstruction limits"
+   ],
+   "relevant": [
+    15,
+    14,
+    13
+   ]
+  },
+  {
+   "paper": 3,
+   "subq": "Huấn luyện với dữ liệu nhiễu và các khối khử nhiễu đóng góp thế nào vào chất lượng ảnh sinh ra trong khung truyền thông ngữ nghĩa (ablation)?",
+   "queries": [
+    "ablation noisy training denoising module semantic communication",
+    "diffusion model robustness channel noise ablation study",
+    "denoising network versus lightweight denoising block"
+   ],
+   "relevant": [
+    20
+   ]
+  },
+  {
+   "paper": 4,
+   "subq": "Các nghiên cứu về truyền thông ngữ nghĩa với UAV hiện có được phân nhóm ra sao và còn thiếu khoảng trống nào?",
+   "queries": [
+    "UAV semantic communication related work",
+    "UAV trajectory beamforming optimization semantic-agnostic",
+    "semantic communication mobile platforms resource allocation survey"
+   ],
+   "relevant": [
+    1
+   ]
+  },
+  {
+   "paper": 4,
+   "subq": "Bài toán tối ưu chất lượng trải nghiệm (QoE) tổng của người dùng trong hệ thống nhiều UAV truyền thông ngữ nghĩa được phát biểu thế nào và vì sao khó giải?",
+   "queries": [
+    "sum QoE maximization UAV semantic communication",
+    "mixed-integer nonlinear programming UAV positioning beamforming",
+    "semantic similarity logistic approximation SINR"
+   ],
+   "relevant": [
+    5,
+    6
+   ]
+  },
+  {
+   "paper": 4,
+   "subq": "Làm thế nào kết hợp học tăng cường sâu và tối ưu hóa truyền thống để xử lý đồng thời biến rời rạc và liên tục trong cấp phát tài nguyên cho UAV?",
+   "queries": [
+    "deep reinforcement learning alternating optimization UAV",
+    "PPO discrete compression ratio selection beamforming",
+    "hybrid learning and optimization resource allocation wireless"
+   ],
+   "relevant": [
+    6,
+    7
+   ]
+  },
+  {
+   "paper": 4,
+   "subq": "Các thuật toán tối ưu cho UAV truyền thông ngữ nghĩa được mô phỏng với tham số nào và so sánh với những phương pháp chuẩn (benchmark) nào?",
+   "queries": [
+    "UAV semantic communication simulation parameters benchmarks",
+    "DQN versus PPO baseline UAV resource allocation",
+    "fixed compression static UAV rate maximization comparison"
+   ],
+   "relevant": [
+    8,
+    9
+   ]
+  },
+  {
+   "paper": 4,
+   "subq": "Kết quả mô phỏng cho thấy phương pháp đề xuất cải thiện QoE bao nhiêu so với phương pháp tốt nhất và hội tụ ra sao?",
+   "queries": [
+    "multi-UAV semantic communication QoE improvement simulation",
+    "convergence of reinforcement learning UAV resource allocation",
+    "computational complexity runtime comparison UAV optimization"
+   ],
+   "relevant": [
+    9
+   ]
+  },
+  {
+   "paper": 5,
+   "subq": "Quy trình thu thập, lọc nhiễu và chọn mẫu giàu cảm xúc để xây dựng một ngữ liệu nhận dạng cảm xúc giọng nói tự nhiên được thực hiện như thế nào?",
+   "queries": [
+    "naturalistic speech emotion corpus construction pipeline",
+    "retrieving emotional speech from archives filtering noise",
+    "building speech emotion dataset sample selection"
+   ],
+   "relevant": [
+    3,
+    2
+   ]
+  },
+  {
+   "paper": 5,
+   "subq": "Việc gán nhãn cảm xúc cho ngữ liệu giọng nói tự nhiên được tổ chức thế nào về số người gán nhãn, thang đo và loại nhãn?",
+   "queries": [
+    "emotion annotation protocol perceptual evaluation annotators",
+    "speech emotion corpus labeling arousal valence dominance categorical",
+    "consensus labels emotional attributes crowd annotation"
+   ],
+   "relevant": [
+    4
+   ]
+  },
+  {
+   "paper": 5,
+   "subq": "Các bộ dữ liệu cảm xúc giọng nói hiện có (diễn viên, chương trình TV, podcast) có những hạn chế gì khi đánh giá trong điều kiện thực tế?",
+   "queries": [
+    "limitations of existing speech emotion datasets acted natural",
+    "speech emotion corpora noisy real-world conditions",
+    "emotional speech databases overview"
+   ],
+   "relevant": [
+    2,
+    1
+   ]
+  },
+  {
+   "paper": 5,
+   "subq": "Các chiến lược thích nghi miền không giám sát nào được dùng để cải thiện nhận dạng cảm xúc giọng nói khi miền huấn luyện và kiểm tra khác nhau?",
+   "queries": [
+    "unsupervised domain adaptation speech emotion recognition",
+    "adversarial domain adaptation ladder network emotion",
+    "cross-corpus speech emotion recognition self-supervised models"
+   ],
+   "relevant": [
+    6
+   ]
+  },
+  {
+   "paper": 5,
+   "subq": "Hiệu năng nhận dạng cảm xúc khi kiểm tra chéo corpus so với huấn luyện trong cùng corpus khác nhau thế nào, và thích nghi miền thu hẹp khoảng cách đến đâu?",
+   "queries": [
+    "cross-corpus speech emotion recognition performance gap",
+    "domain adaptation improvement CCC F1 UAR",
+    "within-corpus versus cross-corpus emotion recognition results"
+   ],
+   "relevant": [
+    7,
+    8
+   ]
+  },
+  {
+   "paper": 6,
+   "subq": "Các nghiên cứu chưng cất mô hình cho nhận dạng cảm xúc giọng nói dùng dữ liệu và kỹ thuật tăng cường dữ liệu nào để huấn luyện mô hình học sinh?",
+   "queries": [
+    "knowledge distillation speech emotion recognition training data augmentation",
+    "teacher student arousal valence dominance soft labels",
+    "mixup augmentation distillation audio"
+   ],
+   "relevant": [
+    3,
+    2
+   ]
+  },
+  {
+   "paper": 6,
+   "subq": "Những kiến trúc rất nhỏ nào được đề xuất để dự đoán arousal, dominance, valence từ giọng nói trên thiết bị tài nguyên thấp?",
+   "queries": [
+    "tiny model speech emotion recognition low resource hardware",
+    "lightweight architecture arousal dominance valence prediction",
+    "MobileNet audio emotion small parameters"
+   ],
+   "relevant": [
+    2,
+    1
+   ]
+  },
+  {
+   "paper": 6,
+   "subq": "Các mô hình nhỏ đạt chỉ số CCC cho arousal, valence, dominance bao nhiêu so với mô hình Transformer lớn trên MSP-Podcast và IEMOCAP?",
+   "queries": [
+    "concordance correlation coefficient small models MSP Podcast",
+    "student models valence arousal CCC IEMOCAP out-of-distribution",
+    "wav2vec2 compression emotion dimension prediction results"
+   ],
+   "relevant": [
+    3,
+    4
+   ]
+  },
+  {
+   "paper": 6,
+   "subq": "Chi phí tính toán (số tham số, bộ nhớ RAM, độ trễ CPU) của các mô hình SER dựa trên Transformer so với các mô hình nhỏ gọn khác nhau ra sao?",
+   "queries": [
+    "computational cost wav2vec2 WavLM speech emotion parameters memory",
+    "ONNX CPU latency emotion model",
+    "model size RAM footprint speech emotion recognition"
+   ],
+   "relevant": [
+    1,
+    5
+   ]
+  },
+  {
+   "paper": 6,
+   "subq": "Những khó khăn còn lại khi dự đoán valence từ giọng nói và các hạn chế của mô hình nhỏ là gì?",
+   "queries": [
+    "valence prediction difficulty speech emotion recognition acoustics",
+    "limitations of small speech emotion models",
+    "extreme valence values annotators avoid"
+   ],
+   "relevant": [
+    5,
+    4
+   ]
+  },
+  {
+   "paper": 7,
+   "subq": "Các mô hình nhận dạng cảm xúc từ lời nói và văn bản được đánh giá trên IEMOCAP với giao thức, đặc trưng đầu vào và chỉ số nào?",
+   "queries": [
+    "speech text emotion recognition IEMOCAP five-fold evaluation",
+    "acoustic features mel-spectrogram MFCC GloVe emotion recognition",
+    "weighted accuracy unweighted accuracy speaker-independent"
+   ],
+   "relevant": [
+    5
+   ]
+  },
+  {
+   "paper": 7,
+   "subq": "Làm thế nào các mô hình đa phương thức căn chỉnh chuỗi khung âm thanh với chuỗi từ và hợp nhất các biểu diễn để dự đoán cảm xúc?",
+   "queries": [
+    "attention alignment speech and text emotion recognition",
+    "gated fusion multimodal emotion recognition",
+    "bidirectional attention LSTM audio text"
+   ],
+   "relevant": [
+    3,
+    4
+   ]
+  },
+  {
+   "paper": 7,
+   "subq": "Các phương pháp hợp nhất đa phương thức và căn chỉnh hiện có trong nhận dạng cảm xúc có những hạn chế gì?",
+   "queries": [
+    "multimodal fusion methods emotion recognition limitations",
+    "early fusion late fusion speech text emotion",
+    "unidirectional alignment attention emotion recognition"
+   ],
+   "relevant": [
+    1
+   ]
+  },
+  {
+   "paper": 7,
+   "subq": "Hướng căn chỉnh nào (âm thanh theo văn bản hay ngược lại) cho biểu diễn phân biệt tốt hơn và vì sao?",
+   "queries": [
+    "attention-aligned representation versus last hidden state emotion",
+    "alignment direction speech text emotion classification",
+    "modality contribution analysis emotion recognition"
+   ],
+   "relevant": [
+    6,
+    5
+   ]
+  },
+  {
+   "paper": 7,
+   "subq": "So với các phương pháp chỉ dùng lời nói và các phương pháp lời nói kết hợp văn bản trước đây, kết quả WA/UA trên IEMOCAP khác nhau thế nào?",
+   "queries": [
+    "IEMOCAP comparison speech only versus speech and text models",
+    "multimodal emotion recognition state of the art accuracy",
+    "attention based speech emotion recognition baselines"
+   ],
+   "relevant": [
+    7
+   ]
+  }
+ ]
+}

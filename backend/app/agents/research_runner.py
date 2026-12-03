@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import asdict
 from decimal import Decimal, DecimalException
 import hashlib
 import json
+import math
 import re
 import time
 
@@ -253,47 +254,73 @@ def relevant_library_hits(results, max_distance):
     return kept
 
 
-def page_windows(text, question):
-    """The few passages of a page most likely to answer ``question``, in page order.
+TERM = re.compile(r"\w{2,}")
 
-    Extraction cost scales with the text sent, so a page contributes at most
-    three ~3,000-character windows (not whole 12,000-character blocks). Windows
-    are ranked by how many distinct question terms they contain, then by term
-    frequency.
+
+def bm25(texts, query, k1=1.2, b=0.75):
+    """BM25 scores of ``texts`` (one source's windows) for the words of ``query``.
+
+    Within one source, words that appear in every window (the topic itself, "the", the paper's
+    own name) carry almost no weight, so the windows that answer the specific question rise.
     """
-    terms = set(re.findall(r"\w{3,}", question.casefold()))
+    docs = [Counter(TERM.findall(text.casefold())) for text in texts]
+    if not docs:
+        return []
+    average = sum(sum(doc.values()) for doc in docs) / len(docs) or 1
+    frequency = Counter(term for doc in docs for term in doc)
+    terms = set(TERM.findall(query.casefold()))
+    scores = []
+    for doc in docs:
+        length = sum(doc.values())
+        scores.append(sum(math.log(1 + (len(docs) - frequency[t] + 0.5) / (frequency[t] + 0.5))
+                          * doc[t] * (k1 + 1) / (doc[t] + k1 * (1 - b + b * length / average))
+                          for t in terms if t in doc))
+    return scores
+
+
+def window_query(question, queries=()):
+    """What a window should match: the subquestion plus its English search queries.
+
+    Subquestions follow the user's language while most papers are English; on an authored set of
+    40 Vietnamese subquestions over English papers, the right window was among the two read
+    30% of the time with the Vietnamese subquestion alone and 80% with its search queries added
+    (local embeddings did not beat it).
+    """
+    return " ".join([question, *[q for q in queries if not q.startswith("library:")]])
+
+
+def page_windows(text, question, queries=()):
+    """The few ~3,000-character passages of a page most likely to answer ``question``, best first.
+
+    Extraction cost scales with the text sent, so a page contributes at most three windows (not
+    whole 12,000-character blocks); extraction reads the first ones, so the order is the ranking.
+    """
     chunks = [text[i:i + WINDOW_CHARS] for i in range(0, max(1, len(text) - WINDOW_CHARS + WINDOW_STEP), WINDOW_STEP)]
-
-    def score(item):
-        lowered = item[1].casefold()
-        counts = [lowered.count(term) for term in terms]
-        return (-sum(1 for c in counts if c), -sum(counts), item[0])
-
-    ranked = sorted(enumerate(chunks), key=score)
-    return sorted(ranked[:WINDOWS_PER_PAGE])
+    scores = bm25(chunks, window_query(question, queries))
+    ranked = sorted(range(len(chunks)), key=lambda i: (-scores[i], i))
+    return [(i, chunks[i]) for i in ranked[:WINDOWS_PER_PAGE]]
 
 
-def evidence_windows(spans, question):
-    """Rank the full native coverage while reserving distinct evidence origins."""
-    terms = set(re.findall(r"\w{3,}", question.casefold()))
-    ranked = []
+def evidence_windows(spans, question, queries=()):
+    """Rank windows of all native spans (pages, tables, captions, figure descriptions), best first.
+
+    The first two always include native text (a page or a table) when there is any, so short
+    figure descriptions cannot crowd out the paper's own words.
+    """
+    windows = []
     for index, span in enumerate(spans):
-        for _, text in page_windows(span["text"], question):
-            score = sum(min(3, text.casefold().count(term)) for term in terms)
-            ranked.append((score, index, text, span["origin"]))
-    ranked.sort(key=lambda item: (-item[0], item[1]))
-    chosen = []
-    # Native table/page coverage remains useful after optional vision is spent.
-    for origin in ("native_table", "native_page", "native_caption", "vision"):
-        candidate = next((item for item in ranked if item[3] == origin), None)
-        if candidate is not None:
-            chosen.append(candidate)
-    for item in ranked:
-        if len(chosen) >= 6:
-            break
-        if item not in chosen:
-            chosen.append(item)
-    return [(index, text) for _, index, text, _ in chosen]
+        text = span["text"]
+        for start in range(0, max(1, len(text) - WINDOW_CHARS + WINDOW_STEP), WINDOW_STEP):
+            windows.append((index, text[start:start + WINDOW_CHARS], span["origin"]))
+    scores = bm25([text for _, text, _ in windows], window_query(question, queries))
+    ranked = [windows[i] for i in sorted(range(len(windows)), key=lambda i: (-scores[i], i))]
+    chosen = ranked[:6]
+    native = ("native_page", "native_table")
+    if chosen and not any(origin in native for _, _, origin in chosen[:2]):
+        best_native = next((item for item in ranked if item[2] in native), None)
+        if best_native is not None:
+            chosen = [chosen[0], best_native] + [item for item in chosen[1:] if item is not best_native][:4]
+    return [(index, text) for index, text, _ in chosen]
 
 
 def stop_reason(run, subquestions, cards_before, cards_after, budget=None):
@@ -1045,8 +1072,9 @@ class _Runner:
             return
         page = self.store.text(source)
         evidence_spans = self.store.spans(source)
-        windows = (evidence_windows(evidence_spans, subq["text"]) if evidence_spans
-                   else page_windows(page, subq["text"]))[:WINDOWS_PER_SOURCE.get(self.run()["depth"], 2)]
+        queries = self.store.subq_queries(self.task_id, subq["id"])
+        windows = (evidence_windows(evidence_spans, subq["text"], queries) if evidence_spans
+                   else page_windows(page, subq["text"], queries))[:WINDOWS_PER_SOURCE.get(self.run()["depth"], 2)]
         for index, window in windows:
             # Library chunks can extend an already-read document (including its
             # last window); an index alone would hide that evidence on resume.

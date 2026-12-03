@@ -1,5 +1,17 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-03 — Research reads the right passages (BM25 + English queries)
+
+- Extraction reads 2 windows (~3,000 chars) per source. They were ranked by word overlap with the subquestion,
+  which is Vietnamese for Vietnamese runs while papers are English, and the plain-page path then re-sorted its
+  top 3 into page order, so the best window could be dropped. Now BM25 within the source over the subquestion
+  plus all its English search queries (`research_queries`), best first; span path keeps native text in the
+  first two.
+- Eval (`evals/research_windows/eval.json`, 40 Vietnamese subquestions over 8 English library papers, authored
+  by an independent agent; `scripts/research_window_eval.py`): right window among the two read 0.30 → 0.80
+  (hit@1 0.07 → 0.68). Local embeddings (embeddinggemma, ~0.22 s/window) reached 0.53 (vi) / 0.68 (en);
+  BM25+dense RRF 0.70: not used.
+
 ## 2026-12-03 — File backup to R2; report emphasis and Aya header
 
 - `scripts/backup-files.sh` copies `pdf/`, `data/artifacts/`, `data/research_kept/`, `~/Aya/` to the R2 bucket

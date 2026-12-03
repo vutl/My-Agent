@@ -1414,8 +1414,27 @@ def test_page_windows_send_little_text_and_keep_the_answer():
     page = filler + evidence + filler
     windows = runner.page_windows(page, "How much does the scheduler reduce semantic age of information for UAV?")
     assert len(windows) <= 3 and sum(len(w) for _, w in windows) <= 3 * 3000
-    assert any(evidence in w for _, w in windows)
-    assert [i for i, _ in windows] == sorted(i for i, _ in windows)
+    assert evidence in windows[0][1]                                                 # best first: extraction reads the first
+
+
+def test_english_search_queries_find_the_window_a_vietnamese_subquestion_cannot():
+    intro = "Graph neural networks forecast traffic. " * 70
+    data = "We use the NYC taxi GPS dataset with 2.3 million trips, split by month for training and test. " * 25
+    results = "Our model lowers MAE by 8 percent against DCRNN on the test month. " * 30
+    page = intro + data + results
+    subq = "Các nghiên cứu dùng những bộ dữ liệu nào và chia tập huấn luyện ra sao?"
+    windows = runner.page_windows(page, subq, ["taxi GPS dataset train test split", "library:ignored"])
+    assert "NYC taxi GPS dataset" in windows[0][1]
+
+
+def test_figure_descriptions_cannot_take_both_read_windows():
+    def span(text, origin):
+        return {"text": text, "origin": origin}
+    spans = [span("Age of information scheduler figure shows lower age. " * 3, "vision"),
+             span("Age of information scheduler caption: age versus load. " * 3, "native_caption"),
+             span("Background. " * 300 + "The scheduler lowers age of information by 31 percent.", "native_page")]
+    first_two = runner.evidence_windows(spans, "age of information scheduler")[:2]
+    assert any(index == 2 for index, _ in first_two)
 
 
 def test_research_search_prefers_free_providers(env):

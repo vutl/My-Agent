@@ -198,6 +198,13 @@ class ResearchStore(FulltextStoreMixin):
                 "SELECT * FROM research_queries WHERE task_id=? AND subq_id=? AND round=? ORDER BY created_at,id",
                 (task_id, subq_id, round))]
 
+    def subq_queries(self, task_id, subq_id):
+        """Every search query written for a subquestion, all rounds, oldest first."""
+        with connect(self.db_path) as connection:
+            return [row[0] for row in connection.execute(
+                "SELECT query FROM research_queries WHERE task_id=? AND subq_id=? ORDER BY created_at,id",
+                (task_id, subq_id))]
+
     def record_query(self, task_id, subq_id, round, query, providers, hits):
         with connect(self.db_path) as connection:
             connection.execute("INSERT OR IGNORE INTO research_queries(id,task_id,subq_id,round,query,providers_json,hits_json,created_at) VALUES (?,?,?,?,?,?,?,?)",
