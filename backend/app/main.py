@@ -134,6 +134,10 @@ async def lifespan(app: FastAPI):
     from app.services.task_worker import task_worker
 
     background_tasks.append(asyncio.create_task(task_worker(settings, reminder_stop, deliverers=deliverers)))
+    from app.services.research_schedule import research_schedule_worker
+
+    # Recurring research runs: agent_harness.core timers start them; the task worker above runs them.
+    background_tasks.append(asyncio.create_task(research_schedule_worker(settings, reminder_stop)))
     runtime_gate: ConversationRuntimeGate = app.state.conversation_runtime_gate
     remove_busy_hook = runtime_gate.add_busy_callback(global_foreground_started)
     remove_idle_hook = runtime_gate.add_idle_callback(global_foreground_finished)

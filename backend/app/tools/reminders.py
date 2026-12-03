@@ -1,4 +1,4 @@
-"""Reminder tools: create, list and cancel reminders (local time)."""
+"""Reminder tools: create, list and cancel reminders (local time), and recurring research runs."""
 
 from __future__ import annotations
 
@@ -82,4 +82,95 @@ CANCEL_REMINDER = Tool(
     handler=cancel_reminder, label="Hủy lời nhắc",
 )
 
-REMINDER_TOOLS = (CREATE_REMINDER, LIST_REMINDERS, CANCEL_REMINDER)
+
+
+def _schedules(context: ToolContext):
+    # Imported here: app.services.research imports app.tools, so a module-level import would be circular.
+    from app.services.research_schedule import ResearchSchedules
+
+    return ResearchSchedules(context.settings)
+
+
+def _schedule_line(schedule) -> str:
+    every = {"daily": "hằng ngày", "weekly": "hằng tuần"}[schedule["every"]]
+    when = schedule["next_run"].replace("T", " ")[:16]
+    return f"{schedule['id']}: {schedule['question']} ({every}, lần tới {when}, depth {schedule['depth']})"
+
+
+async def schedule_research(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
+    question = " ".join(str(arguments.get("question") or "").split())[:2000]
+    if not question:
+        return ToolResult(content="Missing research question.", summary="Thiếu câu hỏi research", ok=False)
+    every = str(arguments.get("every") or "weekly")
+    start = None
+    if arguments.get("first_run"):
+        try:
+            start = parse_local(str(arguments["first_run"]))
+        except ValueError:
+            return ToolResult(content="'first_run' must be an ISO date-time like 2026-12-08T09:00.",
+                              summary="Thời điểm không hợp lệ", ok=False)
+        if start <= utc_now():
+            return ToolResult(content="'first_run' is already past.", summary="Thời điểm đã qua", ok=False)
+    try:
+        schedule = _schedules(context).add(question, every=every, start=start,
+                                           depth=str(arguments.get("depth") or "quick"))
+    except ValueError as error:
+        return ToolResult(content=str(error), summary="Không đặt được lịch research", ok=False)
+    return ToolResult(content=f"Research scheduled (id for cancelling, never show it to the user): "
+                              f"{_schedule_line(schedule)}",
+                      summary=f"Research định kỳ: {schedule['question'][:60]}")
+
+
+async def list_research_schedules(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
+    schedules = _schedules(context).list()
+    listing = "\n".join(_schedule_line(s) for s in schedules) or "No scheduled research."
+    return ToolResult(content=listing, summary=f"{len(schedules)} lịch research")
+
+
+async def cancel_research_schedule(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
+    schedule = _schedules(context).cancel(str(arguments.get("id") or ""))
+    if schedule is None:
+        return ToolResult(content="No single schedule matches that id (use list_research_schedules).",
+                          summary="Không tìm thấy lịch research", ok=False)
+    return ToolResult(content=f"Cancelled: {_schedule_line(schedule)}",
+                      summary=f"Đã hủy research định kỳ: {schedule['question'][:60]}")
+
+
+SCHEDULE_RESEARCH = Tool(
+    group="reminders",
+    name="schedule_research",
+    description=(
+        "Run a web research report on a topic again and again (daily or weekly), e.g. 'mỗi tuần research về X'. "
+        "Each run searches the web and papers, writes a report and notifies the user when it is done. "
+        "Every run is a fresh report on the question as written: it does not know earlier runs, so do not "
+        "promise to skip papers already reported. "
+        "first_run: optional ISO date-time in the user's local time; default is one period from now. "
+        "depth: quick (default, cheapest) | standard | deep; use more only when the user asks. "
+        "Never show schedule ids to the user; use them only to cancel."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "question": {"type": "string", "description": "The research question, in the user's words."},
+            "every": {"type": "string", "enum": ["daily", "weekly"]},
+            "first_run": {"type": "string"},
+            "depth": {"type": "string", "enum": ["quick", "standard", "deep"]},
+        },
+        "required": ["question"],
+    },
+    handler=schedule_research,
+    label="Đặt research định kỳ",
+)
+LIST_RESEARCH_SCHEDULES = Tool(
+    group="reminders", name="list_research_schedules", description="List recurring research schedules with their ids.",
+    parameters={"type": "object", "properties": {}}, handler=list_research_schedules, label="Xem lịch research",
+)
+CANCEL_RESEARCH_SCHEDULE = Tool(
+    group="reminders", name="cancel_research_schedule",
+    description="Stop a recurring research schedule by its id (the first characters after 'research-' suffice).",
+    parameters={"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    handler=cancel_research_schedule, label="Hủy research định kỳ",
+)
+
+REMINDER_TOOLS = (CREATE_REMINDER, LIST_REMINDERS, CANCEL_REMINDER, SCHEDULE_RESEARCH, LIST_RESEARCH_SCHEDULES,
+                  CANCEL_RESEARCH_SCHEDULE)

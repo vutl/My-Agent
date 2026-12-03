@@ -18,8 +18,9 @@ _DESCRIPTIONS = {
               "en": "Files: find, read, create, edit, move and trash files; export PDF/Word/LaTeX/Markdown documents."},
     "code": {"vi": "Code: chạy Python/lệnh trong sandbox, phân tích dữ liệu và vẽ biểu đồ.",
              "en": "Code: run sandboxed Python/commands, analyze data and create charts."},
-    "reminders": {"vi": "Lời nhắc: đặt, xem và hủy nhắc việc, kể cả nhắc lặp lại.",
-                  "en": "Reminders: set, list and cancel reminders, including recurring ones."},
+    "reminders": {"vi": "Lời nhắc: đặt, xem và hủy nhắc việc, kể cả nhắc lặp lại; đặt research định kỳ (hằng ngày/tuần).",
+                  "en": "Reminders: set, list and cancel reminders, including recurring ones; schedule recurring "
+                        "research (daily/weekly)."},
     "apple": {"vi": "Apple: quản lý Reminders, xem/thêm sự kiện Calendar, tạo ghi chú Notes.",
               "en": "Apple: manage Reminders, view/add Calendar events and create Notes."},
     "apps": {"vi": "Ứng dụng: mở ứng dụng và liên kết trong trình duyệt.",

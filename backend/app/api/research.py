@@ -1,4 +1,5 @@
 """Research lifecycle and evidence inspection; page text is never an API response."""
+from datetime import datetime
 import json
 import sqlite3
 from typing import Annotated, Literal
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.config import Settings, get_settings
 from app.db.sqlite import connect
 from app.services.research import ANGLES, DEPTHS, HINTS, ResearchStore, _json, start_research
+from app.services.research_schedule import ResearchSchedules
 from app.services.tasks import _append_event, utc_now
 
 router = APIRouter(prefix="/research", tags=["research"])
@@ -82,6 +84,43 @@ def create(body: CreateResearch, settings: Config):
     except (ValueError, KeyError, sqlite3.IntegrityError):
         raise HTTPException(422, "Invalid research request") from None
     return {"task_id": task_id}
+
+
+class CreateSchedule(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    every: Literal["daily", "weekly"] = "weekly"
+    start: datetime | None = None
+    depth: Depth = "quick"
+    collection_id: str | None = None
+
+
+@router.get("/schedules")
+def schedules(settings: Config):
+    return ResearchSchedules(settings).list()
+
+
+@router.post("/schedules", status_code=201)
+def add_schedule(body: CreateSchedule, settings: Config):
+    try:
+        return ResearchSchedules(settings).add(body.question, every=body.every, start=body.start, depth=body.depth,
+                                               collection_id=body.collection_id)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.post("/schedules/{schedule_id}/run", status_code=202)
+def run_schedule(schedule_id: str, settings: Config):
+    if not ResearchSchedules(settings).run_now(schedule_id):
+        raise HTTPException(404, "Schedule not found")
+    return {"queued": schedule_id}
+
+
+@router.delete("/schedules/{schedule_id}")
+def cancel_schedule(schedule_id: str, settings: Config):
+    cancelled = ResearchSchedules(settings).cancel(schedule_id)
+    if cancelled is None:
+        raise HTTPException(404, "Schedule not found")
+    return cancelled
 
 
 @router.get("")

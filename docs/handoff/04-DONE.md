@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-03 Scheduled research through agent_harness.core timers (harness v0.4.0, phase 4); chat tool `schedule_research`; old research runs, worktrees and merged branches cleaned up.
 - 2026-12-02 Research report figures:
   - each figure has the paper's caption and a source line, "Source: [W1] p. 3", with the page linking to the PDF at #page=N;
   - claim citations carry linked pages;

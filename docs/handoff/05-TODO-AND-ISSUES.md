@@ -1,4 +1,10 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
+- 2026-12-03 Scheduled research follow-ups:
+  - quick depth: 1 of 4 subquestions never reached reflect (d580de77); REFLECT_RESERVE does not hold at 40 calls;
+  - each scheduled run is independent: no "new since last run" filter yet;
+  - no UI for schedules (chat tools and API only);
+  - backup: only `app.db` goes to R2; research figures (`data/research_kept`), report PDFs (`~/Aya/reports`)
+    and the PDF library are local only.
 - 2026-12-02 research quality, from live runs:
   - the overview repeats section paragraphs: report_allowance falls back to overview_mode=extract when the report budget does not fit;
   - run 1 stalled 11 minutes without model calls (cause unknown; a SIGUSR1 stack-dump watchdog is

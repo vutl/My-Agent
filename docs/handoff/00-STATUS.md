@@ -1,4 +1,23 @@
-# 00 — Status snapshot (updated 2026-12-02)
+# 00 — Status snapshot (updated 2026-12-03)
+
+## 2026-12-03 — Scheduled research on agent_harness.core (harness phase 4); data cleanup
+
+- Backend depends on `agent-harness @ git+https://github.com/vutl/Agent-Harness@v0.4.0` (stdlib only).
+  `app/services/research_schedule.py`: `ResearchSchedules` keeps timers in `app.db` (tables `inbox`,
+  `timers`, `outbox`, `approvals` from `EventStore`, so Litestream backs them up); a harness `Worker`
+  thread in the lifespan turns a due timer into `start_research(auto_approve=True)`; the task worker
+  runs it and delivers the report as usual. Missed runs (Mac asleep) start one run, not many.
+- API `GET/POST /research/schedules`, `POST /research/schedules/{id}/run`, `DELETE /research/schedules/{id}`;
+  chat tools `schedule_research` / `list_research_schedules` / `cancel_research_schedule` (reminders
+  group, default depth quick).
+- Live: the chat turn "mỗi tuần research … lần đầu lúc 14:38" called `schedule_research`; the timer fired
+  at 14:38:00 and quick run d580de77 finished in 5.5 min with start + completion notices (audit: 12 read /
+  5 cited, all peer-reviewed; 3/4 subquestions judged by reflect). The test schedule was cancelled.
+- Cleanup: 15 superseded research runs deleted (kept the newest per question: 84ed41d7, 6a69982c,
+  b907ba8b, 84bad74a, 0ab42a9d; DB copy before deletion: `~/.aya/backups/app-20261203-before-cleanup.db`);
+  17 stale harness worktrees (~1.2 GB) and 14 merged `harness/*` branches removed; old `.harness/`
+  runs/logs/plans removed (state.json and calls.jsonl kept for `tools/harness`). Unmerged old branches
+  (voice-a/b, frontend-chat, split-agent, p1-6-primitives, backup/pre-email-scrub) kept.
 
 ## 2026-12-03 — Validation on three different questions; fixes from it
 
