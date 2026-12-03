@@ -13,7 +13,11 @@ Runs (standard, audited with `scripts/research_audit.py`): 67a458ea GNN traffic 
     lookup before triage (`cb64adc9`); 84bad74a rebuilt: peer-reviewed/official 17 → 26 of 54;
   - one unknown card id in the outline turned 84bad74a into an interim list of quotes: outline is
     repaired / falls back to the question scaffold (`c6d8245b`); report rebuilt (16 calls).
-- Not yet validated live: expansions admitted in round 2 (fake-run tests only), venue lookup at triage.
+- Live check 576f99e5 (same GNN question): 2 expansions admitted and researched in round 2 (one adjacent
+  STGNN/road-sensor line got 5 cards, one got none); venue lookup ran on 207 arXiv sources; 4 paper
+  figures, all checked complete, captions trimmed, 1 re-cropped. But fewer sources: 34 read / 21 cited
+  (was 64 / 40), 76 cards (was 113): round 1 now stops at 60% and round 2 splits the rest over 8
+  questions (~5 calls each, mostly queries/triage/reflect). Open decision: raise standard worker calls.
 
 ## 2026-12-03 — Research reads around narrow topics; round 2 gets budget; caption trim; audit
 
