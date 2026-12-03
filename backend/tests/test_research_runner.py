@@ -1886,3 +1886,25 @@ def test_prompts_read_around_a_narrow_topic():
     assert "expand outward" in ROLES["coverage"]
     assert "closest neighbouring work" in ROLES["reflect"]
     assert "never present it as direct evidence" in VOICE
+
+
+def test_follow_up_queries_are_english_keywords_whatever_the_report_language():
+    # Run 8af9997b: reflect wrote Vietnamese sentences as new queries; the arXiv search returned the
+    # 73-page Gemini 2.5 report for a GNN traffic question.
+    from app.agents.research_prompts import ROLES, system_prompt
+    assert "3-8 words, mostly English, never sentences" in ROLES["reflect"]
+    assert "Search queries are not prose" in system_prompt("reflect", "{}", untrusted_rule="", language="vi")
+
+
+def test_long_pdfs_skip_layout_analysis_in_research(monkeypatch, tmp_path):
+    from app.rag import parsers
+    from app.services import research_pdf_worker
+    seen = {}
+
+    def parse_document(path, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop")
+    monkeypatch.setattr(parsers, "parse_document", parse_document)
+    with pytest.raises(RuntimeError):
+        research_pdf_worker.parse_pdf(tmp_path / "x.pdf", tmp_path)
+    assert seen["docling_max_pages"] == research_pdf_worker.DOCLING_MAX_PAGES == 30

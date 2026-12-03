@@ -127,6 +127,7 @@ def _parse_document(
     enable_pdf_ocr: bool = True,
     pdf_ocr_page_budget: int | None = None,
     pdf_page_label_ocr_budget: int | None = 16,
+    docling_max_pages: int | None = None,
 ) -> ParsedDocument:
     file_type = supported_file_type(path)
     if file_type in {"txt", "md"}:
@@ -166,6 +167,7 @@ def _parse_document(
             enable_pdf_ocr=enable_pdf_ocr,
             pdf_ocr_page_budget=pdf_ocr_page_budget,
             pdf_page_label_ocr_budget=pdf_page_label_ocr_budget,
+            docling_max_pages=docling_max_pages,
         )
     if file_type == "docx":
         return _parse_docx(path, artifact_dir=artifact_dir)
@@ -232,6 +234,7 @@ def _parse_pdf(
     enable_pdf_ocr: bool = True,
     pdf_ocr_page_budget: int | None = None,
     pdf_page_label_ocr_budget: int | None = 16,
+    docling_max_pages: int | None = None,
 ) -> ParsedDocument:
     from pypdf import PdfReader
 
@@ -261,6 +264,7 @@ def _parse_pdf(
             enable_pdf_ocr=enable_pdf_ocr,
             pdf_ocr_page_budget=pdf_ocr_page_budget,
             pdf_page_label_ocr_budget=pdf_page_label_ocr_budget,
+            docling_max_pages=docling_max_pages,
         )
         if docling_parsed is not None:
             return docling_parsed
@@ -518,6 +522,7 @@ def _parse_pdf_with_docling(
     enable_pdf_ocr: bool = True,
     pdf_ocr_page_budget: int | None = None,
     pdf_page_label_ocr_budget: int | None = 16,
+    docling_max_pages: int | None = None,
 ) -> ParsedDocument | None:
     # Keep local search responsive for long manuals/reports.  Docling's full
     # document conversion is intentionally an optional enrichment path for
@@ -526,6 +531,10 @@ def _parse_pdf_with_docling(
     # ``None`` here is surfaced by readiness/parser metadata rather than being
     # misreported as a complete Docling extraction.
     if _pdf_requires_bounded_fallback(path, len(fallback_pages)):
+        return None
+    # A caller with a time budget (research) can keep Docling to ordinary papers: a long report then gets
+    # the fast native text and caption crops instead of minutes of layout analysis.
+    if docling_max_pages is not None and len(fallback_pages) > docling_max_pages:
         return None
     try:
         from docling.datamodel.base_models import InputFormat  # type: ignore

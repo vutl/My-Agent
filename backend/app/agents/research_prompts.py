@@ -98,7 +98,8 @@ ROLES = {
     "reflect": (
         "Judge whether the evidence cards answer the subquestion. answered=true only when the cards answer it "
         "directly, from at least two independent sources or one authoritative primary source. new_queries "
-        "target the specific gaps (missing numbers, missing comparisons, a newer source); when the searches so "
+        "target the specific gaps (missing numbers, missing comparisons, a newer source) as short keyword "
+        "queries of 3-8 words, mostly English, never sentences or questions; when the searches so "
         "far found few works on the exact topic, aim some queries at the closest neighbouring work instead of "
         "rephrasing the same query; leave it empty when answered. leads: names, papers, datasets or repositories the cards mention that should be checked. "
         "conflicts: cards that disagree, with their ids."
@@ -129,7 +130,9 @@ def output_limit(role, depth):
 
 def system_prompt(role: str, schema: str, *, untrusted_rule: str, language: str | None = None) -> str:
     language_rule = (f"Report language: {language}. Write every prose field (claims, subquestions, notes, "
-                     "assumptions) in it; quotes stay in the page's language.") if language else ""
+                     "assumptions) in it; quotes stay in the page's language. Search queries are not prose: "
+                     "they stay short keyword strings, mostly English, because scholarly indexes and search "
+                     "engines are.") if language else ""
     if language and str(language).startswith("vi"):
         language_rule += " " + VIETNAMESE_TERMS
     parts = [f"RESEARCH_{role.upper()}", CONTEXT, ROLES.get(role, ""), language_rule,

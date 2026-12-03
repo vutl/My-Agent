@@ -18,10 +18,15 @@ def _watch_parent(fd):
         os.killpg(os.getpgrp(), signal.SIGKILL)
 
 
+DOCLING_MAX_PAGES = 30
+
+
 def parse_pdf(path, folder):
     from app.rag.parsers import parse_document
+    # Long reports get native text and caption crops, not minutes of layout analysis: the parser is
+    # serialised host-wide, so one 70-page report stalled every research worker for four minutes.
     parsed = parse_document(path, artifact_dir=folder / "artifacts", approved_root=folder,
-                            enable_pdf_ocr=False, pdf_page_label_ocr_budget=0)
+                            enable_pdf_ocr=False, pdf_page_label_ocr_budget=0, docling_max_pages=DOCLING_MAX_PAGES)
     result = dataclasses.asdict(parsed)
     pages = result.get("pages") or []
     sparse = [p["page_number"] for p in pages if len(p["text"].strip()) < 40]
