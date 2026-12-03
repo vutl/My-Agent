@@ -186,3 +186,36 @@ def test_limits_tell_unanswered_from_thinly_collected_questions():
     assert "Which datasets are used?" in unanswered and "Which works combine" not in unanswered
     assert "Which works combine A and B?" in thin
     assert "Dừng thu thập vì: hết ngân sách thu thập" in text
+
+
+def test_aya_emphasis_renders_but_stays_bounded_and_out_of_math_and_citations():
+    from app.agents.research_report_render import emphasis_spans, math_markdown, typst_text
+
+    text = "Một **POMDP** cần *belief state* với $b_t(s)$; 2*3 và **[W1]** giữ nguyên"
+    assert math_markdown(text, emphasis=True) == (
+        "Một **POMDP** cần *belief state* với $b_t(s)$; 2\\*3 và \\[W1\\] giữ nguyên")
+    typst = typst_text(text, math=True, emphasis=True)
+    assert '#strong[#text("POMDP")]' in typst and '#emph[#text("belief state")]' in typst and "#mi(" in typst
+    many = " ".join(f"**t{i}**" for i in range(5))
+    assert [k for k, _ in emphasis_spans(many) if k] == ["strong"] * 3              # the rest is plain text
+    assert "**" not in math_markdown("**a $x$ b**", emphasis=True)                 # a cut span shows no markers
+    assert math_markdown("**POMDP**") == "\\*\\*POMDP\\*\\*"                       # source text is never markup
+
+
+def test_the_pdf_header_carries_aya_portrait_only_when_given():
+    from app.agents import research_report_render as render
+
+    captured = {}
+
+    def fake_content(**kwargs):
+        return [], render.WORDS["vi"] if hasattr(render, "WORDS") else {}, None, None, None, None, None
+    original = render.report_content
+    render.report_content = fake_content
+    try:
+        with_brand = render.render_typst(run={"language": "vi"}, result=None, cards={}, sources={},
+                                         brand="assets/abc.png")
+        without = render.render_typst(run={"language": "vi"}, result=None, cards={}, sources={})
+    finally:
+        render.report_content = original
+    assert 'image("assets/abc.png"' in with_brand and "[Aya]" in with_brand
+    assert "[Aya]" not in without and captured == {}

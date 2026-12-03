@@ -1,5 +1,20 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-03 — File backup to R2; report emphasis and Aya header
+
+- `scripts/backup-files.sh` copies `pdf/`, `data/artifacts/`, `data/research_kept/`, `~/Aya/` to the R2 bucket
+  (`files/<name>`), SSE-C with the Litestream key; changed/deleted files move to `files-history/<date>/`.
+  First copy done (353 files, 94 MB); verified: no key → 400, with key → byte-identical; restore with
+  `scripts/restore-files.sh <empty dir> [name]` tested. Hourly copies run on the harness worker in the backend
+  (`app/services/file_backup.py`) only when `FILE_BACKUP_ENABLED=true` is in `backend/.env` (user adds it;
+  agents may not edit .env). A launchd agent was refused by the permission classifier.
+- Report prose: Aya marks 1–2 key phrases per block in **bold** and defined terms in *italics*
+  (synthesis v9-emphasis); the renderer turns only Aya's text into emphasis (max 3 of each per block, never in
+  math, citations, quotes from sources or tables). Rebuilt 0ab42a9d: 86 bold / 36 italic, same 20 rejections as v8.
+- PDF header: Aya's portrait (Live2D Mao, bust, 900 px, `backend/app/assets/aya-portrait.png`) in a circle +
+  "Aya", like assistant exports. Full-body render `aya-full.png` kept for later. Captured with the dev page
+  `apps/desktop/portrait/` (Vite: /portrait/index.html). Sample-model licence: personal use only.
+
 ## 2026-12-03 — Scheduled research on agent_harness.core (harness phase 4); data cleanup
 
 - Backend depends on `agent-harness @ git+https://github.com/vutl/Agent-Harness@v0.4.0` (stdlib only).

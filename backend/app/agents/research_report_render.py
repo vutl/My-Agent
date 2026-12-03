@@ -85,9 +85,41 @@ def source_anchor(identity):
     return "source-" + hashlib.sha256(identity.encode()).hexdigest()[:16]
 
 
-def math_markdown(value, *, html_cell=False):
+# Emphasis Aya writes in her own prose: **key term** (bold) and *defined term* (italic). A span is one
+# short phrase on one line, without math, asterisks or a citation inside; at most MAX_EMPHASIS of each
+# kind per block (more would be noise), the rest shows as plain text. Unmatched markers stay literal.
+EMPHASIS = re.compile(r"\*\*(?=\S)([^*$\n\[\]]{1,80}?)(?<=\S)\*\*|(?<![*\w])\*(?=\S)([^*$\n\[\]]{1,80}?)(?<=\S)\*(?![*\w])")
+MAX_EMPHASIS = 3
+
+
+def emphasis_spans(text):
+    """[(kind, text)] with kind None, "strong" or "emph"; markers removed from emphasised spans."""
+    parts, previous, counts = [], 0, {"strong": 0, "emph": 0}
+    for match in EMPHASIS.finditer(text):
+        kind = "strong" if match.group(1) is not None else "emph"
+        inner = match.group(1) if kind == "strong" else match.group(2)
+        parts.append((None, text[previous:match.start()]))
+        counts[kind] += 1
+        parts.append((kind if counts[kind] <= MAX_EMPHASIS else None, inner))
+        previous = match.end()
+    parts.append((None, text[previous:]))
+    # A "**" left unmatched (a span cut by math or a citation) is dropped rather than shown.
+    return [(kind, part if kind else part.replace("**", "")) for kind, part in parts if part]
+
+
+def emphasis_markdown(value):
+    marks = {"strong": "**", "emph": "*", None: ""}
+    return "".join(marks[kind] + escape(part) + marks[kind] for kind, part in emphasis_spans(str(value)))
+
+
+def emphasis_typst(value):
+    return "".join(typst_text(part) if kind is None else f"#{kind}[" + typst_text(part) + "]"
+                   for kind, part in emphasis_spans(str(value)))
+
+
+def math_markdown(value, *, html_cell=False, emphasis=False):
     """Preserve admitted LaTeX byte-for-byte, escape all surrounding data."""
-    encode = html.escape if html_cell else escape
+    encode = html.escape if html_cell else (emphasis_markdown if emphasis else escape)
     parts, previous = [], 0
     for span in scan(str(value)):
         parts.append(encode(value[previous:span.start]))
@@ -97,17 +129,18 @@ def math_markdown(value, *, html_cell=False):
     return "".join(parts)
 
 
-def typst_text(value, *, math=False):
+def typst_text(value, *, math=False, emphasis=False):
     value = str(value or "")
     if not math:
-        return "#text(" + typst_string(value) + ")"
+        return emphasis_typst(value) if emphasis else "#text(" + typst_string(value) + ")"
+    plain = emphasis_typst if emphasis else typst_text
     parts, previous = [], 0
     for span in scan(value):
-        parts.append(typst_text(value[previous:span.start]))
+        parts.append(plain(value[previous:span.start]))
         parts.append(("#" + ("mitex" if span.kind == "display" else "mi") +
                       "(" + typst_string(span.body) + ")") if span.admitted else typst_text(span.original))
         previous = span.end
-    parts.append(typst_text(value[previous:]))
+    parts.append(plain(value[previous:]))
     return "".join(parts)
 
 
@@ -411,12 +444,12 @@ def render(*, run, result, cards, sources, subquestions=(), images=None, figures
             note = f" *({escape(event['note'])})*" if event["note"] else ""
             lines.append(f'<a id="claim-{event["claim"]}"></a>')
             if event["style"] == "bullets":
-                lines += ["- " + math_markdown(entry).replace("\n", " ") for entry in event["items"]]
+                lines += ["- " + math_markdown(entry, emphasis=True).replace("\n", " ") for entry in event["items"]]
                 lines[-1] += " " + refs(event) + note
             elif event["style"] == "quote":
-                lines.append("> " + math_markdown(event["text"]).replace("\n", " ") + " " + refs(event) + note)
+                lines.append("> " + math_markdown(event["text"], emphasis=True).replace("\n", " ") + " " + refs(event) + note)
             else:
-                lines.append(math_markdown(event["text"]) + " " + refs(event) + note)
+                lines.append(math_markdown(event["text"], emphasis=True) + " " + refs(event) + note)
         elif kind == "figure":
             lines += [f'![{escape(event["title"])}]({event["path"]})', "",
                       "*" + escape(event["title"]) + "* — " + words["figure_source"] + ": " + refs(event)]
@@ -498,7 +531,7 @@ def render(*, run, result, cards, sources, subquestions=(), images=None, figures
 
 
 
-def render_typst(*, run, result, cards, sources, subquestions=(), images=None, figures=None):
+def render_typst(*, run, result, cards, sources, subquestions=(), images=None, figures=None, brand=None):
     events, words, _, _, _, _, _ = report_content(run=run, result=result, cards=cards,
         sources=sources, subquestions=subquestions, images=images, figures=figures)
     language = "vi" if str(run.get("language", "en")).startswith("vi") else "en"
@@ -512,6 +545,13 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None, f
              '#show table.cell: set text(lang: "en")',
              '#set table(stroke: 0.4pt + luma(205), inset: 5pt, fill: (x, y) => if y == 0 { luma(236) })',
              '#show table.cell.where(y: 0): strong']
+    if brand:
+        # Aya's mark above the title, as assistants sign their exports: her portrait in a circle and her name.
+        lines += ['#grid(columns: (auto, auto), column-gutter: 9pt, align: horizon,',
+                  '  box(width: 30pt, height: 30pt, radius: 50%, clip: true, fill: rgb("#e8eefc"), '
+                  'stroke: 0.6pt + rgb("#c9d3e6"), image(' + typst_string(brand) + ', width: 100%)),',
+                  '  text(size: 17pt, weight: "bold", fill: rgb("#1b2330"))[Aya])',
+                  '#v(10pt)']
     def refs(item):
         parts = []
         for label, target, entries in item["refs"]:
@@ -531,14 +571,14 @@ def render_typst(*, run, result, cards, sources, subquestions=(), images=None, f
         elif kind == "claim":
             note = (' #emph[' + typst_text("(" + event["note"] + ")") + ']') if event["note"] else ""
             if event["style"] == "bullets":
-                items = ['[' + typst_text(entry, math=True) + ']' for entry in event["items"]]
+                items = ['[' + typst_text(entry, math=True, emphasis=True) + ']' for entry in event["items"]]
                 items[-1] = items[-1][:-1] + ' ' + refs(event) + note + ']'
                 lines.append('#list(' + ", ".join(items) + ')')
             elif event["style"] == "quote":
                 lines.append('#block(inset: (left: 10pt, y: 3pt), stroke: (left: 2pt + rgb("#7d9cc7")))[#emph['
-                             + typst_text(event["text"], math=True) + '] ' + refs(event) + note + ']')
+                             + typst_text(event["text"], math=True, emphasis=True) + '] ' + refs(event) + note + ']')
             else:
-                lines.append(typst_text(event["text"], math=True) + ' ' + refs(event) + note)
+                lines.append(typst_text(event["text"], math=True, emphasis=True) + ' ' + refs(event) + note)
         elif kind == "figure":
             # Measure the caption at the figure width and reserve its gap plus
             # flow spacing. Contain fits the entire image in both dimensions.

@@ -19,6 +19,9 @@ from app.services.research_report_files import ReportFiles, prepare_report
 from app.services.research_report_state import ReportCheckpoint
 from app.agents.research_writer import write_report
 
+# Aya's portrait for the report header (Live2D sample model Mao; see apps/desktop/public/live2d/LICENSE.md).
+BRAND_PORTRAIT = Path(__file__).resolve().parents[1] / "assets" / "aya-portrait.png"
+
 
 @dataclass
 class ResearchReport:
@@ -156,8 +159,14 @@ async def build_report(*, task_id, store, workspace, model_policy, max_sections,
                                     asset_ids=sorted(wanted - images.keys())))
     text, evidence, used = render(run=run, result=result, cards=cards, sources=sources,
                                  subquestions=subquestions, images=images, figures=figures)
+    portrait = BRAND_PORTRAIT.read_bytes() if BRAND_PORTRAIT.is_file() else None
+    brand = None
+    if portrait:
+        brand_name = hashlib.sha256(portrait).hexdigest() + ".png"
+        assets[brand_name] = portrait
+        brand = "assets/" + brand_name
     typst = render_typst(run=run, result=result, cards=cards, sources=sources,
-                         subquestions=subquestions, images=images, figures=figures)
+                         subquestions=subquestions, images=images, figures=figures, brand=brand)
     check()
     provenance = dict(synthesis_version=VERSION,
         policy_sha256=fingerprint(model_policy), evidence_sha256=fingerprint(cards),

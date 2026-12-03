@@ -1,4 +1,8 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
+- 2026-12-03 Research full-text reading: web/paper pages are not embedded; the 3,000-char windows sent to
+  extraction are ranked by word overlap with the subquestion, which is Vietnamese for Vietnamese runs while most
+  papers are English. Rank by the subquestion's English search queries (or local embeddings) instead.
+- 2026-12-03 Enable hourly file backup: add `FILE_BACKUP_ENABLED=true` to `backend/.env`, restart the backend.
 - 2026-12-03 Scheduled research follow-ups:
   - quick depth: 1 of 4 subquestions never reached reflect (d580de77); REFLECT_RESERVE does not hold at 40 calls;
   - each scheduled run is independent: no "new since last run" filter yet;

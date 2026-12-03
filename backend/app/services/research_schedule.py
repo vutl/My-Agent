@@ -85,9 +85,9 @@ class ResearchSchedules:
         logger.info("scheduled_research_started schedule=%s task_id=%s", events[-1].session, task_id)
         return task_id
 
-    def worker(self) -> Worker:
-        return Worker(self.store, {EVENT_KIND: self.handle},
-                      log=lambda line: logger.warning("research_schedule %s", line))
+    def worker(self, extra: dict[str, Any] | None = None) -> Worker:
+        return Worker(self.store, {EVENT_KIND: self.handle, **(extra or {})},
+                      log=lambda line: logger.warning("background_worker %s", line))
 
 
 def _describe(timer: dict[str, Any]) -> dict[str, Any]:
@@ -98,9 +98,17 @@ def _describe(timer: dict[str, Any]) -> dict[str, Any]:
 
 
 async def research_schedule_worker(settings, stop: asyncio.Event) -> None:
-    """Run the harness worker in a thread for the server's lifetime."""
+    """Run the harness worker in a thread for the server's lifetime: scheduled research, file backups."""
     schedules = ResearchSchedules(settings)
-    worker = schedules.worker()
+    extra = {}
+    if getattr(settings, "file_backup_enabled", False):
+        from app.services import file_backup
+
+        file_backup.schedule(schedules.store)
+        extra[file_backup.EVENT_KIND] = file_backup.run_backup
+    else:
+        schedules.store.cancel_timer("backup-files")
+    worker = schedules.worker(extra)
     halt = threading.Event()
     thread = asyncio.create_task(asyncio.to_thread(worker.run, halt, max_nap=30.0))
     try:

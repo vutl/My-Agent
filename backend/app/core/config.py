@@ -228,6 +228,8 @@ class Settings(BaseModel):
     # Telegram channel: off unless both are set (bot from @BotFather; the
     # owner's numeric user id — messages from anyone else are ignored).
     telegram_bot_token: str = ""
+    # Hourly scripts/backup-files.sh (library, figures, reports → R2) while the server runs; on in .env only.
+    file_backup_enabled: bool = False
     telegram_owner_id: int = 0
     # The bot talks to this backend's own API (same tools, approvals, history).
     telegram_backend_url: str = "http://127.0.0.1:7777"
@@ -524,6 +526,7 @@ def get_settings() -> Settings:
         cors_origins=cors_origins or Settings().cors_origins,
         assistant_workspace=Path(os.getenv("ASSISTANT_WORKSPACE", str(Path.home() / "Aya"))).expanduser(),
         telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
+        file_backup_enabled=os.getenv("FILE_BACKUP_ENABLED", "").strip().lower() in {"1", "true", "yes"},
         telegram_owner_id=int(os.getenv("TELEGRAM_OWNER_ID", "0") or 0),
         telegram_backend_url=os.getenv("TELEGRAM_BACKEND_URL", "http://127.0.0.1:7777"),
         llm_provider=os.getenv("LLM_PROVIDER", "openai_compatible"),

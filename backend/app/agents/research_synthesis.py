@@ -21,7 +21,7 @@ from app.agents.style import VIETNAMESE_TERMS
 from app.agents.svg_icons import ICON_NAMES
 
 
-VERSION = "research-synthesis-v8-figures"
+VERSION = "research-synthesis-v9-emphasis"
 KINDS = {"finding", "inference", "proposal"}
 STYLES = {"paragraph", "bullets", "quote", "subheading"}
 MAX_BLOCKS, MAX_TABLES = 40, 3
@@ -47,6 +47,10 @@ VOICE = (
     "parallel points, quote (one sentence the reader should remember) and subheading ({style:'subheading',text}, a short "
     "question or claim, no card_ids) to break a long section. kind (finding|inference|proposal) is metadata for the "
     "reviewer; an inference or proposal must still read as Aya's judgement in its wording. "
+    "Help a skimming reader: in a paragraph, bullet or quote, put in **bold** the one or two phrases to remember (a key "
+    "concept or method at its first mention, or the claim the paragraph lands on), and in *italics* a term you are "
+    "defining or contrasting. Short phrases only, never whole sentences, numbers, formulas or citations; most blocks "
+    "need one or two marks and some none. "
     + VIETNAMESE_TERMS + " "
 )
 

@@ -144,3 +144,29 @@ def test_the_server_worker_stops_promptly(settings):
 
     assert asyncio.run(main()) < 2
     assert threading.active_count() < 50
+
+
+def test_file_backup_runs_on_the_same_worker_only_when_enabled(settings, tmp_path, monkeypatch):
+    from app.services import file_backup
+
+    store = EventStore(settings.sqlite_db_path)
+    file_backup.schedule(store, first_in=0)
+    script = tmp_path / "backup.sh"
+    script.write_text("echo 'copied 3 files'\n")
+    ok = ResearchSchedules(settings, store).worker({file_backup.EVENT_KIND: lambda events: file_backup.run_backup(
+        events, script=script)})
+    assert ok.tick() and store.events(status="done")[0]["result"] == "copied 3 files"
+    script.write_text("echo 'no network' >&2; exit 3\n")
+    with pytest.raises(RuntimeError, match="exited 3: no network"):
+        file_backup.run_backup([], script=script)
+
+    async def main():                                                               # disabled: timer removed
+        stop = asyncio.Event()
+        task = asyncio.create_task(research_schedule.research_schedule_worker(settings, stop))
+        await asyncio.sleep(0.2)
+        stop.set()
+        await asyncio.wait_for(task, 5)
+
+    assert settings.file_backup_enabled is False
+    asyncio.run(main())
+    assert store.timer(file_backup.TIMER) is None
