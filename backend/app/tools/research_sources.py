@@ -260,6 +260,79 @@ async def published_venues(ids: list[str], settings=None) -> dict[str, dict]:
     return found
 
 
+DOI_IN_URL = re.compile(r"\b(10\.\d{4,9}/[^\s?#&]+)", re.I)
+_REPOSITORY = re.compile(r"arxiv|biorxiv|medrxiv|ssrn|research square|preprint|techrxiv|chemrxiv|openreview", re.I)
+
+
+def doi_in_url(url: str) -> str:
+    """The DOI embedded in a publisher URL ('…/article_pdf/10.26599/BDMA.2025.9020069.pdf'), or ''."""
+    match = DOI_IN_URL.search(url or "")
+    return re.sub(r"(?:\.pdf|\.full|/full|/pdf|/abstract)$", "", match.group(1), flags=re.I).rstrip(".").casefold() if match else ""
+
+
+def _title_matches(wanted: str, found: str) -> bool:
+    """Same title after normalising case and punctuation; a search-result title cut with '...' matches by prefix."""
+    cut = bool(re.search(r"(?:\.\.\.|…)\s*$", wanted or ""))
+    wanted, found = _title(re.sub(r"(?:\.\.\.|…)\s*$", "", wanted or "")), _title(found or "")
+    if len(wanted) < 20 or not found:
+        return False
+    return found.startswith(wanted) if cut else found == wanted
+
+
+def _work_record(work: dict) -> dict:
+    """{venue, year, citations, doi} of an OpenAlex work: the journal or conference it was published in,
+    else the preprint server it is on; venue '' when neither is known."""
+    locations = [l for l in [work.get("primary_location") or {}, *(work.get("locations") or [])] if l]
+    published = next((l for l in locations if (l.get("source") or {}).get("type") in {"journal", "conference"}
+                      and l.get("version") in (None, "publishedVersion")), None)
+    repository = next((l for l in locations if _REPOSITORY.search((l.get("source") or {}).get("display_name") or "")), None)
+    venue = ((published or repository or {}).get("source") or {}).get("display_name") or ""
+    return dict(venue=venue, year=work.get("publication_year"), citations=work.get("cited_by_count"),
+                doi=_doi(work.get("doi") or "") if published else "")
+
+
+async def venues_by_identity(items: dict[str, dict], settings=None, *, concurrency: int = 4) -> dict[str, dict]:
+    """Where papers found by web search were published, from OpenAlex: items are {key: {doi?, title?}}.
+    A DOI is looked up directly (one request per 50); otherwise the title is searched and only an exact
+    title match counts, so a different paper never lends its venue. Returns {key: record} for papers found."""
+    found: dict[str, dict] = {}
+    base = {}
+    if mailto := setting(settings, "openalex_mailto"):
+        base["mailto"] = mailto
+    headers = dict(_HEADERS)
+    if key := setting(settings, "openalex_api_key"):
+        headers["Authorization"] = f"Bearer {key}"
+    select = "display_name,doi,publication_year,cited_by_count,primary_location,locations"
+    by_doi = {item["doi"].casefold(): key for key, item in items.items() if item.get("doi")}
+    by_title = {key: item["title"] for key, item in items.items() if not item.get("doi") and item.get("title")}
+    async with httpx.AsyncClient(timeout=20, headers=headers, follow_redirects=True) as client:
+        dois = list(by_doi)
+        for start in range(0, len(dois), 50):
+            params = {**base, "select": select, "per-page": 50,
+                      "filter": "doi:" + "|".join(dois[start:start + 50])}
+            data = (await _get(client, "https://api.openalex.org/works", params=params)).json()
+            for work in data.get("results", []):
+                key = by_doi.get(_doi(work.get("doi") or ""))
+                if key:
+                    found[key] = _work_record(work)
+        gate = asyncio.Semaphore(concurrency)
+
+        async def one(key, title):
+            async with gate:
+                query = re.sub(r"(?:\.\.\.|…)\s*$", "", title).strip()
+                params = {**base, "select": select, "per-page": 5, "search": query}
+                try:
+                    data = (await _get(client, "https://api.openalex.org/works", params=params)).json()
+                except (httpx.HTTPError, ValueError):
+                    return
+                work = next((w for w in data.get("results", []) if _title_matches(title, w.get("display_name") or "")), None)
+                if work:
+                    found[key] = _work_record(work)
+
+        await asyncio.gather(*(one(key, title) for key, title in by_title.items()))
+    return found
+
+
 class _PaperResults(list):
     """List core result retaining adapter health for the existing tool receipt."""
     def __init__(self, papers, providers):

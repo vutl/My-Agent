@@ -10,6 +10,10 @@
 - Cited "trang web" rose 4 → 12: 5 GitHub/LibCity pages on the TaxiBJ dataset (fit the dataset subquestion),
   2 reports, and 5 papers reached through web search on publisher hosts not in `PUBLISHER_HOSTS`
   (VLDB, SciOpen, IGI Global). Host list extended with common publishers.
+- Papers found by web search off publisher hosts (PDF mirrors, personal pages) now get their venue before triage:
+  `venues_by_identity` (OpenAlex) by the DOI in the URL, else by exact title match (a '...'-cut search title
+  matches by prefix); at most 12 lookups per triage. On 5e146990: the semanticscholar PDF → Mathematics
+  (MDPI), the urban-computing.com PDF → ICDE; the REVEAL report stays a web page.
 
 ## 2026-12-03 — Research reads the right passages (BM25 + English queries)
 

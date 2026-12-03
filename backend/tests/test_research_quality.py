@@ -164,3 +164,74 @@ def test_a_paper_pdf_found_by_web_search_on_a_publisher_host_is_peer_reviewed():
                 "https://www.sciopen.com/local/article_pdf/10.26599/BDMA.2025.9020069.pdf"):
         assert source_quality(dict(url=url, kind="web", status="read", chars=50000))["tier"] == "peer_reviewed"
     assert source_quality(dict(url="https://www.bmc.com/blogs/x", kind="web"))["tier"] == "web"
+
+
+def test_web_found_papers_get_their_venue_by_doi_or_exact_title(monkeypatch):
+    from app.tools import research_sources as rs
+
+    assert rs.doi_in_url("https://x.org/local/article_pdf/10.26599/BDMA.2025.9020069.pdf") == "10.26599/bdma.2025.9020069"
+    assert rs.doi_in_url("https://example.org/blog/post") == ""
+    assert rs._title_matches("Decoupled Dynamic Spatial-Temporal Graph Neural Network for ...",
+                             "Decoupled dynamic spatial-temporal graph neural network for traffic forecasting")
+    assert not rs._title_matches("Graph neural networks for traffic", "Graph neural networks for traffic forecasting: a survey")
+    assert not rs._title_matches("Short title", "Short title")                     # too short to identify a paper
+
+    icde = {"display_name": "Reducing uncertainty of low-sampling-rate trajectories", "doi": "https://doi.org/10.1109/icde.2012.42",
+            "publication_year": 2012, "cited_by_count": 300,
+            "primary_location": {"source": {"display_name": "2012 IEEE 28th International Conference on Data Engineering",
+                                            "type": "conference"}, "version": "publishedVersion"}}
+    other = {"display_name": "Reducing uncertainty of trajectories in another setting", "doi": "https://doi.org/10.1/x",
+             "primary_location": {"source": {"display_name": "Some Journal", "type": "journal"}}}
+    bdma = {"display_name": "Taxi flow", "doi": "https://doi.org/10.26599/bdma.2025.9020069", "publication_year": 2025,
+            "primary_location": {"source": {"display_name": "Big Data Mining and Analytics", "type": "journal"}}}
+    preprint = {"display_name": "A preprint on taxi demand forecasting with graphs", "doi": "https://doi.org/10.48550/arxiv.2501.1",
+                "locations": [{"source": {"display_name": "arXiv (Cornell University)", "type": "repository"}}]}
+    seen = []
+
+    async def get(client, url, **kwargs):
+        params = kwargs["params"]
+        seen.append(params.get("filter") or params.get("search"))
+        results = [bdma] if "filter" in params else [other, icde, preprint]
+        return SimpleNamespace(json=lambda: {"results": results})
+    monkeypatch.setattr(rs, "_get", get)
+    found = asyncio.run(rs.venues_by_identity({
+        "doi": dict(doi="10.26599/bdma.2025.9020069", title="www.sciopen.com"),
+        "title": dict(title="Reducing Uncertainty of Low-Sampling-Rate Trajectories"),
+        "pre": dict(title="A preprint on taxi demand forecasting with graphs"),
+        "none": dict(title="A paper nobody has indexed anywhere at all")}))
+    assert found["doi"]["venue"] == "Big Data Mining and Analytics"
+    assert found["title"]["venue"].endswith("Conference on Data Engineering") and found["title"]["doi"] == "10.1109/icde.2012.42"
+    assert found["pre"]["venue"] == "arXiv (Cornell University)" and found["pre"]["doi"] == ""
+    assert "none" not in found
+    assert seen[0] == "doi:10.26599/bdma.2025.9020069"
+
+
+def test_enrich_venues_looks_up_web_found_pdfs_only(monkeypatch):
+    stored = {
+        "pdf": dict(id="pdf", url="http://urban-computing.com/pdf/low-sampling.pdf", kind="web",
+                    title="Reducing Uncertainty of Low-Sampling-Rate Trajectories", meta={}),
+        "blog": dict(id="blog", url="https://example.org/blog/gnn", kind="web", title="Why graph neural networks are great", meta={}),
+        "news": dict(id="news", url="https://news.example.com/markets.pdf", kind="web", title="Markets", meta={}),
+        "pub": dict(id="pub", url="https://www.vldb.org/pvldb/vol15/p2733-shao.pdf", kind="web", title="D2STGNN paper here", meta={}),
+    }
+
+    class Store:
+        def merge_meta(self, source_id, updates):
+            stored[source_id]["meta"] = {**stored[source_id]["meta"], **updates}
+
+        def get_source(self, source_id):
+            return stored[source_id]
+
+    asked = []
+
+    async def lookup(items, settings=None):
+        asked.append(sorted(items))
+        return {"pdf": dict(venue="2012 IEEE 28th International Conference on Data Engineering", year=2012,
+                            citations=300, doi="10.1109/icde.2012.42")}
+    monkeypatch.setattr(runner, "venues_by_identity", lookup)
+    shell = SimpleNamespace(store=Store(), settings=None)
+    result = asyncio.run(runner._Runner.enrich_venues(shell, dict(stored)))
+    assert asked == [["pdf"]]           # not a blog, not a 1-word title, not a publisher host
+    assert source_quality(result["pdf"])["tier"] == "peer_reviewed"
+    asyncio.run(runner._Runner.enrich_venues(shell, dict(stored)))
+    assert len(asked) == 1

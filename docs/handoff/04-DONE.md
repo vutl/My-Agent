@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-03 Web-found paper PDFs get their venue from OpenAlex (DOI in URL or exact title) before triage.
 - 2026-12-03 Live standard run 5e146990 checked; worker steps retry malformed JSON once; more publisher hosts count as peer-reviewed.
 - 2026-12-03 Research window ranking: BM25 over subquestion + English queries (right window read 30% → 80%).
 - 2026-12-03 Encrypted hourly file backup to R2 (library, figures, reports); bold/italic key terms in reports; Aya portrait header in PDFs.
