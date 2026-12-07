@@ -1,5 +1,5 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
-- 2026-12-07 Career: user answers profile questions (`GET /career/profile`); S2 browser companion next (docs/career/PLAN.md); harness H1 reliability fixes; revoke secrets in the archived job crawler.
+- 2026-12-07 Career: profile questions answered (0 open); S2 browser companion next (docs/career/PLAN.md); harness H1 reliability fixes; revoke secrets in the archived job crawler.
 - [x] 2026-12-03 Research window ranking fixed (BM25 + English queries); checked live in 5e146990.
 - [x] 2026-12-03 Web-found paper PDFs get their venue by DOI/title (OpenAlex). Not covered: sources reached
   only by following links (hops) and PDFs whose URL has no `.pdf`/DOI.
