@@ -1,0 +1,201 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Apply</title>
+<style>
+  body { font: 14px sans-serif; }
+  .createFormSection-mutiple { display: flex; gap: 40px; margin: 20px 0; }
+  .createFormSection-left { width: 220px; }
+  .createFormSection-right { flex: 1; }
+  .resumeEditForm-item { border: 1px solid #eee; padding: 10px; margin: 8px 0; position: relative; }
+  .atsx-form-item { margin: 6px 0; }
+  .atsx-select-selection, .atsx-date-picker-period-month { border: 1px solid #ccc; min-height: 28px; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .atsx-select-selection__placeholder { color: #aaa; }
+  .atsx-select-selection.has-value .atsx-select-selection__placeholder { display: none; }
+  .atsx-date-picker-period-month-label { flex: 1; padding: 4px; }
+  .atsx-select-dropdown, .atsx-date-picker-dropdown { position: absolute; background: #fff; border: 1px solid #ccc; z-index: 10; }
+  .atsx-date-picker-period-month-panel { display: flex; }
+  .atsx-date-picker-period-month-panel-list { max-height: 200px; overflow: auto; width: 80px; }
+  .atsx-date-picker-period-month-panel-list-item, li[role=option] { padding: 4px 8px; cursor: pointer; list-style: none; }
+  .atsx-date-picker-period-hidden-input { display: none; }
+  .formOperate-remove, .addMore-add { cursor: pointer; display: inline-block; padding: 2px 6px; }
+</style></head>
+<body>
+<!-- Modelled on the TikTok Careers application form (atsx design system) as captured on 2026-12-07:
+     same classes, roles, ids and widget behaviour; the data is invented. -->
+<div class="resumeEditForm-wrapper"><form class="atsx-form atsx-form-horizontal" id="form"></form></div>
+<script>
+(() => {
+  const form = document.getElementById("form");
+  const SCHOOLS = ["Chung-Ang University", "Chungbuk National University", "Hanoi University of Science and Technology",
+                   "Hanoi University", "Example University", "Seoul National University"];
+  const DEGREES = ["PhD", "MBA", "Master's degree", "Bachelor's degree", "Associate degree", "High school", "Other"];
+  const LANGS = ["English", "French", "Korean", "Vietnamese", "Chinese"];
+  const LEVELS = ["Elementary", "Intermediate", "Fluent", "Native"];
+  let uid = 0, nextIndex = 1;
+  const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+  const item = (label, control) => `<div class="atsx-row-flex"><div class="atsx-col atsx-col-24"><div class="atsx-row atsx-form-item">
+    <div class="atsx-col atsx-form-item-label"><label>${label}</label></div>
+    <div class="atsx-col atsx-form-item-control-wrapper"><div class="atsx-form-item-control"><span class="atsx-form-item-children">${control}</span></div></div></div></div></div>`;
+  const text = (id) => `<input class="atsx-input atsx-input-lg" type="text" placeholder="Please enter" id="${id}" data-controlled>`;
+  const area = (id) => `<textarea class="atsx-input" placeholder="Please enter" id="${id}" data-controlled></textarea>`;
+  const combo = (id, kind, search) => `<div class="atsx-select atsx-select-enabled"><div class="atsx-select-selection atsx-select-selection--single" role="combobox"
+    aria-autocomplete="list" aria-haspopup="true" aria-controls="menu-${++uid}" aria-expanded="false" data-kind="${kind}" tabindex="0">
+    <div class="atsx-select-selection__rendered"><div class="atsx-select-selection__placeholder">${search ? "Please enter" : "Please choose"}</div>
+    <div class="atsx-select-selection-selected-value"></div>${search ? `<input class="atsx-select-search__field" id="${id}">` : ""}</div></div></div>`;
+  const months = () => `<div class="atsx-date-picker atsx-date-picker-period-month">
+    <div class="atsx-date-picker-period-month-label"><span class="atsx-date-picker-period-month-label-value">YYYY-MM</span></div>
+    <div class="atsx-date-picker-period-line"></div>
+    <div class="atsx-date-picker-period-month-label"><span class="atsx-date-picker-period-month-label-value">YYYY-MM</span></div>
+    <input class="atsx-date-picker-period-hidden-input"></div>`;
+  const FIELDS = {
+    career: (i) => item("Company name", text(`career[${i}].company`)) + item("Title", text(`career[${i}].title`)) + item("Start & end date", months()) + item("Description", area(`career[${i}].desc`)),
+    internship: (i) => item("Company name", text(`internship[${i}].company`)) + item("Title", text(`internship[${i}].title`)) + item("Start & end date", months()) + item("Description", area(`internship[${i}].desc`)),
+    education: (i) => item("School name", combo(`education[${i}].school`, "school", true)) + item("Degree", combo(`education[${i}].degree`, "degree")) + item("Field of study", text(`education[${i}].fieldOfStudy`)) + item("Start & end date", months()),
+    project: (i) => item("Project name", text(`project[${i}].name`)) + item("Start & end date", months()) + item("Description", area(`project[${i}].desc`)),
+    language: (i) => item("Language", combo(`language[${i}].language`, "language")) + item("Proficiency", combo(`language[${i}].level`, "level")),
+  };
+  const SECTIONS = [["career", "Work Experience"], ["education", "Education"], ["internship", "Internship Experience"],
+                    ["project", "Project Experience"], ["sample", "Work Samples"], ["language", "Language Skills"]];
+
+  form.append(h(`<div class="createFormSection__3y6MP"><div class="createFormSection-left"><p class="createFormSection-text">Basic Information</p></div>
+    <div class="createFormSection-right">${item("Name", text("name"))}${item("Email", text("email"))}</div></div>`));
+  for (const [kind, title] of SECTIONS) {
+    form.append(h(`<div class="createFormSection-mutiple createFormSection__3y6MP" data-kind="${kind}">
+      <div class="createFormSection-left"><div class="createFormSection-title"><p class="createFormSection-text sofiaBold">${title}</p></div>
+      <p class="createFormSection-desc">Please add ${title.toLowerCase()}.</p></div>
+      <div class="createFormSection-right"><div class="createFormSection-formList createFormSection-formList-mutiple"></div></div></div>`));
+    renderOps(kind);
+  }
+
+  function listOf(kind) { return form.querySelector(`[data-kind="${kind}"] .createFormSection-formList`); }
+  function renderOps(kind) {
+    const section = form.querySelector(`[data-kind="${kind}"]`);
+    section.querySelectorAll(".formOperate__176ri, .section-add").forEach((n) => n.remove());
+    const entries = [...listOf(kind).children];
+    entries.forEach((entry, n) => {
+      const last = n === entries.length - 1;
+      entry.append(h(`<div class="formOperate__176ri">${last ? `<div class="formOperate-addBtn addMore__HV6KT"><i class="anticon addMore-plus"></i><span class="addMore-add">Add</span></div>` : ""}
+        <div class="formOperate-removeBtn"><i tabindex="-1" class="anticon formOperate-remove">🗑</i></div></div>`));
+    });
+    if (!entries.length) section.querySelector(".createFormSection-right").append(h(`<div class="section-add addMore__HV6KT"><span class="addMore-add">Add</span></div>`));
+  }
+  function addEntry(kind) {
+    if (!FIELDS[kind]) return null;
+    const entry = h(`<div class="resumeEditForm-item resumeEditForm-${kind}">${FIELDS[kind](nextIndex++)}</div>`);
+    listOf(kind).append(entry);
+    renderOps(kind);
+    return entry;
+  }
+  window.__addEntry = addEntry;
+
+  // Controlled inputs: state changes only through input events; the DOM is re-rendered from state on blur.
+  const state = new WeakMap();
+  document.addEventListener("input", (e) => { if (e.target.matches("[data-controlled]")) state.set(e.target, e.target.value); }, true);
+  document.addEventListener("blur", (e) => { if (e.target.matches?.("[data-controlled]")) e.target.value = state.get(e.target) ?? ""; }, true);
+
+  // Add / remove. The remove handler sits on the <i> icon only, like the real page.
+  form.addEventListener("click", (e) => {
+    const add = e.target.closest(".addMore-add");
+    if (add) { addEntry(add.closest("[data-kind]").dataset.kind); return; }
+    if (e.target.classList.contains("formOperate-remove")) {
+      const kind = e.target.closest("[data-kind]").dataset.kind;
+      e.target.closest(".resumeEditForm-item").remove();
+      renderOps(kind);
+    }
+  });
+
+  // Select dropdowns (rendered as portals in body, like rc-select).
+  let openCombo = null;
+  function closeAll() {
+    document.querySelectorAll(".atsx-select-dropdown, .atsx-date-picker-dropdown").forEach((n) => n.remove());
+    document.querySelectorAll("[role=combobox][aria-expanded=true]").forEach((c) => c.setAttribute("aria-expanded", "false"));
+    openCombo = null;
+  }
+  function optionsFor(comboEl, query) {
+    const kind = comboEl.dataset.kind;
+    const list = kind === "school" ? SCHOOLS : kind === "degree" ? DEGREES : kind === "language" ? LANGS : LEVELS;
+    if (kind !== "school") return list;
+    if (!query) return [];
+    return list.filter((name) => name.toLowerCase().includes(query.toLowerCase()));  // plain substring search
+  }
+  function renderMenu(comboEl, query) {
+    document.querySelectorAll(".atsx-select-dropdown").forEach((n) => n.remove());
+    const r = comboEl.getBoundingClientRect();
+    const menu = h(`<div class="atsx-select-dropdown atsx-select-dropdown--single"><div id="${comboEl.getAttribute("aria-controls")}">
+      <ul role="listbox" class="atsx-select-dropdown-menu">${optionsFor(comboEl, query).map((name, n) =>
+        `<li data-cy="${n + 1}" role="option" class="atsx-select-dropdown-menu-item" aria-selected="false"><span class="atsx-clamp-content">${name}</span></li>`).join("")}</ul></div></div>`);
+    menu.style.left = `${r.left + scrollX}px`; menu.style.top = `${r.bottom + scrollY}px`;
+    document.body.append(menu);
+  }
+  document.addEventListener("click", (e) => {
+    const option = e.target.closest("[role=option]");
+    if (option && openCombo) {
+      const comboEl = openCombo;
+      comboEl.querySelector(".atsx-select-selection-selected-value").textContent = option.textContent.trim();
+      comboEl.classList.add("has-value");
+      const input = comboEl.querySelector("input"); if (input) input.value = "";
+      closeAll();
+      return;
+    }
+    const comboEl = e.target.closest("[role=combobox]");
+    if (comboEl) {
+      if (openCombo !== comboEl) { closeAll(); openCombo = comboEl; comboEl.setAttribute("aria-expanded", "true"); renderMenu(comboEl, ""); }
+      return;
+    }
+    if (!e.target.closest(".atsx-date-picker-dropdown, .atsx-date-picker-period-month-label, .atsx-select-dropdown")) closeAll();
+  });
+  document.addEventListener("input", (e) => {
+    if (!e.target.matches(".atsx-select-search__field")) return;
+    const comboEl = e.target.closest("[role=combobox]");
+    const query = e.target.value;
+    setTimeout(() => { if (openCombo === comboEl) renderMenu(comboEl, query); }, 120);   // async search
+  });
+
+  // Month range picker: start (year, then month), then the end picker opens by itself; end offers Present.
+  let pickerState = null;
+  function openPicker(picker, part) {
+    closeAll();
+    const end = part === 1;
+    const years = []; for (let y = 2026; y >= 2010; y--) years.push(y);
+    const dd = h(`<div class="atsx-date-picker-dropdown"><div class="atsx-date-picker-period-month-panel">
+      <div class="atsx-date-picker-period-month-panel-list">${end ? `<div class="atsx-date-picker-period-month-panel-list-item" data-cy="-">Present</div>` : ""}${years.map((y) =>
+        `<div class="atsx-date-picker-period-month-panel-list-item" data-cy="${y}">${y}</div>`).join("")}</div>
+      <div class="atsx-date-picker-period-month-panel-separator-line"></div>
+      <div class="atsx-date-picker-period-month-panel-list">${Array.from({ length: 12 }, (_, m) => String(m + 1).padStart(2, "0")).map((m) =>
+        `<div class="atsx-date-picker-period-month-panel-list-item" data-cy="${m}">${m}</div>`).join("")}</div></div></div>`);
+    const r = picker.getBoundingClientRect();
+    dd.style.left = `${r.left + scrollX}px`; dd.style.top = `${r.bottom + scrollY}px`;
+    picker.closest(".resumeEditForm-wrapper").append(dd);
+    pickerState = { picker, part, year: null };
+  }
+  document.addEventListener("click", (e) => {
+    const label = e.target.closest(".atsx-date-picker-period-month-label");
+    if (label) {
+      const picker = label.closest(".atsx-date-picker-period-month");
+      openPicker(picker, [...picker.querySelectorAll(".atsx-date-picker-period-month-label")].indexOf(label));
+      return;
+    }
+    const cell = e.target.closest(".atsx-date-picker-period-month-panel-list-item");
+    if (!cell || !pickerState) return;
+    const { picker, part } = pickerState;
+    const labels = picker.querySelectorAll(".atsx-date-picker-period-month-label-value");
+    const lists = cell.closest(".atsx-date-picker-period-month-panel").querySelectorAll(".atsx-date-picker-period-month-panel-list");
+    if (cell.dataset.cy === "-") { labels[part].textContent = "Present"; closeAll(); pickerState = null; return; }
+    if (cell.parentElement === lists[0]) { pickerState.year = cell.dataset.cy; cell.classList.add("atsx-date-picker-period-month-panel-list-item-selected"); return; }
+    if (!pickerState.year) return;
+    labels[part].textContent = `${pickerState.year}-${cell.dataset.cy}`;
+    closeAll(); pickerState = null;
+    if (part === 0) setTimeout(() => openPicker(picker, 1), 30);
+  });
+
+  // Data the site parsed from an old CV upload (not the user's profile).
+  function set(entry, sel, value) { const el = entry.querySelector(sel); el.value = value; state.set(el, value); }
+  function choose(entry, n, value) { const c = entry.querySelectorAll("[role=combobox]")[n]; c.querySelector(".atsx-select-selection-selected-value").textContent = value; c.classList.add("has-value"); }
+  function dates(entry, a, b) { const v = entry.querySelectorAll(".atsx-date-picker-period-month-label-value"); v[0].textContent = a; v[1].textContent = b; }
+  let e = addEntry("education"); choose(e, 0, "Khoa Hanoi University"); choose(e, 1, "Bachelor's degree"); set(e, "input[id$=fieldOfStudy]", "Computer Science"); dates(e, "2022-09", "2026-06");
+  e = addEntry("internship"); set(e, "input[id$=company]", "Old Lab"); set(e, "input[id$=title]", "Research intern"); dates(e, "2024-01", "Present"); set(e, "textarea", "Develop a model");
+  e = addEntry("internship"); set(e, "input[id$=company]", "ABCD"); set(e, "input[id$=title]", "Warehouse assistant"); dates(e, "2023-07", "2023-11"); set(e, "textarea", "Storage management");
+  e = addEntry("language"); choose(e, 0, "English"); choose(e, 1, "Elementary");
+  set(document, "#name", "Prefilled Name"); set(document, "#email", "old@example.com");
+})();
+</script>
+</body></html>

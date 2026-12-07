@@ -6,6 +6,7 @@
 
 import { Actor } from "./form/act";
 import { Registry } from "./form/scan";
+import { apply, cancel, Desired, plan } from "./form/sections";
 import type { FillAction } from "./form/types";
 
 type Message =
@@ -13,7 +14,10 @@ type Message =
   | { type: "fill"; actions: FillAction[] }
   | { type: "upload"; ref: string; data: string; filename: string; mime: string }
   | { type: "highlight"; refs: { ref: string; state: "todo" | "done" | "error" }[] }
-  | { type: "clear-highlight" };
+  | { type: "clear-highlight" }
+  | { type: "plan-sections"; desired: Partial<Desired> }
+  | { type: "apply-sections"; desired: Partial<Desired>; ids: string[]; confirmed: string[] }
+  | { type: "cancel" };
 
 const COLORS = { todo: "#e8a33d", done: "#3aa76d", error: "#d64545" };
 
@@ -57,6 +61,19 @@ function install() {
       case "clear-highlight":
         clearHighlight();
         return { ok: true };
+      case "plan-sections":
+        return plan(message.desired);
+      case "apply-sections":
+        return { results: await apply(message.desired, message.ids, message.confirmed, report) };
+      case "cancel":
+        cancel();
+        return { ok: true };
+    }
+  }
+
+  function report(done: number, total: number, label: string) {
+    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ type: "aya-progress", done, total, label }).catch(() => undefined);
     }
   }
 

@@ -18,6 +18,17 @@ export const VALUES = {
   degree: "Master's Degree", nationality: "Vietnamese",
 };
 
+export const ENTRIES = {
+  education: [
+    { id: "edu-cau", school: "Chung Ang University", school_query: "Chung Ang University", degree_level: "Master's degree",
+      field: "Computer Science", start: "2026-09", end: "present" },
+    { id: "edu-hust", school: "Hanoi University of Science and Technology", school_query: "Hanoi University of Science and Technology",
+      degree_level: "Bachelor's degree", field: "Computer Science", start: "2022-10", end: "2026-03" },
+  ],
+  work: [{ id: "job-a", company: "Acme Lab", title: "Team Leader", start: "2024-08", end: "present", description: "- Built models" }],
+  internship: [], project: [], language: [{ id: "lang-english", language: "English" }],
+};
+
 export function chromiumPath() {
   if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
   const cache = process.platform === "darwin" ? join(homedir(), "Library/Caches/ms-playwright") : join(homedir(), ".cache/ms-playwright");
@@ -57,6 +68,7 @@ export async function startServer() {
       const keys = (url.searchParams.get("keys") || "").split(",");
       return json(res, 200, { values: Object.fromEntries(keys.filter((k) => k in VALUES).map((k) => [k, VALUES[k]])) });
     }
+    if (url.pathname === "/browser/profile-entries") return json(res, 200, ENTRIES);
     if (url.pathname === "/browser/documents") {
       const sha256 = createHash("sha256").update(PDF).digest("hex");
       return json(res, 200, { documents: [

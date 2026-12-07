@@ -55,6 +55,10 @@ export class Bridge {
     return (await (await this.call(`/browser/profile-values?keys=${query}`)).json()).values;
   }
 
+  async entries(): Promise<Record<string, Record<string, string>[]>> {
+    return (await this.call("/browser/profile-entries")).json();
+  }
+
   async documents(): Promise<DocumentInfo[]> {
     return (await (await this.call("/browser/documents")).json()).documents;
   }

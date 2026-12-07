@@ -1,0 +1,188 @@
+/**
+ * Component handlers: how to put a value into one kind of control and check that the page took it.
+ * Each returns an outcome; none throws on a page that behaves differently, and none submits anything.
+ */
+
+import { matchOption } from "./act";
+import { norm } from "./resolve";
+
+export type Outcome = { ok: true } | { ok: false; reason: string };
+
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function waitFor<T>(probe: () => T | null | undefined | false, timeout = 2000, step = 50): Promise<T | null> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = probe();
+    if (value) return value;
+    if (Date.now() > end) return null;
+    await sleep(step);
+  }
+}
+
+export function shown(element: Element | null | undefined): boolean {
+  if (!element) return false;
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== "hidden";
+}
+
+/** A user-like click: pointer and mouse events, then click (some widgets listen to mousedown only). */
+export function press(element: Element): void {
+  const init = { bubbles: true, cancelable: true, view: window };
+  element.dispatchEvent(new PointerEvent("pointerdown", init));
+  element.dispatchEvent(new MouseEvent("mousedown", init));
+  element.dispatchEvent(new PointerEvent("pointerup", init));
+  element.dispatchEvent(new MouseEvent("mouseup", init));
+  (element as HTMLElement).click();
+}
+
+export function setNative(control: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto = control instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(control, value);
+  control.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+}
+
+export async function fillText(control: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<Outcome> {
+  control.focus();
+  setNative(control, value);
+  control.dispatchEvent(new Event("change", { bubbles: true }));
+  control.blur();
+  await sleep(30);
+  return control.value === value ? { ok: true } : { ok: false, reason: "readback_mismatch" };
+}
+
+/** Visible text of a combobox's current selection (placeholder and the search box excluded). */
+export function comboText(combo: Element): string {
+  const clone = combo.cloneNode(true) as Element;
+  clone.querySelectorAll("[class*='placeholder'], input, [class*='mirror']").forEach((node) => node.remove());
+  const text = (clone.textContent || "").replace(/\s+/g, " ").trim();
+  if (text) return text;
+  const search = combo.querySelector("input") as HTMLInputElement | null;
+  return search?.value.trim() || "";
+}
+
+function listboxOf(combo: Element): Element | null {
+  const id = combo.getAttribute("aria-controls") || combo.getAttribute("aria-owns")
+    || combo.querySelector("[aria-controls]")?.getAttribute("aria-controls");
+  const byId = id ? document.getElementById(id) : null;
+  if (byId && shown(byId)) return byId;
+  const open = Array.from(document.querySelectorAll("[role='listbox']")).filter(shown);
+  return open[open.length - 1] || null;
+}
+
+function closeCombo(combo: Element): void {
+  combo.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+/**
+ * ARIA combobox (antd/atsx, many design systems): open it, optionally type a search, pick the option
+ * that matches one of the candidates, check the selection shows it.
+ */
+export async function chooseCombo(combo: Element, candidates: string[], search = ""): Promise<Outcome> {
+  const wanted = candidates.filter(Boolean);
+  if (!wanted.length) return { ok: false, reason: "no_value" };
+  if (wanted.some((name) => norm(comboText(combo)) === norm(name))) return { ok: true };
+  press(combo);
+  let listbox = await waitFor(() => listboxOf(combo), 1500);
+  const input = combo.querySelector("input") as HTMLInputElement | null;
+  if (search && input) {
+    // Site search is often a plain substring match: "Chung Ang University" misses "Chung-Ang University".
+    // Try the full name, then its first two words, then the first word.
+    const terms = search.split(/\s+/);
+    const queries = [...new Set([search, terms.slice(0, 2).join(" "), terms[0]])].filter((query) => query.length >= 3);
+    for (const query of queries) {
+      input.focus();
+      setNative(input, query);
+      await sleep(150);
+      const box = await waitFor(() => {
+        const found = listboxOf(combo);
+        return found && found.querySelector("[role='option']") ? found : null;
+      }, 2500);
+      const texts = box ? Array.from(box.querySelectorAll("[role='option']")).map((option) => ({ value: "", label: option.textContent?.trim() || "" })) : [];
+      if (texts.length && wanted.some((name) => matchOption(texts, name) >= 0)) break;
+    }
+    listbox = listboxOf(combo);
+  }
+  if (!listbox) {
+    closeCombo(combo);
+    return { ok: false, reason: "no_listbox" };
+  }
+  const options = Array.from(listbox.querySelectorAll<HTMLElement>("[role='option']"))
+    .filter((option) => option.getAttribute("aria-disabled") !== "true");
+  const labels = options.map((option) => ({ value: option.getAttribute("data-value") || "", label: option.textContent?.trim() || "" }));
+  let index = -1;
+  for (const name of wanted) {
+    index = matchOption(labels, name);
+    if (index >= 0) break;
+  }
+  if (index < 0) {
+    closeCombo(combo);
+    return { ok: false, reason: "no_matching_option" };
+  }
+  const chosen = labels[index].label;
+  options[index].click();
+  const done = await waitFor(() => norm(comboText(combo)).includes(norm(chosen)), 1500);
+  return done ? { ok: true } : { ok: false, reason: "readback_mismatch" };
+}
+
+/** "YYYY-MM" / "present" / "YYYY" -> parts; null when the month is unknown (the user picks it). */
+function parseMonth(value: string): { year: string; month: string } | "present" | null {
+  if (value === "present") return "present";
+  const match = /^(\d{4})-(\d{2})$/.exec(value);
+  return match ? { year: match[1], month: match[2] } : null;
+}
+
+const openDropdown = () =>
+  Array.from(document.querySelectorAll(".atsx-date-picker-dropdown")).find(shown) || null;
+
+async function pickMonth(dropdown: Element, value: { year: string; month: string } | "present"): Promise<boolean> {
+  const [years, months] = Array.from(dropdown.querySelectorAll(".atsx-date-picker-period-month-panel-list"));
+  if (value === "present") {
+    const present = dropdown.querySelector<HTMLElement>("[data-cy='-']");
+    if (!present) return false;
+    present.click();
+    return true;
+  }
+  const year = years?.querySelector<HTMLElement>(`[data-cy='${value.year}']`);
+  if (!year) return false;
+  year.click();
+  await sleep(80);
+  const month = months?.querySelector<HTMLElement>(`[data-cy='${value.month}']`);
+  if (!month) return false;
+  month.click();
+  return true;
+}
+
+export function monthRangeText(picker: Element): [string, string] {
+  const parts = Array.from(picker.querySelectorAll(".atsx-date-picker-period-month-label")).map((part) =>
+    (part.textContent || "").replace(/\s+/g, "").replace(/^YYYY-MM$/, ""));
+  const fix = (text = "") => (/^present$/i.test(text) ? "present" : text);
+  return [fix(parts[0]), fix(parts[1])];
+}
+
+/** atsx month-range picker (TikTok Careers): start year+month, then end year+month or Present. */
+export async function fillMonthRange(picker: Element, start: string, end: string): Promise<Outcome> {
+  const from = parseMonth(start);
+  const to = parseMonth(end);
+  if (!from || from === "present" || !to) return { ok: false, reason: "month_unknown" };
+  const [currentStart, currentEnd] = monthRangeText(picker);
+  if (currentStart === start && currentEnd === end) return { ok: true };
+  const parts = picker.querySelectorAll(".atsx-date-picker-period-month-label");
+  press(parts[0]);
+  let dropdown = await waitFor(openDropdown, 1500);
+  if (!dropdown || !(await pickMonth(dropdown, from))) return { ok: false, reason: "picker_option_missing" };
+  await sleep(120);
+  dropdown = openDropdown();
+  if (!dropdown) {
+    press(parts[1]);
+    dropdown = await waitFor(openDropdown, 1500);
+  }
+  if (!dropdown || !(await pickMonth(dropdown, to))) return { ok: false, reason: "picker_option_missing" };
+  const done = await waitFor(() => {
+    const [a, b] = monthRangeText(picker);
+    return a === start && b === end;
+  }, 1500);
+  if (openDropdown()) document.body.click();
+  return done ? { ok: true } : { ok: false, reason: "readback_mismatch" };
+}

@@ -12,6 +12,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.browser import audit, pairing
+from app.browser.entries import entries
 from app.browser.values import KEYS, values_for
 from app.career import service
 from app.core.config import Settings, get_settings
@@ -48,6 +49,12 @@ def ping(settings: Paired):
 def profile_values(settings: Paired, keys: Annotated[str, Query(max_length=2000)] = ""):
     wanted = [key.strip() for key in keys.split(",") if key.strip()]
     return dict(values=values_for(_profile(settings), wanted))
+
+
+@router.get("/profile-entries")
+def profile_entries(settings: Paired):
+    """Education, work, internship, project and language entries for repeatable form sections."""
+    return entries(_profile(settings))
 
 
 @router.get("/documents")

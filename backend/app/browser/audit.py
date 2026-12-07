@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 ALLOWED = ("action", "url", "ref", "key", "label", "outcome", "reason", "document", "sha256", "count")
-ACTIONS = {"fill", "select", "check", "upload", "scan", "fill_form"}
+ACTIONS = {"fill", "select", "check", "upload", "scan", "fill_form", "add_entry", "fill_entry", "update_entry", "remove_entry"}
 
 
 def audit_path(data_dir: Path) -> Path:

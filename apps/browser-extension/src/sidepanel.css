@@ -20,3 +20,12 @@ button.primary { background: #2f6fde; border-color: #2f6fde; color: #fff; }
 .field .detail { color: #3a3a3c; word-break: break-all; }
 .field .error { color: #d64545; }
 .field button { margin-top: 4px; font-size: 12px; }
+h2 { font-size: 14px; margin: 14px 0 4px; }
+.section-title { font-weight: 600; margin-top: 10px; color: #3a3a3c; }
+.change { font-size: 12px; color: #6e6e73; word-break: break-word; }
+.confirm { font-size: 12px; margin: 2px 0; }
+.confirm input { width: auto; }
+.progress { margin: 8px 0; }
+.track { height: 6px; background: #e5e5ea; border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
+.bar { height: 100%; width: 0; background: #2f6fde; transition: width .2s; }
+#apply-sections { margin: 8px 0; font-size: 12px; }

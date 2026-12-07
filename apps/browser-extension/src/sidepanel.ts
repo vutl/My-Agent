@@ -5,6 +5,7 @@
 
 import { Bridge, DocumentInfo, loadSettings, saveSettings } from "./bridge";
 import type { ActionResult, Field, Scan } from "./form/types";
+import type { Desired, ItemResult, Plan, PlanItem } from "./form/sections";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const FILE_KEYS = new Set(["resume", "cover_letter"]);
@@ -13,6 +14,9 @@ let bridge: Bridge | null = null;
 let scan: Scan | null = null;
 let values: Record<string, string> = {};
 let documents: DocumentInfo[] = [];
+let desired: Partial<Desired> | null = null;
+let sectionPlan: Plan | null = null;
+const confirmedIds = new Set<string>();
 
 function status(text: string, kind: "info" | "error" | "ok" = "info") {
   const node = $("status");
@@ -131,7 +135,92 @@ async function doScan(): Promise<Scan> {
   values = bridge ? await bridge.values(keys) : {};
   render();
   await highlight();
+  if (bridge) {
+    desired ??= await bridge.entries();
+    sectionPlan = await send<Plan>({ type: "plan-sections", desired });
+    renderSections();
+  }
   return scan;
+}
+
+const ACTION_TEXT: Record<PlanItem["action"], string> = {
+  add: "Aya adds this entry", fill: "Aya fills the empty fields", ok: "already matches your profile",
+  update: "the page has different values: tick to replace them", extra: "on the page, not in your profile: tick to remove it",
+};
+
+function renderSections() {
+  const box = $("sections");
+  box.replaceChildren();
+  if (!sectionPlan?.adapter) return;
+  const heading = document.createElement("h2");
+  heading.textContent = "Sections";
+  box.append(heading);
+  for (const section of sectionPlan.sections) {
+    const items = sectionPlan.items.filter((item) => item.section === section.kind);
+    if (!items.length) continue;
+    const title = document.createElement("div");
+    title.className = "section-title";
+    title.textContent = `${section.title} · page ${section.page} · profile ${section.profile}`;
+    box.append(title);
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = `field ${item.action === "ok" ? "done" : item.auto ? "todo" : "error"}`;
+      const label = document.createElement("div");
+      label.className = "label";
+      label.textContent = item.label;
+      const detail = document.createElement("div");
+      detail.className = "detail";
+      detail.textContent = ACTION_TEXT[item.action];
+      row.append(label, detail);
+      for (const change of item.changes) {
+        const line = document.createElement("div");
+        line.className = "change";
+        line.textContent = `${change.field}: ${change.from || "(empty)"} → ${change.to.split("\n")[0]}${change.to.includes("\n") ? " …" : ""}`;
+        row.append(line);
+      }
+      if (!item.auto) {
+        const tick = document.createElement("label");
+        tick.className = "confirm";
+        const box_ = document.createElement("input");
+        box_.type = "checkbox";
+        box_.checked = confirmedIds.has(item.id);
+        box_.addEventListener("change", () => (box_.checked ? confirmedIds.add(item.id) : confirmedIds.delete(item.id)));
+        tick.append(box_, document.createTextNode(item.action === "extra" ? " remove from this form" : " replace with my profile"));
+        row.append(tick);
+      }
+      box.append(row);
+    }
+  }
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type !== "aya-progress") return;
+  const bar = $("progress");
+  bar.hidden = message.done >= message.total;
+  ($("progress-bar") as HTMLElement).style.width = `${message.total ? Math.round((100 * message.done) / message.total) : 0}%`;
+  $("progress-label").textContent = message.label ? `${message.done}/${message.total} · ${message.label}` : "";
+});
+
+async function runSections() {
+  if (!bridge || !desired || !sectionPlan?.adapter) return;
+  const ids = sectionPlan.items.filter((item) => (item.auto && item.action !== "ok") || confirmedIds.has(item.id)).map((item) => item.id);
+  if (!ids.length) return;
+  $("progress").hidden = false;
+  const { results } = await send<{ results: ItemResult[] }>({ type: "apply-sections", desired, ids, confirmed: [...confirmedIds] });
+  $("progress").hidden = true;
+  const byId = new Map(sectionPlan.items.map((item) => [item.id, item]));
+  await bridge.audit(results.map((result) => {
+    const item = byId.get(result.id);
+    const action = item?.action === "extra" ? "remove_entry" : item?.action === "update" ? "update_entry" : item?.action === "add" ? "add_entry" : "fill_entry";
+    return { action, url: scan?.url || "", key: item?.section, label: item?.label, outcome: result.outcome,
+             reason: result.fields.filter((field) => !field.ok).map((field) => `${field.field}:${field.reason}`).join(" ") };
+  }));
+  const failed = results.filter((result) => result.outcome === "failed" || result.outcome === "partial");
+  confirmedIds.clear();
+  status(`Sections: ${results.filter((r) => r.outcome === "done").length} of ${results.length} done.` +
+    (failed.length ? ` Check: ${failed.map((r) => `${byId.get(r.id)?.label} (${r.fields.filter((f) => !f.ok).map((f) => f.field + " " + f.reason).join(", ")})`).join("; ")}` : ""),
+    failed.length ? "info" : "ok");
+  await doScan();
 }
 
 async function highlight() {
@@ -175,16 +264,23 @@ async function run(fields: Field[]) {
 
 $("save").addEventListener("click", async () => {
   await saveSettings({ backend: ($("backend") as HTMLInputElement).value, token: ($("token") as HTMLInputElement).value });
-  await connect();
+  await $("apply-sections").addEventListener("click", () => runSections().catch((error) => status(String(error.message || error), "error")));
+$("cancel").addEventListener("click", () => send({ type: "cancel" }).catch(() => undefined));
+
+connect();
 });
 $("scan").addEventListener("click", () => doScan().catch((error) => status(String(error.message || error), "error")));
 $("fill-all").addEventListener("click", async () => {
   try {
     const current = await doScan();
     await run(current.fields);
+    await runSections();
   } catch (error) {
     status(String((error as Error).message || error), "error");
   }
 });
+
+$("apply-sections").addEventListener("click", () => runSections().catch((error) => status(String(error.message || error), "error")));
+$("cancel").addEventListener("click", () => send({ type: "cancel" }).catch(() => undefined));
 
 connect();

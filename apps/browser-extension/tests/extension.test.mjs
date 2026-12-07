@@ -103,3 +103,32 @@ test("page scripts cannot reach the content script or read the token", async () 
   await panel.close();
   await page.close();
 });
+
+test("TikTok-style form: Fill form adds and fills sections; a ticked replacement is applied and audited", async () => {
+  const page = await context.newPage();
+  await page.goto(`${srv.base}/fixtures/tiktok.html`);
+  const panel = await panelFor(page);
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+  await panel.click("#scan");
+  await panel.waitForFunction(() => document.querySelectorAll("#sections .field").length > 0);
+  assert.match(await panel.textContent("#sections"), /Khoa Hanoi University/);
+  await panel.click("#fill-all");
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Sections"), null, { timeout: 60000 });
+  const work = await page.$$eval('[data-kind="career"] .resumeEditForm-item input', (inputs) => inputs.map((i) => i.value));
+  assert.deepEqual(work.slice(0, 2), ["Acme Lab", "Team Leader"]);
+  const cau = await page.$$eval('[data-kind="education"] .resumeEditForm-item', (items) => items.map((i) => i.querySelector(".atsx-select-selection-selected-value").textContent));
+  assert.deepEqual(cau, ["Khoa Hanoi University", "Chung-Ang University"]);
+
+  // Tick "replace with my profile" on the parsed HUST entry, then apply.
+  const row = panel.locator("#sections .field", { hasText: "Hanoi University of Science and Technology" });
+  await row.locator("input[type=checkbox]").check();
+  await panel.click("#apply-sections");
+  await panel.waitForFunction(() => /Sections: 1 of 1 done/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  const schools = await page.$$eval('[data-kind="education"] .resumeEditForm-item', (items) => items.map((i) => i.querySelector(".atsx-select-selection-selected-value").textContent));
+  assert.ok(schools.includes("Hanoi University of Science and Technology"), schools.join("|"));
+  assert.ok(srv.audit.some((event) => event.action === "update_entry" && event.outcome === "done"), JSON.stringify(srv.audit.filter((e) => e.action.endsWith("entry"))));
+  assert.ok(srv.audit.some((event) => event.action === "add_entry" && event.label === "Acme Lab"));
+  assert.ok(!srv.audit.some((event) => event.action === "remove_entry"), "extras are never removed unticked");
+  await panel.close();
+  await page.close();
+});

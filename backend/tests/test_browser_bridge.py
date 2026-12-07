@@ -95,3 +95,26 @@ def test_audit_keeps_known_fields_only_and_never_values(tmp_path):
     assert [e["action"] for e in stored] == ["fill", "upload"] and "value" not in stored[0]
     assert "alex@example.com" not in audit.audit_path(settings.data_dir).read_text()
     assert audit.audit_path(settings.data_dir).stat().st_mode & 0o077 == 0
+
+
+def test_profile_entries_normalise_dates_degrees_and_split_internships(tmp_path):
+    from app.browser.entries import entries, month
+
+    assert [month(x) for x in ("Aug 2024", "Sept 2025", "08/2024", "2024-8", "2024", "Present", "soon", "")] == \
+        ["2024-08", "2025-09", "2024-08", "2024-08", "2024", "present", "", ""]
+    profile = make_profile(
+        education=[dict(id="edu-1", school="Alpha University – Beta University (joint program)",
+                        degree="Bachelor's Degree, Computer Science (awarded by Beta University)", start="Oct 2022", end="Mar 2026")],
+        experience=[dict(id="job-a", org="Acme Lab", role="Research Engineer", start="Jan 2024", end="Present", bullets=[
+                         dict(id="a-1", text="Built a model.", source="cv"),
+                         dict(id="a-2", text="Hidden claim.", source="aya", status="suggested")]),
+                    dict(id="job-i", org="Gamma", role="AI Engineer Internship · Chatbot", start="Jan 2023", end="May 2023")])
+    settings, client, auth = setup(tmp_path)
+    save_profile(settings.data_dir, profile)
+    data = client.get("/browser/profile-entries", headers=auth).json()
+    edu = data["education"][0]
+    assert (edu["school_query"], edu["degree_level"], edu["field"], edu["start"], edu["end"]) == \
+        ("Alpha University", "Bachelor's degree", "Computer Science", "2022-10", "2026-03")
+    assert [job["company"] for job in data["work"]] == ["Acme Lab"] and data["work"][0]["description"] == "- Built a model."
+    assert data["internship"][0]["title"] == "AI Engineer Internship" and data["internship"][0]["end"] == "2023-05"
+    assert entries(profile)["language"] == [dict(id="lang-english", language="English")]

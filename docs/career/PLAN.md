@@ -132,7 +132,33 @@ Each slice ends usable and measured. "Model calls" counts calls to 9router.
 - Open: react-select style comboboxes, forms in cross-origin iframes (Greenhouse embeds), an in-page
   suggestion chip on focus, date fields.
 
-### S3 — Job intake, answers, mapping cache
+### S3a — Form engine: stateful interaction (next, decided 2026-12-07)
+S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a stateful engine:
+- **Hierarchical form model:** sections, repeatable entries (education, employment, projects), add
+  and remove buttons, per-entry fields.
+- **Reconciliation:** desired state (profile entries) vs actual state (page entries). Click Add until
+  the counts match, fill each entry, keep entries that are already right. Remove only entries Aya
+  created. Values the site prefilled from the CV are shown as a diff and fixed only after the user
+  confirms. Values the user typed are never touched.
+- **Component handlers:** text, textarea (job bullets), native select, react-select style combobox,
+  autocomplete (school), date and month pickers, radio, checkbox, file, modal, multi-step navigation.
+- **Execution:** per-field state (pending, filling, verified, failed, skipped, requires_user),
+  progress per section, skip, cancel, bounded retries, mutation-driven rescans (debounced).
+- **Pairing without typing:** Chrome Native Messaging host restricted to the extension id.
+- **Site adapters:** TikTok Careers first (the user's live form), then Workday.
+- **Measured** on captured structures of real forms (TikTok, Workday, Greenhouse, Lever, Ashby):
+  completion and correctness per site, 0 user values overwritten, 0 model calls.
+- Not in S3a: LLM discovery of unknown widgets, vision fallback (only if L0–L2 fail on real sites).
+- Progress 2026-12-07: atsx adapter (TikTok Careers) with add/remove, ARIA combobox handler (search with
+  shorter fallbacks: "Chung Ang University" → "Chung"), month-range picker handler (Present), plan →
+  apply with confirmations, progress and cancel in the side panel, `/browser/profile-entries`.
+  Fixture modelled on the captured TikTok markup: 4 engine tests + panel e2e pass. Live plan on the
+  user's TikTok form (read-only): 7 adds, 1 replacement proposed (site-parsed school and dates), 4 extras
+  reported, English already right. Open: TikTok project-section labels unverified, flat-field pass for
+  atsx comboboxes (phone country code), Workday adapter, Native Messaging pairing, generic (non-atsx)
+  repeatable-section detection.
+
+### S3b — Job intake, answers, mapping cache (was S3)
 - `career/jobs.py`:
   - URL → ATS detection → public API (D6) or JSON-LD fallback;
   - normalised `Job` with a dedup key: canonical URL, plus a hash of company, title and location;

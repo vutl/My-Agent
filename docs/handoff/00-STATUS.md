@@ -1,5 +1,14 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-07 — Career Agent S3a (started): form engine on TikTok Careers
+
+- Extension: repeatable sections (education, work, internship, project, language) reconciled with the
+  profile: add missing entries, fill new/empty ones automatically, replace site-prefilled values or
+  remove extra entries only when the user ticks them. Handlers: ARIA combobox (search fallbacks), atsx
+  month-range picker (Present). Backend `/browser/profile-entries` (dates → YYYY-MM, degree level, field).
+- Live plan on the user's TikTok form matched expectations (read-only). The user still has a
+  "Test Company" work entry from exploration on that form: remove it or reload without submitting.
+
 ## 2026-12-07 — Career Agent S2: browser companion
 
 - Chrome extension `apps/browser-extension/` (load `dist/` unpacked; `npm test`) + bridge
