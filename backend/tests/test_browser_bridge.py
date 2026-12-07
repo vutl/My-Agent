@@ -51,6 +51,9 @@ def test_profile_values_return_only_the_keys_asked_for_and_never_guess_name_orde
     values = client.get("/browser/profile-values?keys=email,city,location,first_name,bogus", headers=auth).json()["values"]
     assert values == {"email": "alex@example.com", "city": "Seoul", "location": "Seoul, South Korea"}
     assert all_values(make_profile(identity=dict(name="Example Sam Alex", first_name="Alex", middle_name="Sam", last_name="Example")))["given_name"] == "Sam Alex"
+    parts = all_values(make_profile(identity=dict(name="Example Sam Alex", first_name="Alex", middle_name="Sam", last_name="Example",
+                                                  native_name="Êxample Sam Alêx")))
+    assert parts["full_name"] == "Alex Sam Example" and parts["full_name_vi"] == "Êxample Sam Alêx"
     # The fixture's GitHub link points at example.com, so there is no github value to give.
     assert values_for(make_profile(), ["current_company", "current_title", "school", "github"]) == {
         "current_company": "Acme Lab", "current_title": "Research Engineer", "school": "Example University"}

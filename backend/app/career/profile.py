@@ -64,6 +64,7 @@ class Identity(BaseModel):
     first_name: str = ""
     middle_name: str = ""
     last_name: str = ""
+    native_name: str = ""          # the name in its own script, for Vietnamese forms ("Họ và tên")
     nationality: str = ""
 
 
