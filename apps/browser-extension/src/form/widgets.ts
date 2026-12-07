@@ -136,6 +136,24 @@ function parseMonth(value: string): { year: string; month: string } | "present" 
 const openDropdown = () =>
   Array.from(document.querySelectorAll(".atsx-date-picker-dropdown")).find(shown) || null;
 
+const POPUPS = ".atsx-date-picker-dropdown, .atsx-select-dropdown, .ant-select-dropdown, .ant-picker-dropdown";
+const openPopups = () => Array.from(document.querySelectorAll(POPUPS)).filter(shown);
+
+/**
+ * Close any dropdown or picker left open (Escape, then a click on an empty spot of the page, which is
+ * how these widgets dismiss). Called after a handler fails and before adding or removing entries:
+ * an open picker swallows the next clicks and the whole run looks stuck.
+ */
+export async function closePopups(): Promise<boolean> {
+  if (!openPopups().length) return true;
+  const target = (document.activeElement as HTMLElement | null) || document.body;
+  target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+  target.blur?.();
+  if (await waitFor(() => !openPopups().length, 300)) return true;
+  press(document.body);
+  return !!(await waitFor(() => !openPopups().length, 800));
+}
+
 async function pickMonth(dropdown: Element, value: { year: string; month: string } | "present"): Promise<boolean> {
   const [years, months] = Array.from(dropdown.querySelectorAll(".atsx-date-picker-period-month-panel-list"));
   if (value === "present") {
@@ -161,28 +179,47 @@ export function monthRangeText(picker: Element): [string, string] {
   return [fix(parts[0]), fix(parts[1])];
 }
 
-/** atsx month-range picker (TikTok Careers): start year+month, then end year+month or Present. */
-export async function fillMonthRange(picker: Element, start: string, end: string): Promise<Outcome> {
+/**
+ * atsx month-range picker (TikTok Careers): start year+month, then end year+month or Present.
+ * Some pickers have no Present (TikTok's education asks for the expected graduation date instead):
+ * then `expectedEnd` is used when the profile has one; otherwise the start is kept, the picker is
+ * closed and the result says the user must pick the end ("no_present_option"). No date is guessed.
+ */
+export async function fillMonthRange(picker: Element, start: string, end: string, expectedEnd = ""): Promise<Outcome> {
   const from = parseMonth(start);
-  const to = parseMonth(end);
+  let to = parseMonth(end);
   if (!from || from === "present" || !to) return { ok: false, reason: "month_unknown" };
   const [currentStart, currentEnd] = monthRangeText(picker);
   if (currentStart === start && currentEnd === end) return { ok: true };
+  const fail = async (reason: string): Promise<Outcome> => {
+    await closePopups();
+    return { ok: false, reason };
+  };
   const parts = picker.querySelectorAll(".atsx-date-picker-period-month-label");
-  press(parts[0]);
-  let dropdown = await waitFor(openDropdown, 1500);
-  if (!dropdown || !(await pickMonth(dropdown, from))) return { ok: false, reason: "picker_option_missing" };
-  await sleep(120);
-  dropdown = openDropdown();
+  if (currentStart !== start) {
+    press(parts[0]);
+    const dropdown = await waitFor(openDropdown, 1500);
+    if (!dropdown || !(await pickMonth(dropdown, from))) return fail("picker_option_missing");
+    await sleep(120);
+  }
+  let dropdown = openDropdown();
   if (!dropdown) {
     press(parts[1]);
     dropdown = await waitFor(openDropdown, 1500);
   }
-  if (!dropdown || !(await pickMonth(dropdown, to))) return { ok: false, reason: "picker_option_missing" };
+  if (!dropdown) return fail("picker_option_missing");
+  let shownEnd = end;
+  if (to === "present" && !dropdown.querySelector("[data-cy='-']")) {
+    const expected = parseMonth(expectedEnd);
+    if (!expected || expected === "present") return fail("no_present_option");
+    to = expected;
+    shownEnd = expectedEnd;
+  }
+  if (!(await pickMonth(dropdown, to))) return fail("picker_option_missing");
   const done = await waitFor(() => {
     const [a, b] = monthRangeText(picker);
-    return a === start && b === end;
+    return a === start && b === shownEnd;
   }, 1500);
-  if (openDropdown()) document.body.click();
+  await closePopups();
   return done ? { ok: true } : { ok: false, reason: "readback_mismatch" };
 }

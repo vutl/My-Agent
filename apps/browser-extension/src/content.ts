@@ -17,7 +17,8 @@ type Message =
   | { type: "clear-highlight" }
   | { type: "plan-sections"; desired: Partial<Desired> }
   | { type: "apply-sections"; desired: Partial<Desired>; ids: string[]; confirmed: string[] }
-  | { type: "cancel" };
+  | { type: "cancel" }
+  | { type: "ping" };
 
 const COLORS = { todo: "#e8a33d", done: "#3aa76d", error: "#d64545" };
 
@@ -68,6 +69,8 @@ function install() {
       case "cancel":
         cancel();
         return { ok: true };
+      case "ping":
+        return { ok: true };
     }
   }
 
@@ -89,4 +92,6 @@ function install() {
   }
 }
 
-if (!(globalThis as unknown as { __ayaForm?: unknown }).__ayaForm) install();
+// The panel injects this file only when no live copy answers its ping (see sidepanel `send`), so
+// installing unconditionally replaces an orphaned copy from before an extension reload.
+install();

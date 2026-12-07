@@ -101,7 +101,9 @@ export function resolveField(field: Field): Resolution {
   const section = norm(field.section);
   const attrs = attrWords(`${field.name} ${field.id}`);
   if (field.kind === "file") {
-    const hit = first(FILE_RULES, label) || first(FILE_RULES, attrs);
+    // The label first, then the block's title, then name/id, then container classes ("uploadResume").
+    const hit = first(FILE_RULES, label) || first(FILE_RULES, section) || first(FILE_RULES, attrs)
+      || first(FILE_RULES, attrWords(field.context || ""));
     return hit ? { key: hit[0], rule: `file:${hit[0]}` } : { key: null, rule: "file:unknown" };
   }
   if (OTHER_PERSON.test(section) || OTHER_PERSON.test(label)) return { key: null, rule: "context:other-person" };

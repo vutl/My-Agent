@@ -22,6 +22,9 @@ const DESIRED = {
   project: [{ id: "proj-x", name: "Aya", description: "- Local-first assistant" }],
   language: [{ id: "lang-english", language: "English" }, { id: "lang-french", language: "French" }],
 };
+// The same profile once the user has recorded an expected graduation for the ongoing degree.
+const WITH_EXPECTED = { ...DESIRED, education: [{ ...DESIRED.education[0], expected_end: "2028-08" }, DESIRED.education[1]] };
+const openPopups = () => page.evaluate(() => document.querySelectorAll(".atsx-date-picker-dropdown, .atsx-select-dropdown").length);
 
 let browser, srv, page;
 before(async () => {
@@ -64,7 +67,13 @@ test("apply (auto items only): adds and fills entries with text, combobox search
   const plan = await call({ type: "plan-sections", desired: DESIRED });
   const auto = plan.items.filter((item) => item.auto && item.action !== "ok").map((item) => item.id);
   const { results } = await call({ type: "apply-sections", desired: DESIRED, ids: auto, confirmed: [] });
-  assert.deepEqual(results.filter((r) => r.outcome !== "done"), [], JSON.stringify(results, null, 1));
+  // The education end picker has no Present: the start is set, the end left for the user, the picker
+  // closed, and everything after it still runs (an open picker would swallow the next clicks).
+  const cau = results.find((r) => r.id === "education:edu-cau");
+  assert.equal(cau.outcome, "partial");
+  assert.deepEqual(cau.fields.filter((f) => !f.ok), [{ field: "dates", ok: false, reason: "no_present_option" }]);
+  assert.deepEqual(results.filter((r) => r.outcome !== "done" && r.id !== cau.id), [], JSON.stringify(results, null, 1));
+  assert.equal(await openPopups(), 0);
 
   const work = await entries("career");
   assert.deepEqual(work.map((w) => w.text), [["Acme Lab", "Team Leader", "- Built models\n- Wrote papers"], ["Beta Corp", "AI Engineer", "- Shipped a voice assistant"]]);
@@ -74,7 +83,7 @@ test("apply (auto items only): adds and fills entries with text, combobox search
   assert.deepEqual(education[0].dates, ["2022-09", "2026-06"]);
   assert.deepEqual(education[1].combos, ["Chung-Ang University", "Master's degree"]);       // found by "Chung"
   assert.deepEqual(education[1].text, ["", "Computer Science"]);
-  assert.deepEqual(education[1].dates, ["2026-09", "Present"]);
+  assert.deepEqual(education[1].dates, ["2026-09", "YYYY-MM"]);
   const interns = await entries("internship");
   assert.equal(interns.length, 3);                                                          // extras kept
   assert.deepEqual(interns[2].text, ["Gamma AI", "AI Engineer Internship", "- Built a chatbot"]);
@@ -82,6 +91,29 @@ test("apply (auto items only): adds and fills entries with text, combobox search
   assert.deepEqual((await entries("project"))[0].text, ["Aya", "- Local-first assistant"]);
   const prefilled = await page.inputValue("#name");
   assert.equal(prefilled, "Prefilled Name");                                                // flat fields are S2's job
+});
+
+test("an expected graduation date fills the end that has no Present option, and then counts as done", async () => {
+  const plan = await call({ type: "plan-sections", desired: WITH_EXPECTED });
+  const cau = plan.items.find((item) => item.id === "education:edu-cau");
+  assert.equal(cau.action, "fill");
+  const { results } = await call({ type: "apply-sections", desired: WITH_EXPECTED, ids: [cau.id], confirmed: [] });
+  assert.equal(results[0].outcome, "done", JSON.stringify(results));
+  assert.deepEqual((await entries("education"))[1].dates, ["2026-09", "2028-08"]);
+  assert.equal(await openPopups(), 0);
+  const again = await call({ type: "plan-sections", desired: DESIRED });        // "present" vs a future date: same
+  assert.equal(again.items.find((item) => item.id === "education:edu-cau").action, "ok");
+});
+
+test("the resume upload under a class-titled 'Resume' block resolves to the CV, not to the old file's name", async () => {
+  const scan = await call({ type: "scan" });
+  const file = scan.fields.find((field) => field.kind === "file");
+  assert.equal(file.key, "resume", JSON.stringify(file));
+  assert.ok(!/TopCV/.test(file.label), file.label);
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64");
+  const { results } = await call({ type: "upload", ref: file.ref, data: pdf, filename: "Aya_CV.pdf", mime: "application/pdf" });
+  assert.equal(results[0].outcome, "filled", JSON.stringify(results));
+  assert.equal(await page.evaluate(() => document.getElementById("resume-file").files[0].name), "Aya_CV.pdf");
 });
 
 test("confirmed items: overwrite the parsed education entry and remove one extra entry", async () => {

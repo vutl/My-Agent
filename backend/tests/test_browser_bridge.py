@@ -104,7 +104,9 @@ def test_profile_entries_normalise_dates_degrees_and_split_internships(tmp_path)
         ["2024-08", "2025-09", "2024-08", "2024-08", "2024", "present", "", ""]
     profile = make_profile(
         education=[dict(id="edu-1", school="Alpha University – Beta University (joint program)",
-                        degree="Bachelor's Degree, Computer Science (awarded by Beta University)", start="Oct 2022", end="Mar 2026")],
+                        degree="Bachelor's Degree, Computer Science (awarded by Beta University)", start="Oct 2022", end="Mar 2026"),
+                   dict(id="edu-2", school="Gamma University", degree="Master's Degree", start="Sep 2026", end="Present",
+                        expected_end="Aug 2028")],
         experience=[dict(id="job-a", org="Acme Lab", role="Research Engineer", start="Jan 2024", end="Present", bullets=[
                          dict(id="a-1", text="Built a model.", source="cv"),
                          dict(id="a-2", text="Hidden claim.", source="aya", status="suggested")]),
@@ -115,6 +117,7 @@ def test_profile_entries_normalise_dates_degrees_and_split_internships(tmp_path)
     edu = data["education"][0]
     assert (edu["school_query"], edu["degree_level"], edu["field"], edu["start"], edu["end"]) == \
         ("Alpha University", "Bachelor's degree", "Computer Science", "2022-10", "2026-03")
+    assert (data["education"][1]["end"], data["education"][1]["expected_end"]) == ("present", "2028-08")
     assert [job["company"] for job in data["work"]] == ["Acme Lab"] and data["work"][0]["description"] == "- Built a model."
     assert data["internship"][0]["title"] == "AI Engineer Internship" and data["internship"][0]["end"] == "2023-05"
     assert entries(profile)["language"] == [dict(id="lang-english", language="English")]

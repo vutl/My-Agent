@@ -70,7 +70,8 @@ def entries(profile: Profile) -> dict[str, list[dict[str, Any]]]:
         level, field = _degree(item.degree)
         education.append(dict(id=item.id, school=item.school, school_query=_school_query(item.school),
                               degree=item.degree, degree_level=level, field=field,
-                              start=month(item.start), end=month(item.end)))
+                              start=month(item.start), end=month(item.end),
+                              expected_end=month(item.expected_end)))
     work, internships = [], []
     for job in profile.experience:
         if job.status == "suggested":

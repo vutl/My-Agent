@@ -1,6 +1,6 @@
 /** Perception, form mode: the visible fields of the page, addressed by stable refs. */
 
-import { clean, groupLabel, labelOf, sectionOf, textOf, visible } from "./dom";
+import { classContext, clean, groupLabel, labelOf, sectionOf, stripFileNames, textOf, titleNear, visible } from "./dom";
 import { resolveForm } from "./resolve";
 import type { Field, Frame, Kind, Option, Owner, Scan } from "./types";
 
@@ -80,6 +80,9 @@ export class Registry {
       field.accept = control.getAttribute("accept") || "";
       // A file input's label is often a button ("Attach"); the heading or text around it says what to attach.
       if (!/resume|cv|cover|letter|이력서|ho so/i.test(field.label)) field.label = clean(`${field.label} ${nearbyGroupText(control)}`);
+      field.label = stripFileNames(field.label);       // an already uploaded "Old_CV.pdf" is not a label
+      if (!field.section) field.section = titleNear(control);
+      field.context = classContext(control);
     }
     const error = errorOf(control);
     if (error) field.error = error;

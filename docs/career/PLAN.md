@@ -157,6 +157,14 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
   reported, English already right. Open: TikTok project-section labels unverified, flat-field pass for
   atsx comboboxes (phone country code), Workday adapter, Native Messaging pairing, generic (non-atsx)
   repeatable-section detection.
+- Fixes 2026-12-07 (first live run stalled): TikTok's education end picker has no Present. The engine
+  now uses the profile's `expected_end` (Education field) or keeps the start, closes the picker and
+  asks the user for the date; it never guesses one. A future end date counts as "present". Open
+  dropdowns are closed after any failed handler and before add/remove (an open picker swallowed the
+  next clicks). The resume input is found via class-titled blocks ("createFormSection-title": Resume)
+  and container classes ("uploadResume"); uploaded file names are dropped from labels. The panel runs
+  one action at a time (Save had been re-binding Apply on each click), and injects a fresh content script
+  when the old one is orphaned by an extension reload. 16 extension tests pass.
 
 ### S3b — Job intake, answers, mapping cache (was S3)
 - `career/jobs.py`:

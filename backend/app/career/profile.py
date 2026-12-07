@@ -74,6 +74,8 @@ class Education(BaseModel):
     degree: str = ""
     start: str = ""
     end: str = ""
+    # Expected graduation ("Aug 2028") while end is "Present": forms without a Present option ask for it.
+    expected_end: str = ""
     notes: list[Fact] = Field(default_factory=list)
     source: str = ""
     status: Status = "from_cv"

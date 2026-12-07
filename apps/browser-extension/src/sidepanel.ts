@@ -34,7 +34,10 @@ async function targetTab(): Promise<number> {
 
 async function send<T>(message: unknown): Promise<T> {
   const tabId = await targetTab();
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+  // Inject only when no live copy answers. A copy left from before the extension was reloaded is
+  // orphaned (it no longer hears Aya), so the fresh copy must install even though the page has one.
+  const alive = await chrome.tabs.sendMessage(tabId, { type: "ping" }).then((reply) => reply?.ok === true, () => false);
+  if (!alive) await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
   const reply = await chrome.tabs.sendMessage(tabId, message);
   if (reply?.error) throw new Error(reply.error);
   return reply as T;
@@ -121,7 +124,7 @@ function render() {
     if (field.key && field.owner !== "user" && value) {
       const button = document.createElement("button");
       button.textContent = field.key === "resume" ? "Upload CV" : "Fill";
-      button.addEventListener("click", () => run([field]));
+      button.addEventListener("click", () => exclusive(() => run([field])));
       row.append(button);
     }
     list.append(row);
@@ -201,6 +204,12 @@ chrome.runtime.onMessage.addListener((message) => {
   $("progress-label").textContent = message.label ? `${message.done}/${message.total} · ${message.label}` : "";
 });
 
+const REASONS: Record<string, string> = {
+  no_present_option: "this form has no 'Present': pick the expected graduation date",
+  page_value: "the page already has a value; tick the item to replace it",
+  no_matching_option: "no matching option in the list; pick it yourself",
+};
+
 async function runSections() {
   if (!bridge || !desired || !sectionPlan?.adapter) return;
   const ids = sectionPlan.items.filter((item) => (item.auto && item.action !== "ok") || confirmedIds.has(item.id)).map((item) => item.id);
@@ -217,8 +226,9 @@ async function runSections() {
   }));
   const failed = results.filter((result) => result.outcome === "failed" || result.outcome === "partial");
   confirmedIds.clear();
+  const why = (field: { field: string; reason?: string }) => REASONS[field.reason || ""] || `${field.field} ${field.reason}`;
   status(`Sections: ${results.filter((r) => r.outcome === "done").length} of ${results.length} done.` +
-    (failed.length ? ` Check: ${failed.map((r) => `${byId.get(r.id)?.label} (${r.fields.filter((f) => !f.ok).map((f) => f.field + " " + f.reason).join(", ")})`).join("; ")}` : ""),
+    (failed.length ? ` Check: ${failed.map((r) => `${byId.get(r.id)?.label} (${r.fields.filter((f) => !f.ok).map(why).join(", ")})`).join("; ")}` : ""),
     failed.length ? "info" : "ok");
   await doScan();
 }
@@ -262,25 +272,36 @@ async function run(fields: Field[]) {
   await doScan();
 }
 
-$("save").addEventListener("click", async () => {
-  await saveSettings({ backend: ($("backend") as HTMLInputElement).value, token: ($("token") as HTMLInputElement).value });
-  await $("apply-sections").addEventListener("click", () => runSections().catch((error) => status(String(error.message || error), "error")));
-$("cancel").addEventListener("click", () => send({ type: "cancel" }).catch(() => undefined));
-
-connect();
-});
-$("scan").addEventListener("click", () => doScan().catch((error) => status(String(error.message || error), "error")));
-$("fill-all").addEventListener("click", async () => {
+/** One page action at a time: two runs clicking the same widgets fight each other and both stall. */
+let busy = false;
+async function exclusive(task: () => Promise<unknown>): Promise<void> {
+  if (busy) return status("Aya is still working on this page. Wait, or press Cancel.", "info");
+  busy = true;
+  document.body.classList.add("busy");
+  for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = true;
   try {
-    const current = await doScan();
-    await run(current.fields);
-    await runSections();
+    await task();
   } catch (error) {
     status(String((error as Error).message || error), "error");
+  } finally {
+    busy = false;
+    document.body.classList.remove("busy");
+    for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = false;
+    $("progress").hidden = true;
   }
-});
+}
 
-$("apply-sections").addEventListener("click", () => runSections().catch((error) => status(String(error.message || error), "error")));
+$("save").addEventListener("click", async () => {
+  await saveSettings({ backend: ($("backend") as HTMLInputElement).value, token: ($("token") as HTMLInputElement).value });
+  await connect();
+});
+$("scan").addEventListener("click", () => exclusive(doScan));
+$("fill-all").addEventListener("click", () => exclusive(async () => {
+  const current = await doScan();
+  await run(current.fields);
+  await runSections();
+}));
+$("apply-sections").addEventListener("click", () => exclusive(runSections));
 $("cancel").addEventListener("click", () => send({ type: "cancel" }).catch(() => undefined));
 
 connect();

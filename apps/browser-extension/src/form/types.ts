@@ -25,6 +25,8 @@ export interface Field {
   section: string;
   options?: Option[];
   accept?: string;
+  /** Class names of a file input's nearest containers ("uploadResume"): evidence when no text says what to attach. */
+  context?: string;
   owner: Owner;
   /** Short preview of the current value (files: the file name). */
   value: string;

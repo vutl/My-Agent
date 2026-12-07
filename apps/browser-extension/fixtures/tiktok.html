@@ -49,7 +49,8 @@
   const FIELDS = {
     career: (i) => item("Company name", text(`career[${i}].company`)) + item("Title", text(`career[${i}].title`)) + item("Start & end date", months()) + item("Description", area(`career[${i}].desc`)),
     internship: (i) => item("Company name", text(`internship[${i}].company`)) + item("Title", text(`internship[${i}].title`)) + item("Start & end date", months()) + item("Description", area(`internship[${i}].desc`)),
-    education: (i) => item("School name", combo(`education[${i}].school`, "school", true)) + item("Degree", combo(`education[${i}].degree`, "degree")) + item("Field of study", text(`education[${i}].fieldOfStudy`)) + item("Start & end date", months()),
+    education: (i) => item("School name", combo(`education[${i}].school`, "school", true)) + item("Degree", combo(`education[${i}].degree`, "degree")) + item("Field of study", text(`education[${i}].fieldOfStudy`)) + item("Start & end date", months())
+      + `<p class="hint">If there is no accurate graduation date available, you can fill in the expected graduation date.</p>`,
     project: (i) => item("Project name", text(`project[${i}].name`)) + item("Start & end date", months()) + item("Description", area(`project[${i}].desc`)),
     language: (i) => item("Language", combo(`language[${i}].language`, "language")) + item("Proficiency", combo(`language[${i}].level`, "level")),
   };
@@ -58,6 +59,16 @@
 
   form.append(h(`<div class="createFormSection__3y6MP"><div class="createFormSection-left"><p class="createFormSection-text">Basic Information</p></div>
     <div class="createFormSection-right">${item("Name", text("name"))}${item("Email", text("email"))}</div></div>`));
+  // Resume block: the title is a <p> in a "createFormSection-title" div (no heading tag); the label
+  // area shows the file uploaded last time.
+  form.append(h(`<div class="uploadResume-section createFormSection-mutiple createFormSection-require createFormSection__3y6MP">
+    <div class="createFormSection-left"><div class="createFormSection-title"><p class="createFormSection-text sofiaBold">Resume</p></div></div>
+    <div class="createFormSection-right"><div class="createFormSection-formList createFormSection-formList-mutiple">
+      <div class="uploadResume__2ambY uploadResume"><span><div class="atsx-upload atsx-upload-drag">
+        <span class="atsx-upload atsx-upload-btn" tabindex="0" role="button"><input type="file" id="resume-file" style="display:none"
+          accept=".pdf,.doc,.docx,.ppt,.pptx,.png,.jpg,.jpeg"><div class="uploadFile"><p class="uploadFile-loadedFilename sofiaBold">Old-TopCV.pdf</p>
+          <p class="uploadFile-time">Last updated: 2024-12-29 22:44</p><span>Update</span> <span>Delete</span></div></span>
+      </div></span></div></div></div></div>`));
   for (const [kind, title] of SECTIONS) {
     form.append(h(`<div class="createFormSection-mutiple createFormSection__3y6MP" data-kind="${kind}">
       <div class="createFormSection-left"><div class="createFormSection-title"><p class="createFormSection-text sofiaBold">${title}</p></div>
@@ -150,12 +161,20 @@
     setTimeout(() => { if (openCombo === comboEl) renderMenu(comboEl, query); }, 120);   // async search
   });
 
-  // Month range picker: start (year, then month), then the end picker opens by itself; end offers Present.
+  // Month range picker: start (year, then month), then the end picker opens by itself; end offers
+  // Present, except in Education (the real page wants an expected graduation date there).
   let pickerState = null;
+  // While a picker is open, a click elsewhere only closes it: the click never reaches its target.
+  document.addEventListener("click", (e) => {
+    if (!document.querySelector(".atsx-date-picker-dropdown")) return;
+    if (e.target.closest(".atsx-date-picker-dropdown, .atsx-date-picker-period-month-label")) return;
+    closeAll(); pickerState = null;
+    e.stopImmediatePropagation(); e.preventDefault();
+  }, true);
   function openPicker(picker, part) {
     closeAll();
-    const end = part === 1;
-    const years = []; for (let y = 2026; y >= 2010; y--) years.push(y);
+    const end = part === 1 && picker.closest("[data-kind]")?.dataset.kind !== "education";
+    const years = []; for (let y = part === 1 ? 2032 : 2026; y >= 2010; y--) years.push(y);   // end: future years too
     const dd = h(`<div class="atsx-date-picker-dropdown"><div class="atsx-date-picker-period-month-panel">
       <div class="atsx-date-picker-period-month-panel-list">${end ? `<div class="atsx-date-picker-period-month-panel-list-item" data-cy="-">Present</div>` : ""}${years.map((y) =>
         `<div class="atsx-date-picker-period-month-panel-list-item" data-cy="${y}">${y}</div>`).join("")}</div>

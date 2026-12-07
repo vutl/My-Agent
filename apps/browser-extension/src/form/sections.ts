@@ -12,7 +12,7 @@
  */
 
 import { norm } from "./resolve";
-import { chooseCombo, comboText, fillMonthRange, fillText, monthRangeText, Outcome, press, sleep, waitFor } from "./widgets";
+import { chooseCombo, closePopups, comboText, fillMonthRange, fillText, monthRangeText, Outcome, press, sleep, waitFor } from "./widgets";
 
 export type SectionKind = "education" | "work" | "internship" | "project" | "language";
 export type Desired = Record<SectionKind, Record<string, string>[]>;
@@ -117,6 +117,7 @@ class AtsxSection {
   }
 
   async add(): Promise<Element | null> {
+    await closePopups();
     const before = this.entries().length;
     const buttons = Array.from(this.root.querySelectorAll(".addMore-add"));
     const button = buttons[buttons.length - 1];
@@ -129,6 +130,7 @@ class AtsxSection {
   }
 
   async remove(entry: Element): Promise<boolean> {
+    await closePopups();
     const before = this.entries().length;
     const icon = entry.querySelector(".formOperate-remove");
     if (!icon) return false;
@@ -193,8 +195,15 @@ function wantedFor(kind: SectionKind, desired: Record<string, string>): Record<s
   }
 }
 
+function thisMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
 function same(field: string, page: string, want: string): boolean {
   if (!want) return true;
+  // "Present" on a form without that option: a future end date (expected graduation) means the same.
+  if (field === "end" && want === "present" && /^\d{4}-\d{2}$/.test(page) && page >= thisMonth()) return true;
   if (field === "description") return norm(page).replace(/[^a-z0-9]/g, "") === norm(want).replace(/[^a-z0-9]/g, "");
   const a = norm(page), b = norm(want);
   if (a === b) return true;
@@ -284,12 +293,14 @@ async function fillEntry(section: AtsxSection, entry: Element, want: Record<stri
     if (control.kind === "months") {
       const start = wanted.start?.value || "", end = wanted.end?.value || "";
       if (!start && !end) continue;
-      if ((current.start || current.end) && !overwrite && !(current.start === start && current.end === end)) {
+      if (same("start", current.start || "", start) && same("end", current.end || "", end)) continue;
+      if ((current.start || current.end) && !overwrite) {
         fields.push({ field: "dates", ok: false, reason: "page_value" });
         continue;
       }
-      outcome = await fillMonthRange(control.element, start, end);
+      outcome = await fillMonthRange(control.element, start, end, want.expected_end || "");
       fields.push({ field: "dates", ok: outcome.ok, reason: outcome.ok ? undefined : outcome.reason });
+      if (!outcome.ok) await closePopups();
       continue;
     }
     const spec = wanted[control.name];
@@ -303,6 +314,7 @@ async function fillEntry(section: AtsxSection, entry: Element, want: Record<stri
       ? await chooseCombo(control.element, spec.candidates || [spec.value], spec.search || "")
       : await fillText(control.element as HTMLInputElement, spec.value);
     fields.push({ field: control.name, ok: outcome.ok, reason: outcome.ok ? undefined : outcome.reason });
+    if (!outcome.ok) await closePopups();
     await sleep(40);
   }
   ayaEntries.add(entry);

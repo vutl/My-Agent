@@ -6,6 +6,9 @@
   profile: add missing entries, fill new/empty ones automatically, replace site-prefilled values or
   remove extra entries only when the user ticks them. Handlers: ARIA combobox (search fallbacks), atsx
   month-range picker (Present). Backend `/browser/profile-entries` (dates → YYYY-MM, degree level, field).
+- First live run stalled (education end picker without Present left open; resume input unresolved;
+  overlapping runs). Fixed: `expected_end` on Education, popups closed after failures, class-titled
+  blocks for file inputs, one panel action at a time, re-injection after extension reloads.
 - Live plan on the user's TikTok form matched expectations (read-only). The user still has a
   "Test Company" work entry from exploration on that form: remove it or reload without submitting.
 

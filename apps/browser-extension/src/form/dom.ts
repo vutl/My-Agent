@@ -120,6 +120,42 @@ export function groupLabel(inputs: HTMLInputElement[]): string {
   return clean(text) || nearbyText(box);
 }
 
+const TITLE_LIKE = "h1, h2, h3, h4, h5, h6, legend, [role='heading'], [class*='title' i], [class*='heading' i], [class*='section-text' i]";
+const FILE_NAME = /\S+\.(pdf|docx?|pptx?|odt|rtf|txt|png|jpe?g)\b/gi;
+
+/** Text without uploaded file names: "Tran-CV.pdf" says nothing about what a field wants. */
+export function stripFileNames(text: string): string {
+  return clean(text.replace(FILE_NAME, " "));
+}
+
+/**
+ * Title of the block a control sits in when the page marks titles with classes instead of heading tags
+ * (TikTok Careers: <div class="createFormSection-title"><p>Resume</p></div> beside the upload box).
+ */
+export function titleNear(element: Element, levels = 8): string {
+  let node = element.parentElement;
+  for (let level = 0; node && level < levels; level++, node = node.parentElement) {
+    const titles = Array.from(node.querySelectorAll(TITLE_LIKE)).filter((title) => !title.contains(element)
+      && title.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING && rendered(title));
+    for (const title of titles.reverse()) {
+      const text = stripFileNames(textOf(title));
+      if (text && text.length <= 60) return text;
+    }
+    if (node.tagName === "FORM") break;
+  }
+  return "";
+}
+
+/** Class names of a control's nearest containers. */
+export function classContext(element: Element, levels = 5): string {
+  const names: string[] = [];
+  let node = element.parentElement;
+  for (let level = 0; node && level < levels && node.tagName !== "FORM"; level++, node = node.parentElement) {
+    names.push(typeof node.className === "string" ? node.className : "");
+  }
+  return names.join(" ").replace(/__\w+/g, " ").replace(/[-_]/g, " ").trim();
+}
+
 /** Heading the control sits under (a legend counts only for controls inside its fieldset). */
 export function sectionOf(element: Element): string {
   const scope = element.closest("form") || document.body;
