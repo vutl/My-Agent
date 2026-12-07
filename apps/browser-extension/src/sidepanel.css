@@ -1,6 +1,7 @@
 body { font: 13px/1.4 system-ui, sans-serif; margin: 0; padding: 12px; color: #1d1d1f; }
-header { display: flex; align-items: baseline; gap: 8px; }
-h1 { font-size: 18px; margin: 0 0 8px; }
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.avatar { width: 32px; height: 32px; }
+h1 { font-size: 18px; margin: 0; }
 .sub { color: #6e6e73; }
 label { display: block; margin: 6px 0; }
 input, select { width: 100%; box-sizing: border-box; padding: 4px 6px; }
