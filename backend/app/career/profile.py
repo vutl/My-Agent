@@ -59,10 +59,11 @@ class Contact(BaseModel):
 class Identity(BaseModel):
     name: str
     headline: str = ""
-    # Name parts for forms with separate fields. Left empty when unknown: the order of a name is
-    # not guessed (Vietnamese and Korean names put the family name first).
-    given_name: str = ""
-    family_name: str = ""
+    # Name parts for forms with separate fields (the order of ``name`` is not parsed: Vietnamese and
+    # Korean names put the family name first). "Given name" fields get middle + first.
+    first_name: str = ""
+    middle_name: str = ""
+    last_name: str = ""
     nationality: str = ""
 
 

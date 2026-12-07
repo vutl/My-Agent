@@ -12,7 +12,7 @@ import re
 from app.career.profile import Profile
 
 KEYS = (
-    "full_name", "first_name", "last_name", "email", "phone", "city", "country", "location", "address",
+    "full_name", "first_name", "middle_name", "last_name", "given_name", "email", "phone", "city", "country", "location", "address",
     "linkedin", "github", "website", "current_company", "current_title", "school", "degree", "nationality",
 )
 PRESENT = re.compile(r"present|now|current|hiện tại|현재", re.I)
@@ -32,7 +32,8 @@ def all_values(profile: Profile) -> dict[str, str]:
     education = profile.education[0] if profile.education else None
     location = ", ".join(part for part in (contact.city, contact.country) if part)
     values = dict(
-        full_name=identity.name, first_name=identity.given_name, last_name=identity.family_name,
+        full_name=identity.name, first_name=identity.first_name, middle_name=identity.middle_name,
+        last_name=identity.last_name, given_name=" ".join(p for p in (identity.middle_name, identity.first_name) if p),
         email=contact.email, phone=contact.phone, city=contact.city, country=contact.country,
         location=location, address=contact.location.split(" · ")[0].strip(),
         linkedin=_link(profile, "linkedin.com"), github=_link(profile, "github.com"),

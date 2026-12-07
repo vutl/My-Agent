@@ -32,7 +32,7 @@ export function attrWords(text: string): string {
 }
 
 const AUTOCOMPLETE: Record<string, string> = {
-  name: "full_name", "given-name": "first_name", "family-name": "last_name", email: "email",
+  name: "full_name", "given-name": "first_name", "additional-name": "middle_name", "family-name": "last_name", email: "email",
   tel: "phone", "tel-national": "phone", "address-level2": "city", country: "country",
   "country-name": "country", organization: "current_company", "organization-title": "current_title",
   url: "website", "street-address": "address", "address-line1": "address",
@@ -48,9 +48,11 @@ const QUESTION = /\?|？/;
 
 // Label rules over the normalised label (diacritics removed). Order matters: the first match wins.
 const LABEL_RULES: [string | null, RegExp][] = [
-  [null, /\b(preferred|nick ?name|middle name|maiden)\b|ten goi khac/],
+  [null, /\b(preferred|nick ?name|maiden)\b|ten goi khac/],
   [null, /\b(password|captcha|verification code|otp)\b|mat khau|비밀번호/],
-  ["first_name", /^(legal )?(first|given|fore) ?name\b|^first$|^ten$/],
+  ["middle_name", /^(legal )?middle ?names?\b|^ten dem$|^ten lot$/],
+  ["given_name", /^(legal )?(given|fore) ?names?\b/],
+  ["first_name", /^(legal )?first ?name\b|^first$|^ten$/],
   ["last_name", /^(legal )?(last|family) ?name\b|^surname\b|^last$|^ho$|^성$/],
   ["full_name", /^(your |legal |full |applicant'?s? |candidate )?(full )?(legal )?name( \(.*\))?$|^ho (va )?ten\b|^성명$|^이름$/],
   ["email", /\be ?mail\b|이메일|thu dien tu/],
@@ -80,6 +82,7 @@ const FILE_RULES: [string, RegExp][] = [
   ["resume", /resume|\bcv\b|curriculum vitae|so yeu ly lich|ho so|이력서/],
 ];
 const ATTR_RULES: [string, RegExp][] = [
+  ["middle_name", /\bmiddle ?name\b/],
   ["first_name", /\b(first ?name|given ?name|fname)\b/],
   ["last_name", /\b(last ?name|family ?name|surname|lname)\b/],
   ["email", /\be ?mail\b/],
@@ -142,7 +145,7 @@ export function resolveForm(fields: Field[]): void {
   if (fields.some((field) => field.key === "last_name")) {
     for (const field of fields) {
       if (field.key === "full_name" && /^(이름|ten|name)$/.test(norm(field.label))) {
-        field.key = "first_name";
+        field.key = field.label.trim() === "이름" ? "given_name" : "first_name";
         field.rule = "form:given-name-beside-family-name";
       }
     }

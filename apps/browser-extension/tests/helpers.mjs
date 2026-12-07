@@ -10,7 +10,7 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const TOKEN = "test-token-123";
 export const PDF = Buffer.from("%PDF-1.7\n% test CV\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n");
 export const VALUES = {
-  full_name: "Alex Example", first_name: "Alex", last_name: "Example", email: "alex@example.com",
+  full_name: "Alex Example", first_name: "Alex", middle_name: "Sam", last_name: "Example", given_name: "Sam Alex", email: "alex@example.com",
   phone: "+82 10 0000 0000", city: "Seoul", country: "South Korea", location: "Seoul, South Korea",
   address: "1 Example-ro, Seoul", linkedin: "https://www.linkedin.com/in/alex-example/",
   github: "https://github.com/alex-example", website: "https://alex.example.com",

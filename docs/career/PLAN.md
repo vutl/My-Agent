@@ -130,7 +130,7 @@ Each slice ends usable and measured. "Model calls" counts calls to 9router.
   scan of 4 public forms (Greenhouse, Lever, 2× Ashby): 24/24 matched fields correct after two fixes
   (phone-country picker, hidden hint text in labels).
 - Open: react-select style comboboxes, forms in cross-origin iframes (Greenhouse embeds), an in-page
-  suggestion chip on focus, date fields, name parts (the profile does not guess name order).
+  suggestion chip on focus, date fields.
 
 ### S3 — Job intake, answers, mapping cache
 - `career/jobs.py`:
