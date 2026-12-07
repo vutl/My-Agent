@@ -1,5 +1,18 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-07 — Career Agent: Phase 0 plan and S1 (profile + CV tailoring)
+
+- Plan and requirements, checked against the code: `docs/career/PLAN.md`, `docs/career/REQUIREMENTS.md`
+  (decisions D1–D9, slices S1–S6, harness work H1–H5, security model, targets).
+- S1 in main: `backend/app/career/` (profile schema with fact provenance, Typst CV in the user's resume
+  layout, 3-call tailoring with code checks + verifier), API `/career/*`, chat tool `tailor_cv`.
+  Profile at `data/career/profile.json` (personal, git-ignored, now in the R2 file backup).
+  Live: one Greenhouse posting → 2-page CV, 10 rewordings verified, 0 rejected, 71 s.
+- Agent-Harness audit: verdicts not schema-checked (`{}` approves a plan), executor `ok` unchecked,
+  lease 1800 s vs 5400 s handlers without heartbeat → work package H1.
+- The archived job crawler holds secrets (CAPTCHA-service key, cookie export, Chrome profile): user to
+  revoke/delete; nothing copied.
+
 ## 2026-12-03 — Live check of the window ranking (standard run 5e146990, GNN traffic question)
 
 - Same question as 0ab42a9d: 71 read / 47 cited (was 69 / 40), 159/170 worker calls, 32 min (was 25);

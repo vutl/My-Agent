@@ -21,6 +21,8 @@ _DESCRIPTIONS = {
     "reminders": {"vi": "Lời nhắc: đặt, xem và hủy nhắc việc, kể cả nhắc lặp lại; đặt research định kỳ (hằng ngày/tuần).",
                   "en": "Reminders: set, list and cancel reminders, including recurring ones; schedule recurring "
                         "research (daily/weekly)."},
+    "career": {"vi": "Nghề nghiệp: sửa CV theo từng job từ hồ sơ nghề nghiệp đã xác nhận (không bịa kinh nghiệm).",
+               "en": "Career: tailor the CV to a job posting from the verified career profile (never invents experience)."},
     "apple": {"vi": "Apple: quản lý Reminders, xem/thêm sự kiện Calendar, tạo ghi chú Notes.",
               "en": "Apple: manage Reminders, view/add Calendar events and create Notes."},
     "apps": {"vi": "Ứng dụng: mở ứng dụng và liên kết trong trình duyệt.",

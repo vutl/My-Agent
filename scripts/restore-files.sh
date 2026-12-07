@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Restore Aya's backed-up files (scripts/backup-files.sh) from Cloudflare R2 into a NEW folder.
-# Usage: scripts/restore-files.sh <empty-output-dir> [pdf|artifacts|research_kept|aya-home]
+# Usage: scripts/restore-files.sh <empty-output-dir> [pdf|artifacts|research_kept|career|aya-home]
 # Older versions of changed or deleted files are under files-history/<date>/ in the bucket.
 # Needs backend/.env R2 settings and ~/.aya/litestream-sse.key.
 set -euo pipefail
@@ -18,7 +18,7 @@ export RCLONE_CONFIG_AYAR2_SSE_CUSTOMER_ALGORITHM=AES256 RCLONE_CONFIG_AYAR2_NO_
 RCLONE_CONFIG_AYAR2_SSE_CUSTOMER_KEY_BASE64="$(tr -d '\n' < "$HOME/.aya/litestream-sse.key")"
 export RCLONE_CONFIG_AYAR2_SSE_CUSTOMER_KEY_BASE64
 mkdir -p "$OUT"
-for name in pdf artifacts research_kept aya-home; do
+for name in pdf artifacts research_kept career aya-home; do
   [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
   rclone copy "ayar2:$AYA_R2_BUCKET/files/$name" "$OUT/$name" --links --transfers 4
 done

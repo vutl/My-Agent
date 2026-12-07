@@ -1,0 +1,190 @@
+# Career Agent and harness upgrade — revised plan (Phase 0, 2026-12-07)
+
+This plan replaces the draft from an outside design review. It was checked against the code of Aya
+(local `main`, which is ahead of `origin`), Agent-Harness (`5e49672`) and the archived job crawler.
+Requirements and their status: [REQUIREMENTS.md](REQUIREMENTS.md).
+
+## 1. What the code actually has
+
+### Aya
+- Deep research already has model-written synthesis with per-claim verification
+  (`research_synthesis.py`, v9). `research_writer.py` is only the fallback. The outside review read
+  `origin/main` from 2026-11-14 and missed this.
+- Aya already uses `agent_harness.core` v0.4.0: `EventStore` timers and a `Worker` run scheduled
+  research and the hourly file backup (`services/research_schedule.py`).
+- Reusable for the career work:
+  - the OpenAI-compatible client to 9router;
+  - Typst (system fonts include Times New Roman);
+  - the tool registry with approval flags;
+  - task worker, notifications (desktop, Telegram) and reminders;
+  - Litestream plus the R2 file backup.
+- **The local API has no authentication.** `:7777` relies on CORS only (origins: the desktop app and
+  Vite). A browser extension bridge must not extend that: it needs its own token (§3, D4).
+- Large modules exist (`rag_service.py` 261 KB, `evidence_validator.py` 243 KB). Splitting them is
+  worthwhile, but it is unrelated to this plan and has its own regression risk. Not scheduled here.
+
+### Agent-Harness: the outside review's claims, checked
+| Claim | Verdict | Evidence |
+|---|---|---|
+| Verdicts are not schema-validated | true | `pipeline.py:31` parses JSON only; `{}` from plan review counts as approval (`:175`) |
+| Failed or empty reviewer call can pass | partly | non-JSON → revise; schema-invalid JSON or `result.ok=False` with JSON passes |
+| Executor failure, missing tests, no-change rounds unhandled | true (pipeline) | `result.ok` unchecked (`:215`); no test command = pass (`:78`); `serve.py` handles no-change |
+| Budget checked only after calls | partly | ledger checked before each call, but no estimate of the next call; `max_tokens` checked after a turn |
+| Lease recovery can repeat side effects | true | lease 1800 s, fixer timeout 5400 s, no heartbeat; `finish` ignores owner; push-then-PR not idempotent |
+| Worktree presented as a sandbox | partly | docs say "isolated"; DESIGN mentions a Seatbelt/bwrap sandbox that does not exist |
+| Thin tests for cancellation, crash, concurrency, approval races | true | no multi-claimer test; no lease-expiry-mid-handler test |
+| Sequential tool calls; no subagent tool; no task graph | true | `core/agent.py:94`; DESIGN lists a `task` tool that is not implemented; fixed pipeline |
+| Core is synchronous | true | no `async` in `src` |
+
+### Archived job crawler
+- **Reusable:**
+  - the `JobRecord` field list;
+  - the whitespace, closed-job and junior-role helpers;
+  - the schema.org `JobPosting` parsing, to turn into a generic "URL → job" extractor;
+  - the MV3 messaging skeleton of the capture extension.
+- **Drop:**
+  - Indeed and TopCV HTML scrapers;
+  - the Playwright crawler that hides automation and pays a CAPTCHA-solving service;
+  - session scripts and one-off tools.
+- **The archive contains secrets.** Do not copy them; the user should revoke or delete them:
+  - a hard-coded CAPTCHA-service API key;
+  - a full browser cookie export with live sessions;
+  - a whole Chrome profile with saved logins;
+  - saved site sessions.
+- It has no ATS (Greenhouse, Lever, Ashby, Workday) code. Those connectors are new work, on public
+  job-board APIs.
+
+## 2. Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | Career domain code lives in Aya: `backend/app/career/`. The browser runtime starts as `backend/app/browser/` plus `apps/browser-extension/` in this repo, with no imports from `app.career`. It moves to its own package after 2–3 different use cases run on it. | Avoid splitting before the interface is proven; keep the boundary clean from the start. |
+| D2 | Extension first (the user's own Chrome, sessions, rendered DOM). Playwright drives tests on fixture pages, not users' sites. | Works behind logins and site protections because the user opens the page; no anti-bot fight. |
+| D3 | File upload: the content script fetches the CV bytes from the local backend and sets them on the `<input type=file>` with a `DataTransfer`. Native messaging only if a portal rejects that. | One component fewer to install. Verify on Greenhouse and Lever fixtures in S2. |
+| D4 | Bridge security: <ul><li>a pairing token created by the backend, entered once in the extension, sent as `Authorization`;</li><li>career and browser endpoints require it;</li><li>the extension origin is pinned in CORS;</li><li>page content is untrusted data, never instructions.</li></ul> | The local API has no auth today. |
+| D5 | The master CV is rendered from the profile with Typst in the user's resume layout; tailored CVs are plans over profile facts. No PDF editing. | Exact layout, verifiable content, versioned output. |
+| D6 | Job sources: <ul><li>public ATS APIs: Greenhouse `boards-api.greenhouse.io/v1/boards/{b}/jobs/{id}?questions=true`, Lever `api.lever.co/v0/postings/{c}/{id}`, Ashby `api.ashbyhq.com/posting-api/job-board/{org}`;</li><li>JSON-LD `JobPosting`;</li><li>pages the user sends from the extension.</li></ul>No LinkedIn or Indeed scraping. | Terms of service; reliability. |
+| D7 | CAPTCHA, login wall or unexpected domain: pause as `waiting_user`; never solve or retry automatically. | Safety and terms. |
+| D8 | No automation of consumer AI web apps (ChatGPT, Claude, Gemini). Figure generation and cross-checks go through official APIs as a later skill. | Their terms forbid automated access. |
+| D9 | Harness grows only where a slice needs it (§4). No general workflow engine, DAG or supervisor before S5/S6 show the need. | Avoid building the framework before the product. |
+
+## 3. Slices
+
+Each slice ends usable and measured. "Model calls" counts calls to 9router.
+
+### S1 — Career profile and CV tailoring (done 2026-12-07)
+- `career/profile.py`: Pydantic schema. Each fact has an id, a source and a status; suggested facts
+  are never usable. The file is stored at `data/career/profile.json` (mode 600, backed up to R2).
+- `career/render.py`: Typst CV in the user's layout. The plan decides what to show; organisations,
+  roles and dates are always printed from the profile. Page limit with deterministic trimming; text
+  extraction check.
+- `career/tailor.py`: 3 model calls (analyse on the router model, plan and verify on the answer
+  model). Code rejects:
+  - bullets citing another job's facts;
+  - numbers not in the cited facts;
+  - skills not in the profile.
+
+  A rewording the verifier does not accept reverts to the original sentence. All jobs are kept.
+- Output: `~/Aya/career/applications/<company--title>/<time>/`, containing:
+  - `resume.pdf` and `resume.typ`;
+  - `job.json` and `job.txt`;
+  - `plan.json`, `report.json` and `meta.json` (sha256 of profile and PDF, cited fact ids).
+- API `/career/profile|master|tailor|documents`; chat tool `tailor_cv` (group `career`).
+- Measured live on one Greenhouse posting: 2 pages, 10 rewordings verified, 0 rejected, 71 s, 3 calls.
+- Open:
+  - the user answers the profile questions (degree wording, internship employer, publication status,
+    location, work authorization, the suggested Aya and Agent-Harness projects);
+  - an LLM importer for new CVs, checked so every bullet must be found verbatim in the source CV;
+  - a fixture set of 10 real postings across roles, judged for fabrication (target 0) and relevance.
+
+### S2 — Browser companion MVP (next)
+- **Extension** (`apps/browser-extension/`, TypeScript, MV3, side panel):
+  - **Perception, form mode.** Visible interactive elements with resolved labels (label/for,
+    aria-labelledby, placeholder, nearby text, fieldset legend), type, required, options and
+    constraints, section path. Elements are addressed by `ref` plus a `stateVersion`; handles stay in
+    the page.
+  - **Diffs.** A MutationObserver produces added, removed and error changes.
+  - **Resolver L0 (deterministic).** `autocomplete` tokens, input types, label and name rules (EN, VI,
+    KO), section context ("Education → Name" is not the applicant's name). Maps to profile keys.
+  - **Actions.** fill, select, check and upload, each with a precondition (ref still valid, value
+    empty or owned by Aya) and a postcondition (value read back, validation message captured). Fill
+    one field, or the whole form. Never overwrite what the user typed.
+  - **Unresolved fields** are highlighted; no model call on focus, click or hover.
+- **Backend** (`app/browser/`):
+  - pairing token (D4);
+  - `GET /browser/profile-values` returns only the keys asked for;
+  - `GET /browser/artifact/{id}` returns the CV bytes for upload;
+  - an audit log of actions.
+- **Tests:** static fixture pages modelled on Greenhouse, Lever and Ashby forms, plus a hostile page
+  (prompt injection in labels, a hidden field, a cross-origin iframe). Run with Playwright and the
+  unpacked extension.
+- **Exit gate:**
+  - on the fixtures, ≥ 98% precision on standard fields and 0 overwrites of user input;
+  - the correct tailored CV uploaded;
+  - 0 model calls.
+
+### S3 — Job intake, answers, mapping cache
+- `career/jobs.py`:
+  - URL → ATS detection → public API (D6) or JSON-LD fallback;
+  - normalised `Job` with a dedup key: canonical URL, plus a hash of company, title and location;
+  - open/closed status.
+- The Greenhouse `questions=true` endpoint gives form questions without parsing the page.
+- Screening answers and cover letter from facts: one batch call per form step, with the same checks
+  as S1.
+- Mapping cache (L2): field signature (label, type, section, ATS) → profile key, written only after
+  the user confirms.
+- An `applications` table with the state machine `DISCOVERED → PREPARING → FILLING → READY →
+  SUBMITTED` (receipt only), plus `WAITING_USER`, `BLOCKED`, `FAILED`, `OUTREACH_REQUIRED`.
+
+### S4 — Career workspace
+Desktop view: jobs, applications, CV versions with diff, profile questions, HR-outreach drafts.
+Notifications use the existing channels.
+
+### S5 — Discovery and ranking
+- Scheduled polling of chosen companies' ATS boards, through harness timers as scheduled research
+  already does.
+- Hard filters in code (location, seniority, visa), then explainable fit: must-have covered or
+  missing, with the evidence.
+- Research on the company for shortlisted jobs, using the research engine at quick depth.
+
+### S6 — Review and submit
+- Multi-step forms (Workday).
+- Submit only on the user's click, with the receipt checked.
+- Reconcile before any retry (no double submission).
+- Policy-based autonomy stays later, behind a dry run, limits and a kill switch.
+
+## 4. Harness work packages
+
+| # | Work | When | Where |
+|---|---|---|---|
+| H1 | Reliability fixes from §1, each with a regression test: <ul><li>validate verdicts against the schema; treat `{}`, missing `verdict` or `result.ok=False` as revise;</li><li>check executor `ok` and fail on a no-change round;</li><li>"no test command" is reported, not silently passed;</li><li>lease heartbeat for long handlers, and `finish` checks the owner;</li><li>idempotent push → PR;</li><li>remove or implement the documented sandbox and `task` tool.</li></ul> | now (independent of career) | Agent-Harness |
+| H2 | Concurrency tests: several claimers, lease expiry mid-handler, approval races. | with H1 | Agent-Harness |
+| H3 | Async-friendly API: an `AsyncWorker` that wraps the sync core in threads, without rewriting it. | when Aya's task worker moves to the harness (not before S5) | Agent-Harness |
+| H4 | Fan-out/fan-in with bounded concurrency and child budgets. This is the research runner's pattern made generic. | when S5 needs several job pipelines at once | Agent-Harness, then Aya |
+| H5 | Declarative workflows (trigger, tool, agent, browser, wait, approval, foreach). | after S6 shows repeated shapes | later |
+
+Aya keeps its domain logic: research cards and coverage, RAG and evidence validation, memory and
+career. Migration is one capability at a time, with Aya's regression gates before and after.
+
+## 5. Security model (career and browser)
+
+- Page content and job text are untrusted data. They are wrapped as data in prompts and can never
+  start an action.
+- An action needs a pairing token, the origin of the tab the user activated, a fresh `stateVersion`
+  and a known element.
+- Upload is limited to CV artifacts registered for that application (id + sha256). There is no path
+  access.
+- Never send passwords, OTPs, cookies or contact details to a model.
+- Submit, message or email: user click only (S6), with an audit entry.
+- HR outreach is draft-only.
+
+## 6. Acceptance targets (measured, not assumed)
+
+| Metric | Target |
+|---|---|
+| Fabricated facts in tailored CVs (fixture postings, judged) | 0 |
+| Standard field precision / coverage on fixtures | ≥ 98% / ≥ 90% |
+| Model calls for a form of standard fields | 0 |
+| Overwrites of user input; wrong-job CV uploads; unauthorised submits | 0 |
+| Tailoring latency | ≤ 120 s, 3 calls |
+| Existing Aya and harness test suites | pass |

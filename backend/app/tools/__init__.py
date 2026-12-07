@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.tools.assistant_core import ASSISTANT_TOOLS
+from app.tools.career import CAREER_TOOLS
 from app.tools.code import CODE_TOOLS
 from app.tools.documents import DOCUMENT_TOOLS
 from app.tools.files import FILE_TOOLS
@@ -20,7 +21,7 @@ def build_registry(*, library_searcher: LibrarySearcher | None = None) -> ToolRe
     registry.register(WEB_FETCH)
     registry.register(SEARCH_PAPERS)
     registry.register(WIKIPEDIA)
-    for tool in (*FILE_TOOLS, *DOCUMENT_TOOLS, *CODE_TOOLS, *REMINDER_TOOLS, *ASSISTANT_TOOLS):
+    for tool in (*FILE_TOOLS, *DOCUMENT_TOOLS, *CODE_TOOLS, *REMINDER_TOOLS, *ASSISTANT_TOOLS, *CAREER_TOOLS):
         registry.register(tool)
     if sys.platform == "darwin":
         from app.tools.macos import MACOS_TOOLS

@@ -4,6 +4,7 @@
 #   pdf/                 the document library (indexed PDFs)
 #   data/artifacts/      figures and tables cut from library documents (re-making them costs vision calls)
 #   data/research_kept/  figures kept from research sources
+#   data/career/         the career profile (personal data, the source of every CV)
 #   ~/Aya/               files Aya made: research report PDFs, charts, documents
 # Objects are encrypted with SSE-C using the Litestream key (~/.aya/litestream-sse.key); keep a copy of
 # that key off this Mac. A file deleted or changed locally is moved under files-history/<date>/ in the
@@ -28,6 +29,7 @@ STAMP="$(date +%Y-%m-%dT%H%M)"
 RCLONE="$(command -v rclone || echo /opt/homebrew/bin/rclone)"
 status=0
 for pair in "pdf:$ROOT/pdf" "artifacts:$ROOT/data/artifacts" "research_kept:$ROOT/data/research_kept" \
+            "career:$ROOT/data/career" \
             "aya-home:$HOME/Aya"; do
   name="${pair%%:*}" dir="${pair#*:}"
   [ -d "$dir" ] || continue
