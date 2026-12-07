@@ -97,7 +97,7 @@ Each slice ends usable and measured. "Model calls" counts calls to 9router.
   - an LLM importer for new CVs, checked so every bullet must be found verbatim in the source CV;
   - a fixture set of 10 real postings across roles, judged for fabrication (target 0) and relevance.
 
-### S2 — Browser companion MVP (next)
+### S2 — Browser companion MVP (done 2026-12-07)
 - **Extension** (`apps/browser-extension/`, TypeScript, MV3, side panel):
   - **Perception, form mode.** Visible interactive elements with resolved labels (label/for,
     aria-labelledby, placeholder, nearby text, fieldset legend), type, required, options and
@@ -122,6 +122,15 @@ Each slice ends usable and measured. "Model calls" counts calls to 9router.
   - on the fixtures, ≥ 98% precision on standard fields and 0 overwrites of user input;
   - the correct tailored CV uploaded;
   - 0 model calls.
+
+- Result (2026-12-07): `apps/browser-extension/` (MV3, side panel, content script injected on demand)
+  and `backend/app/browser/` + `/browser/*` (pairing token + Host check, profile values by key, CV bytes,
+  audit). Fixtures: precision 45/45, recall 45/45, 0 overwrites, 0 model calls; e2e with the unpacked
+  extension passes. The fixtures were written with the code, so the honest check is the live read-only
+  scan of 4 public forms (Greenhouse, Lever, 2× Ashby): 24/24 matched fields correct after two fixes
+  (phone-country picker, hidden hint text in labels).
+- Open: react-select style comboboxes, forms in cross-origin iframes (Greenhouse embeds), an in-page
+  suggestion chip on focus, date fields, name parts (the profile does not guess name order).
 
 ### S3 — Job intake, answers, mapping cache
 - `career/jobs.py`:

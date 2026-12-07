@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Aya</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header><h1>Aya</h1><span class="sub">application helper</span></header>
+  <details id="pairing">
+    <summary>Connection</summary>
+    <label>Backend <input id="backend" type="url" autocomplete="off"></label>
+    <label>Pairing token <input id="token" type="password" autocomplete="off"></label>
+    <button id="save">Save and connect</button>
+  </details>
+  <div id="status" class="status">Connecting…</div>
+  <label class="cv">CV to upload <select id="cv"></select></label>
+  <div class="actions">
+    <button id="scan">Scan page</button>
+    <button id="fill-all" class="primary">Fill form</button>
+  </div>
+  <p class="note">Aya fills empty fields only and never submits. Review everything before you press Submit.</p>
+  <div id="summary" class="summary"></div>
+  <div id="fields"></div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

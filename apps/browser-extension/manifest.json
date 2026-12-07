@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Aya application helper",
+  "version": "0.1.0",
+  "description": "Fills job application forms from your Aya career profile. Never submits.",
+  "minimum_chrome_version": "116",
+  "action": { "default_title": "Aya" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["sidePanel", "storage", "scripting", "tabs"],
+  "host_permissions": ["<all_urls>"]
+}

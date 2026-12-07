@@ -50,13 +50,20 @@ class Link(BaseModel):
 class Contact(BaseModel):
     email: str = ""
     phone: str = ""
-    location: str = ""
+    location: str = ""                 # as printed on the CV (may hold several addresses)
+    city: str = ""                     # current city and country, for application forms
+    country: str = ""
     links: list[Link] = Field(default_factory=list)
 
 
 class Identity(BaseModel):
     name: str
     headline: str = ""
+    # Name parts for forms with separate fields. Left empty when unknown: the order of a name is
+    # not guessed (Vietnamese and Korean names put the family name first).
+    given_name: str = ""
+    family_name: str = ""
+    nationality: str = ""
 
 
 class Education(BaseModel):

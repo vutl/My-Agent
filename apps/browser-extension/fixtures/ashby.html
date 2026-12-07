@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Delta Labs – Research Engineer | Ashby</title></head>
+<body>
+<!-- Modelled on an Ashby application form: label elements beside inputs and React-style controlled inputs. -->
+<div id="root">
+  <div class="ashby-application-form-container">
+    <h2>Application</h2>
+    <div class="field-entry"><label class="label" for="_systemfield_name">Name</label><input id="_systemfield_name" name="_systemfield_name" class="controlled" data-expect="full_name"></div>
+    <div class="field-entry"><label class="label" for="_systemfield_email">Email</label><input id="_systemfield_email" type="email" class="controlled" data-expect="email"></div>
+    <div class="field-entry"><label class="label" for="phone_q">Phone Number</label><input id="phone_q" type="tel" class="controlled" data-expect="phone"></div>
+    <div class="field-entry"><label class="label" for="linkedin_q">LinkedIn</label><input id="linkedin_q" class="controlled" data-expect="linkedin"></div>
+    <div class="field-entry"><label class="label" for="loc_q">Where are you currently located?</label><input id="loc_q" class="controlled" data-expect="location"></div>
+    <div class="field-entry"><label class="label" for="country_q">Country of residence</label>
+      <select id="country_q" data-expect="country"><option value="">Select…</option><option value="US">United States</option><option value="KR">Korea, Republic of</option><option value="VN">Viet Nam</option></select></div>
+    <div class="field-entry"><label class="label" for="pronouns_q">Pronouns</label><input id="pronouns_q" class="controlled" data-expect=""></div>
+    <div class="field-entry"><label class="label" for="salary_q">What are your salary expectations?</label><input id="salary_q" class="controlled" data-expect=""></div>
+    <div class="field-entry"><label class="label" id="resume-l">Resume</label>
+      <div class="dropzone"><button type="button">Upload File</button><input id="_systemfield_resume" type="file" aria-labelledby="resume-l" style="display:none" data-expect="resume"></div></div>
+    <button type="button" id="submit">Submit Application</button>
+  </div>
+</div>
+<script>
+  // Controlled inputs, like React: the value lives in component state, updated only by input events,
+  // and the DOM is re-rendered from state on blur. A value set without an input event is lost.
+  const state = new Map();
+  for (const input of document.querySelectorAll("input.controlled")) {
+    state.set(input, "");
+    input.addEventListener("input", () => state.set(input, input.value));
+    input.addEventListener("blur", () => { input.value = state.get(input); });
+  }
+  window.__state = () => Object.fromEntries([...state].map(([el, v]) => [el.id, v]));
+</script>
+</body></html>

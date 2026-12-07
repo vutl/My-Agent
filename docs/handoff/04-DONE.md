@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-07 Career Agent S2: Chrome extension that fills application forms from the profile and uploads the tailored CV (no model calls, never submits).
 - 2026-12-07 Career Agent Phase 0 plan (docs/career/) and S1: career profile, Typst master CV, job-tailored CV (API + chat tool).
 - 2026-12-03 Web-found paper PDFs get their venue from OpenAlex (DOI in URL or exact title) before triage.
 - 2026-12-03 Live standard run 5e146990 checked; worker steps retry malformed JSON once; more publisher hosts count as peer-reviewed.

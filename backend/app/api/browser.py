@@ -1,0 +1,94 @@
+"""Browser companion bridge for the Aya extension. Every route needs the pairing token."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import re
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from app.browser import audit, pairing
+from app.browser.values import KEYS, values_for
+from app.career import service
+from app.core.config import Settings, get_settings
+
+router = APIRouter(prefix="/browser", tags=["browser"])
+
+
+def paired(request: Request, settings: Annotated[Settings, Depends(get_settings)]) -> Settings:
+    pairing.check(request, settings.data_dir)
+    return settings
+
+
+Paired = Annotated[Settings, Depends(paired)]
+
+
+class AuditBatch(BaseModel):
+    events: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
+def _profile(settings: Settings):
+    try:
+        return service.profile_or_error(settings)
+    except service.CareerError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/ping")
+def ping(settings: Paired):
+    profile = service.load_profile(settings.data_dir)
+    return dict(ok=True, profile=profile is not None, keys=list(KEYS))
+
+
+@router.get("/profile-values")
+def profile_values(settings: Paired, keys: Annotated[str, Query(max_length=2000)] = ""):
+    wanted = [key.strip() for key in keys.split(",") if key.strip()]
+    return dict(values=values_for(_profile(settings), wanted))
+
+
+@router.get("/documents")
+def documents(settings: Paired):
+    """CVs the extension may upload: the master CV, then tailored CVs (newest first)."""
+    items = []
+    master = service.master_pdf(settings)
+    if master.is_file():
+        items.append(dict(id="master", title="Master CV", company="", url="",
+                          sha256=hashlib.sha256(master.read_bytes()).hexdigest()))
+    for document in service.list_documents(settings):
+        items.append(dict(id=document["id"], title=document["title"], company=document["company"],
+                          url=document["url"], created_at=document["created_at"], sha256=document["pdf_sha256"]))
+    return dict(documents=items)
+
+
+def _upload_name(name: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_") or "Resume"
+    return f"{stem}_CV.pdf"
+
+
+@router.get("/document")
+def document(settings: Paired, id: Annotated[str, Query(max_length=300)]):
+    try:
+        path: Path = service.master_pdf(settings) if id == "master" else service.document_pdf(settings, id)
+        if not path.is_file():
+            raise service.CareerError("unknown document")
+    except service.CareerError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    data = path.read_bytes()
+    name = _upload_name(_profile(settings).identity.name)
+    return Response(content=data, media_type="application/pdf",
+                    headers={"X-Aya-Sha256": hashlib.sha256(data).hexdigest(), "X-Aya-Filename": name,
+                             "Access-Control-Expose-Headers": "X-Aya-Sha256, X-Aya-Filename"})
+
+
+@router.post("/audit")
+def add_audit(batch: AuditBatch, settings: Paired):
+    return dict(recorded=audit.record(settings.data_dir, batch.events))
+
+
+@router.get("/audit")
+def list_audit(settings: Paired, limit: Annotated[int, Query(ge=1, le=1000)] = 100):
+    return dict(events=audit.recent(settings.data_dir, limit))

@@ -36,10 +36,13 @@ def profile_summary(profile: Profile) -> dict[str, Any]:
                 questions=[q.text for q in profile.questions])
 
 
+def master_pdf(settings) -> Path:
+    return Path(settings.assistant_workspace).expanduser() / "career" / "master" / "resume.pdf"
+
+
 def render_master(settings) -> dict[str, Any]:
     profile = profile_or_error(settings)
-    out = Path(settings.assistant_workspace).expanduser() / "career" / "master"
-    rendered = render(profile, CVPlan(), out)
+    rendered = render(profile, CVPlan(), master_pdf(settings).parent)
     return dict(pdf=str(rendered.pdf), pages=rendered.pages, trimmed=rendered.trimmed)
 
 

@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Beta Robotics - Applied Scientist</title></head>
+<body>
+<!-- Modelled on a Lever hosted application form. -->
+<form id="application-form" class="application-form">
+  <h4>Submit your application</h4>
+  <ul>
+    <li class="application-question resume"><label><div class="application-label">Resume/CV <span class="required">✱</span></div>
+      <div class="application-field"><a class="visible-resume-upload">ATTACH RESUME/CV</a><input type="file" name="resume" id="resume-upload-input" style="opacity:0;position:absolute;width:1px;height:1px" data-expect="resume"></div></label></li>
+    <li class="application-question"><label><div class="application-label">Full name <span class="required">✱</span></div>
+      <div class="application-field"><input type="text" name="name" data-expect="full_name"></div></label></li>
+    <li class="application-question"><label><div class="application-label">Email <span class="required">✱</span></div>
+      <div class="application-field"><input type="email" name="email" data-expect="email"></div></label></li>
+    <li class="application-question"><label><div class="application-label">Phone</div>
+      <div class="application-field"><input type="text" name="phone" data-expect="phone"></div></label></li>
+    <li class="application-question"><label><div class="application-label">Current location</div>
+      <div class="application-field"><input type="text" name="location" data-expect="location"><div class="dropdown-no-results" style="display:none">No location found. Try entering a different location</div></div></label></li>
+    <li class="application-question"><label><div class="application-label">Current company</div>
+      <div class="application-field"><input type="text" name="org" data-expect="current_company"></div></label></li>
+  </ul>
+  <h4>Links</h4>
+  <ul>
+    <li class="application-question"><label><div class="application-label">LinkedIn URL</div><div class="application-field"><input type="text" name="urls[LinkedIn]" data-expect="linkedin"></div></label></li>
+    <li class="application-question"><label><div class="application-label">Twitter URL</div><div class="application-field"><input type="text" name="urls[Twitter]" data-expect=""></div></label></li>
+    <li class="application-question"><label><div class="application-label">GitHub URL</div><div class="application-field"><input type="text" name="urls[GitHub]" data-expect="github"></div></label></li>
+    <li class="application-question"><label><div class="application-label">Portfolio URL</div><div class="application-field"><input type="text" name="urls[Portfolio]" data-expect="website"></div></label></li>
+  </ul>
+  <h4>Are you authorized to work lawfully in the United States?</h4>
+  <ul class="application-question" role="radiogroup">
+    <li><label><input type="radio" name="cards[auth][field0]" value="Yes" data-expect=""> Yes</label></li>
+    <li><label><input type="radio" name="cards[auth][field0]" value="No"> No</label></li>
+  </ul>
+  <h4>Additional information</h4>
+  <textarea name="comments" placeholder="Add a cover letter or anything else you want to share." data-expect=""></textarea>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>

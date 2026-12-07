@@ -9,11 +9,11 @@ and checked against the code. Status: **done** (in main), **S2…S6** (planned s
 | ID | Requirement | Status |
 |---|---|---|
 | NFR-01 | No model call for deterministic work (scan, fill known fields, upload, wait, dedupe, hard filters). | all slices |
-| NFR-02 | No raw HTML or full screenshots as default model input; compact semantic state, diffs. | S2 |
+| NFR-02 | No raw HTML or full screenshots as default model input; compact semantic state, diffs. | done (scan + diffs) |
 | NFR-03 | Batch reasoning: unresolved fields of one form step go to the model in one call. | S3 |
 | NFR-05 | Reuse confirmed field mappings (cache) so repeated forms need no model call. | S3 |
 | NFR-08 | Profile, CVs and application history stay local (`data/career/`, `~/Aya/career/`); backed up encrypted. | done |
-| NFR-09 | Audit trail for every side effect (fill, upload, submit, message). | S2/S6 |
+| NFR-09 | Audit trail for every side effect (fill, upload, submit, message). | done for fill/upload; submit S6 |
 | NFR-10 | Human in the loop: review-and-submit first; policy-based autonomy later. | S6 / later |
 | NFR-11 | No dependence on one ATS, site or model provider. | all |
 | NFR-13 | Browser primitives usable from Aya and from MCP clients (Claude Code, Codex). | S2 (MCP later) |
@@ -46,23 +46,23 @@ and checked against the code. Status: **done** (in main), **S2…S6** (planned s
 | CV-12 | Diff against the master. | done (summary/reworded/dropped list) |
 | CV-13 | Cover letter. | S3 |
 | CV-14 | Screening answers from facts. | S3 |
-| CV-15 | Upload the right CV to the right form. | S2 (by application id + sha256) |
+| CV-15 | Upload the right CV to the right form. | done (tailored CV for the page's company preselected; audit keeps id + sha256) |
 | CV-16 | Keep the exact CV sent to each company. | done (per-job directory with meta) |
 
 ## Browser companion and autofill (EXT)
 
 | ID | Requirement | Status |
 |---|---|---|
-| EXT-01..03 | Chrome extension on the user's own browser; detects forms; scans fields, labels, options, constraints. | S2 |
-| EXT-04..06 | Suggest on focus/click (not hover inference); fill one field; fill the whole form. | S2 |
-| EXT-07 | Side panel: job, CV, questions, application. | S2 (minimal) / S4 |
-| EXT-08 | Map fields to profile keys. | S2 (rules), S3 (cache + model batch) |
-| EXT-09/10 | Text, textarea, email, phone, radio, checkbox, select, date, file; custom dropdowns, autocomplete. | S2 (native), S3 (custom controls per ATS) |
-| EXT-11/12 | Multi-step forms (Workday), fields that appear later. | S6 / S2 (diffs) |
-| EXT-13..15 | Verify fills, read validation errors, never overwrite user input, highlight what is left. | S2 |
+| EXT-01..03 | Chrome extension on the user's own browser; detects forms; scans fields, labels, options, constraints. | done |
+| EXT-04..06 | Suggest on focus/click (not hover inference); fill one field; fill the whole form. | done from the side panel (in-page focus chip: S3) |
+| EXT-07 | Side panel: job, CV, questions, application. | minimal done (fields, CV choice) / S4 |
+| EXT-08 | Map fields to profile keys. | rules done (EN/VI/KO); S3 (cache + model batch) |
+| EXT-09/10 | Text, textarea, email, phone, radio, checkbox, select, date, file; custom dropdowns, autocomplete. | native done (date: no profile key yet); S3 (custom controls per ATS) |
+| EXT-11/12 | Multi-step forms (Workday), fields that appear later. | S6 / diffs done |
+| EXT-13..15 | Verify fills, read validation errors, never overwrite user input, highlight what is left. | done |
 | EXT-16 | Learn mappings. | S3 |
-| EXT-17 | No model call on hover, click or typing. | S2 |
-| EXT-18 | Primitives usable without the career domain. | S2 |
+| EXT-17 | No model call on hover, click or typing. | done (no model call at all in S2) |
+| EXT-18 | Primitives usable without the career domain. | done (`src/form/` has no career code) |
 
 ## Jobs (JOB) and applications (APP, HR)
 

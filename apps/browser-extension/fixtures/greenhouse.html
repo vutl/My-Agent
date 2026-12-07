@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Apply: Machine Learning Engineer at Gamma AI</title>
+<style>.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)} .field{margin:8px 0}</style></head>
+<body>
+<!-- Modelled on a Greenhouse job board application form (fields, labels and structure; no real data). -->
+<h1>Machine Learning Engineer</h1>
+<form id="application-form">
+  <h2>Apply for this job</h2>
+  <div class="field"><label for="first_name">First Name<span>*</span></label><input id="first_name" name="job_application[first_name]" type="text" aria-required="true" autocomplete="given-name" data-expect="first_name"></div>
+  <div class="field"><label for="last_name">Last Name<span>*</span></label><input id="last_name" name="job_application[last_name]" type="text" aria-required="true" autocomplete="family-name" data-expect="last_name"></div>
+  <div class="field"><label for="preferred_name">Preferred First Name</label><input id="preferred_name" name="job_application[preferred_name]" type="text" data-expect=""></div>
+  <div class="field"><label for="email">Email<span>*</span></label><input id="email" name="job_application[email]" type="text" aria-required="true" data-expect="email"></div>
+  <fieldset class="field phone-input"><legend>Phone</legend>
+    <label for="country">Country</label><input id="country" role="combobox" type="text" data-expect="">
+    <label for="phone">Phone</label><input id="phone" name="job_application[phone]" type="tel" data-expect="phone"></fieldset>
+  <div class="field"><label for="candidate-location">Location (City)</label><input id="candidate-location" name="job_application[location]" role="combobox" type="text" data-expect="city"></div>
+  <div class="field" id="resume_field"><div id="resume-label">Resume/CV<span>*</span></div>
+    <button type="button" aria-describedby="resume-label">Attach</button>
+    <input id="resume" type="file" class="visually-hidden" accept=".pdf,.doc,.docx,.txt,.rtf" aria-labelledby="resume-label" data-expect="resume"></div>
+  <div class="field"><div id="cover-label">Cover Letter</div>
+    <input id="cover_letter" type="file" class="visually-hidden" accept=".pdf,.doc,.docx" aria-labelledby="cover-label" data-expect="cover_letter"></div>
+  <div class="field"><label for="q_linkedin">LinkedIn Profile</label><input id="q_linkedin" name="job_application[answers_attributes][0][text_value]" type="text" data-expect="linkedin"></div>
+  <div class="field"><label for="q_website">Website</label><input id="q_website" name="job_application[answers_attributes][1][text_value]" type="text" data-expect="website"></div>
+  <div class="field"><label for="q_sponsor">Will you now or in the future require sponsorship for employment visa status?<span>*</span></label>
+    <select id="q_sponsor" name="job_application[answers_attributes][2][boolean_value]" data-expect=""><option value="">Select...</option><option value="1">Yes</option><option value="0">No</option></select></div>
+  <div class="field"><label for="q_hear">How did you hear about this job?</label><input id="q_hear" type="text" name="job_application[answers_attributes][3][text_value]" data-expect=""></div>
+  <h3>Education</h3>
+  <div class="field"><label for="school">School</label><select id="school" name="job_application[educations][][school_name_id]" data-expect="school"><option value="">Select a School</option><option value="11">Chung-Ang University</option><option value="12">Example University</option></select></div>
+  <div class="field"><label for="degree">Degree</label><select id="degree" name="job_application[educations][][degree_id]" data-expect="degree"><option value="">Select a Degree</option><option value="1">Bachelor's Degree</option><option value="2">Master's Degree</option></select></div>
+  <div class="field"><label for="discipline">Discipline</label><select id="discipline" data-expect=""><option value="">Select a Discipline</option><option>Computer Science</option></select></div>
+  <div class="field"><label for="edu_start">Start date year</label><input id="edu_start" type="number" data-expect=""></div>
+  <h3>Voluntary Self-Identification</h3>
+  <div class="field"><label for="gender">Gender</label><select id="gender" data-expect=""><option value="">Please select</option><option>Male</option><option>Female</option><option>Decline To Self Identify</option></select></div>
+  <div class="field"><label for="veteran">Veteran Status</label><select id="veteran" data-expect=""><option value="">Please select</option><option>I am not a protected veteran</option></select></div>
+  <div class="field"><input id="consent" type="checkbox" name="consent" data-expect=""><label for="consent">I agree to the processing of my data.</label></div>
+  <button type="submit" id="submit">Submit Application</button>
+</form>
+<script>document.getElementById("application-form").addEventListener("submit", (e) => { e.preventDefault(); window.__submitted = true; });</script>
+</body></html>

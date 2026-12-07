@@ -1,0 +1,105 @@
+// End to end: the unpacked extension in Chromium, its side panel (opened as a tab) driving a fixture page
+// against a mock Aya backend. Checks pairing, fill, CV upload, audit, and that nothing but /browser/* is called.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { chromium } from "playwright-core";
+import { chromiumPath, PDF, ROOT, startServer, TOKEN } from "./helpers.mjs";
+
+let context, srv, profileDir, extensionId;
+
+before(async () => {
+  srv = await startServer();
+  profileDir = mkdtempSync(join(tmpdir(), "aya-ext-"));
+  const dist = join(ROOT, "dist");
+  context = await chromium.launchPersistentContext(profileDir, {
+    executablePath: chromiumPath(), headless: true,
+    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
+  });
+  let [worker] = context.serviceWorkers();
+  worker ??= await context.waitForEvent("serviceworker");
+  extensionId = new URL(worker.url()).host;
+});
+after(async () => {
+  await context?.close();
+  srv?.server.close();
+  rmSync(profileDir, { recursive: true, force: true });
+});
+
+async function panelFor(page) {
+  const panel = await context.newPage();
+  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  const tabId = await panel.evaluate(async (url) => (await chrome.tabs.query({ url })).at(0)?.id, page.url().split("?")[0] + "*");
+  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html?tab=${tabId}`);
+  return panel;
+}
+
+test("unpaired panel asks for the token and reads nothing", async () => {
+  const page = await context.newPage();
+  await page.goto(`${srv.base}/fixtures/greenhouse.html`);
+  const panel = await panelFor(page);
+  await panel.waitForFunction(() => document.getElementById("status").textContent.includes("pairing token"));
+  await panel.fill("#backend", srv.base);
+  await panel.fill("#token", "wrong-token");
+  await panel.click("#save");
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Cannot reach Aya"));
+  assert.ok(srv.requests.filter((p) => p === "/browser/profile-values").length === 0);
+  await panel.close();
+  await page.close();
+});
+
+test("paired panel fills a Greenhouse-style form, uploads the matching tailored CV and audits it", async () => {
+  const page = await context.newPage();
+  await page.goto(`${srv.base}/fixtures/greenhouse.html`);
+  await page.fill("#phone", "user typed this");
+  const panel = await panelFor(page);
+  await panel.fill("#backend", srv.base);
+  await panel.fill("#token", TOKEN);
+  await panel.click("#save");
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+  await panel.click("#scan");
+  await panel.waitForFunction(() => document.querySelectorAll("#fields .field").length > 0);
+  // The page title names Gamma AI, so its tailored CV is preselected over the master CV.
+  assert.equal(await panel.inputValue("#cv"), "gamma-ai--ml-engineer/20261207-120000");
+  await panel.click("#fill-all");
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Filled"));
+  const status = await panel.textContent("#status");
+
+  assert.equal(await page.inputValue("#first_name"), "Alex");
+  assert.equal(await page.inputValue("#email"), "alex@example.com");
+  assert.equal(await page.inputValue("#phone"), "user typed this");
+  assert.match(status, /Phone \(user_value\)/);
+  const file = await page.$eval("#resume", (input) => ({ name: input.files[0]?.name, size: input.files[0]?.size }));
+  assert.deepEqual(file, { name: "Alex_Example_CV.pdf", size: PDF.length });
+  assert.equal(await page.evaluate(() => window.__submitted ?? false), false);
+
+  const upload = srv.audit.find((event) => event.action === "upload");
+  assert.equal(upload.outcome, "filled");
+  assert.equal(upload.sha256, createHash("sha256").update(PDF).digest("hex"));
+  assert.equal(upload.document, "gamma-ai--ml-engineer/20261207-120000");
+  assert.ok(srv.audit.some((event) => event.key === "phone" && event.reason === "user_value"));
+  assert.ok(!JSON.stringify(srv.audit).includes("alex@example.com"), "audit must not copy values");
+
+  const highlighted = await page.$eval("#gender", (el) => el.style.outline);
+  assert.match(highlighted, /solid/);
+  const backendPaths = new Set(srv.requests.filter((p) => !p.startsWith("/fixtures/") && !["/frame", "/favicon.ico"].includes(p)));
+  assert.deepEqual([...backendPaths].filter((p) => !p.startsWith("/browser/")), []);   // no model endpoint, ever
+  await panel.close();
+  await page.close();
+});
+
+test("page scripts cannot reach the content script or read the token", async () => {
+  const page = await context.newPage();
+  await page.goto(`${srv.base}/fixtures/lever.html`);
+  const panel = await panelFor(page);
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+  await panel.click("#scan");
+  await panel.waitForFunction(() => document.querySelectorAll("#fields .field").length > 0);
+  const seen = await page.evaluate(() => ({ api: typeof window.__ayaForm, html: document.documentElement.outerHTML.includes("test-token") }));
+  assert.deepEqual(seen, { api: "undefined", html: false });
+  await panel.close();
+  await page.close();
+});

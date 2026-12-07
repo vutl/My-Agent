@@ -1,5 +1,16 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-07 — Career Agent S2: browser companion
+
+- Chrome extension `apps/browser-extension/` (load `dist/` unpacked; `npm test`) + bridge
+  `backend/app/browser/`, `/browser/*` (pairing token from `python -m app.browser.pairing`, local Host only).
+  Scans visible fields, maps them to profile keys without a model (EN/VI/KO), fills empty fields only,
+  uploads the tailored CV, audits to `data/browser/audit.jsonl`, never submits.
+- Live read-only scan of 4 public ATS forms: 24/24 matched fields correct. Real backend + extension on a
+  fixture: 7/7 filled, master CV uploaded.
+- Git history of My-Agent and Agent-Harness rewritten (author `vutl` noreply, no Claude co-author lines)
+  and force-pushed; backups in `~/Documents/repo-backups-20261207/`. Old commit hashes in docs no longer resolve.
+
 ## 2026-12-07 — Career Agent: Phase 0 plan and S1 (profile + CV tailoring)
 
 - Plan and requirements, checked against the code: `docs/career/PLAN.md`, `docs/career/REQUIREMENTS.md`
