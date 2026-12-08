@@ -18,10 +18,10 @@ timeout = 2400
 
 [worktree]
 # Runtime inputs the tests read; symlinked into worktrees, never staged.
-link = ["backend/.env", "data", "apps/desktop/node_modules"]
+link = ["backend/.env", "data", "apps/desktop/node_modules", "apps/browser-extension/node_modules"]
 
 [safety]
-protect_extra = ["data", "pdf", "backend/.env", "apps/desktop/node_modules", ".harness"]
+protect_extra = ["data", "pdf", "backend/.env", "apps/desktop/node_modules", "apps/browser-extension/node_modules", ".harness"]
 
 [git]
 base = "main"
