@@ -1,5 +1,10 @@
 /** Calls to the local Aya backend, from extension pages only (the token never reaches a web page). */
 
+import type { Desired } from "./form/sections";
+import type { PageContext, Question } from "./form/questions";
+export interface Answer { ref: string; answer: string[]; kind: "fact" | "saved" | "guess" | "none"; reason: string; }
+const wireQuestion = (q: Question) => ({ ref: q.ref, question: q.question, section: q.section, options: q.options, multi: q.multi });
+
 export interface Settings {
   backend: string;
   token: string;
@@ -55,8 +60,18 @@ export class Bridge {
     return (await (await this.call(`/browser/profile-values?keys=${query}`)).json()).values;
   }
 
-  async entries(): Promise<Record<string, Record<string, string>[]>> {
+  async entries(): Promise<Partial<Desired>> {
     return (await this.call("/browser/profile-entries")).json();
+  }
+
+  async answers(context: PageContext, questions: Question[]): Promise<Answer[]> {
+    return (await (await this.call("/browser/answers", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...context, questions: questions.map(wireQuestion) }) })).json()).answers;
+  }
+
+  async saveAnswer(context: PageContext, question: Question, answer: string[]): Promise<{ saved: boolean; applicable: boolean }> {
+    return (await this.call("/browser/answers/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...context, question: wireQuestion(question), answer }) })).json();
   }
 
   async documents(): Promise<DocumentInfo[]> {

@@ -9,11 +9,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 ALLOWED = ("action", "url", "ref", "key", "label", "outcome", "reason", "document", "sha256", "count")
-ACTIONS = {"fill", "select", "check", "upload", "scan", "fill_form", "add_entry", "fill_entry", "update_entry", "remove_entry"}
+ACTIONS = {"answer", "fill", "select", "check", "upload", "scan", "fill_form", "add_entry", "fill_entry", "update_entry", "remove_entry"}
 
 
 def audit_path(data_dir: Path) -> Path:
@@ -27,6 +28,14 @@ def record(data_dir: Path, events: list[dict[str, Any]]) -> int:
     lines = []
     for event in events:
         if event.get("action") not in ACTIONS:
+            continue
+        if event.get("action") == "answer":
+            # No question text, URL queries, choices or model prose in answer audit.
+            ref = str(event.get("ref", ""))
+            clean = {"action": "answer", "ref": ref if re.fullmatch(r"q[0-9]{1,9}", ref) else ""}
+            clean["outcome"] = event.get("outcome") if event.get("outcome") in {"filled", "skipped", "failed"} else "failed"
+            clean["reason"] = event.get("reason") if event.get("reason") in {"verified", "user_value", "stale", "cancelled", "readback_mismatch", "no_matching_option", "popup_open", "none"} else "none"
+            lines.append(json.dumps(dict(at=now, **clean)))
             continue
         clean = {key: str(event[key])[:500] for key in ALLOWED if event.get(key) not in (None, "")}
         lines.append(json.dumps(dict(at=now, **clean), ensure_ascii=False))

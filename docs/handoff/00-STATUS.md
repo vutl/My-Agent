@@ -1168,3 +1168,8 @@ Open:
 
 ---
 Older entries (before 2026-10-13): `docs/archive/handoff-history/00-STATUS-before-2026-10-13.md`.
+
+
+### 2026-12-08 — S3b screening answers worktree
+- Implemented context-scoped confirmations, conservative authorization/self-ID rules, bounded 9router survey answers, enriched languages/projects, and per-control/endpoint ownership preserving later edits. Panel has question overrides, verified apply-before-save, cancellation and document/run checks; no submissions.
+- Validation: requested backend suites plus new answer tests **86 passed, 1 skipped** (real offline datasets unavailable); typecheck/build and 3 ownership tests pass. Full extension suite **3 passed, 30 failed at setup**: localhost fixture listener denied with EPERM. Escalation requests for browser tests and dependency downloads were rejected. Browser acceptance and real-data geography integration remain unverified. Graphify rebuilt from the initially missing graph; no production data writes or commits.

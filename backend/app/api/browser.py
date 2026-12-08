@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 from app.browser import audit, pairing
 from app.browser.entries import entries
 from app.browser.values import KEYS, values_for
-from app.career import service
+from app.career import service, answer_store
+from app.career.answers import AnswerRequest, SaveRequest, answer_questions, context
 from app.core.config import Settings, get_settings
 
 router = APIRouter(prefix="/browser", tags=["browser"])
@@ -99,3 +100,19 @@ def add_audit(batch: AuditBatch, settings: Paired):
 @router.get("/audit")
 def list_audit(settings: Paired, limit: Annotated[int, Query(ge=1, le=1000)] = 100):
     return dict(events=audit.recent(settings.data_dir, limit))
+
+
+@router.post("/answers")
+async def answers(batch: AnswerRequest, settings: Paired):
+    return await answer_questions(settings, _profile(settings), batch)
+
+
+@router.post("/answers/save")
+def save_answer(batch: SaveRequest, settings: Paired):
+    question = batch.question
+    try:
+        record = answer_store.save(settings.data_dir, question.question, question.options, question.multi,
+                                   context(batch, question, _profile(settings)), batch.answer)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return dict(saved=True, applicable=bool(record["scope_value"]))

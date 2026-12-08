@@ -19,8 +19,8 @@ const DESIRED = {
     { id: "job-b", company: "Beta Corp", title: "AI Engineer", start: "2025-09", end: "2026-06", description: "- Shipped a voice assistant" },
   ],
   internship: [{ id: "job-c", company: "Gamma AI", title: "AI Engineer Internship", start: "2025-01", end: "2025-05", description: "- Built a chatbot" }],
-  project: [{ id: "proj-x", name: "Aya", description: "- Local-first assistant" }],
-  language: [{ id: "lang-english", language: "English" }, { id: "lang-french", language: "French" }],
+  project: [{ id: "proj-x", name: "Aya", title: "Developer", start: "2024-08", end: "2025-05", url: "https://example.org/aya", description: "- Local-first assistant" }],
+  language: [{ id: "lang-english", language: "English", proficiency_candidates: ["Professional working", "B2"] }, { id: "lang-french", language: "French", proficiency_candidates: ["Limited working", "B1"] }],
 };
 // The same profile once the user has recorded an expected graduation for the ongoing degree.
 const WITH_EXPECTED = { ...DESIRED, education: [{ ...DESIRED.education[0], expected_end: "2028-08" }, DESIRED.education[1]] };
@@ -59,7 +59,8 @@ test("plan: adds what is missing, asks before changing the site's prefilled valu
   assert.deepEqual(hust.changes.map((c) => c.field).sort(), ["end", "school", "start"]);
   assert.equal(by["internship:job-c"].action, "add");
   assert.equal(plan.items.filter((item) => item.action === "extra").map((item) => item.label).sort().join("|"), "ABCD|Old Lab");
-  assert.equal(by["language:lang-english"].action, "ok");
+  assert.equal(by["language:lang-english"].action, "update");
+  assert.deepEqual(by["language:lang-english"].changes, [{ field: "proficiency", from: "Elementary", to: "Professional working" }]);
   assert.equal(by["language:lang-french"].action, "add");
 });
 
@@ -88,7 +89,7 @@ test("apply (auto items only): adds and fills entries with text, combobox search
   assert.equal(interns.length, 3);                                                          // extras kept
   assert.deepEqual(interns[2].text, ["Gamma AI", "AI Engineer Internship", "- Built a chatbot"]);
   assert.deepEqual((await entries("language")).map((l) => l.combos[0]), ["English", "French"]);
-  assert.deepEqual((await entries("project"))[0].text, ["Aya", "- Local-first assistant"]);
+  assert.deepEqual((await entries("project"))[0].text, ["Aya", "Developer", "https://example.org/aya", "- Local-first assistant"]);
   const prefilled = await page.inputValue("#name");
   assert.equal(prefilled, "Prefilled Name");                                                // flat fields are S2's job
 });
@@ -119,9 +120,9 @@ test("the resume upload under a class-titled 'Resume' block resolves to the CV, 
 test("confirmed items: overwrite the parsed education entry and remove one extra entry", async () => {
   const plan = await call({ type: "plan-sections", desired: DESIRED });
   const extra = plan.items.find((item) => item.action === "extra" && item.label === "ABCD");
-  const ids = ["education:edu-hust", extra.id];
+  const ids = ["education:edu-hust", "language:lang-english", extra.id];
   const { results } = await call({ type: "apply-sections", desired: DESIRED, ids, confirmed: ids });
-  assert.deepEqual(results.map((r) => r.outcome), ["done", "done"], JSON.stringify(results));
+  assert.deepEqual(results.map((r) => r.outcome), ["done", "done", "done"], JSON.stringify(results));
   const education = await entries("education");
   assert.deepEqual(education[0].combos, ["Hanoi University of Science and Technology", "Bachelor's degree"]);
   assert.deepEqual(education[0].dates, ["2022-10", "2026-03"]);
@@ -137,4 +138,86 @@ test("an extra entry is never removed without confirmation, and a second run add
   const again = await call({ type: "plan-sections", desired: DESIRED });
   const pending = again.items.filter((item) => !["ok", "extra"].includes(item.action));
   assert.deepEqual(pending, [], JSON.stringify(pending, null, 1));
+});
+
+test("edits to Aya-created proficiency, project dates and URL survive subsequent fills", async () => {
+  await page.evaluate(() => {
+    const french = document.querySelectorAll('[data-kind="language"] .resumeEditForm-item')[1];
+    french.querySelectorAll(".atsx-select-selection-selected-value")[1].textContent = "Full professional";
+    const project = document.querySelector('[data-kind="project"] .resumeEditForm-item');
+    const url = project.querySelector("#projectUrl"); url.value = "https://example.org/user"; url.dispatchEvent(new Event("input", { bubbles: true }));
+    project.querySelectorAll(".atsx-date-picker-period-month-label-value")[1].textContent = "2026-07";
+  });
+  const plan = await call({ type: "plan-sections", desired: DESIRED });
+  for (const id of ["project:proj-x", "language:lang-french"]) assert.equal(plan.items.find((i) => i.id === id).action, "update");
+  await call({ type: "apply-sections", desired: DESIRED, ids: ["project:proj-x", "language:lang-french"], confirmed: [] });
+  assert.equal((await entries("project"))[0].text[2], "https://example.org/user");
+  assert.equal((await entries("project"))[0].dates[1], "2026-07");
+  assert.equal((await entries("language"))[1].combos[1], "Full professional");
+});
+
+test("confirmation is bound to the displayed from/to and DOM controls", async () => {
+  await call({ type: "plan-sections", desired: DESIRED });
+  await page.evaluate(() => {
+    const project = document.querySelector('[data-kind="project"] .resumeEditForm-item');
+    const url = project.querySelector("#projectUrl"); url.value = "https://example.org/newer"; url.dispatchEvent(new Event("input", { bubbles: true }));
+    const proficiency = document.querySelectorAll('[data-kind="language"] .resumeEditForm-item')[1].querySelectorAll("[role=combobox]")[1];
+    proficiency.replaceWith(proficiency.cloneNode(true));
+  });
+  await call({ type: "apply-sections", desired: DESIRED, ids: ["project:proj-x", "language:lang-french"], confirmed: ["project:proj-x", "language:lang-french"] });
+  assert.equal((await entries("project"))[0].text[2], "https://example.org/newer");
+  assert.equal((await entries("language"))[1].combos[1], "Full professional");
+});
+
+test("mixed ownership: Aya may update its title while a user's URL stays untouched", async () => {
+  const changed = { ...DESIRED, project: [{ ...DESIRED.project[0], title: "Maintainer" }] };
+  await call({ type: "plan-sections", desired: changed });
+  await call({ type: "apply-sections", desired: changed, ids: ["project:proj-x"], confirmed: [] });
+  const project = (await entries("project"))[0];
+  assert.equal(project.text[1], "Maintainer");
+  assert.equal(project.text[2], "https://example.org/newer");
+});
+
+test("an edit during an asynchronous combo wait invalidates its tick", async () => {
+  const desired = { language: [{ id: "new-language", language: "Korean", proficiency_candidates: ["Professional working"] }] };
+  await page.evaluate(() => {
+    const entry = window.__addEntry("language");
+    const combos = entry.querySelectorAll("[role=combobox]");
+    combos[0].querySelector(".atsx-select-selection-selected-value").textContent = "Korean";
+    combos[1].querySelector(".atsx-select-selection-selected-value").textContent = "Elementary";
+    document.addEventListener("click", (e) => {
+      if (e.target.closest("[role=combobox]") !== combos[1]) return;
+      const popup = document.querySelector(".atsx-select-dropdown");
+      if (!popup) return;
+      popup.remove();
+      setTimeout(() => {
+        combos[1].querySelector(".atsx-select-selection-selected-value").textContent = "Full professional";
+        document.body.append(popup);
+      }, 100);
+    });
+  });
+  await call({ type: "plan-sections", desired });
+  await call({ type: "apply-sections", desired, ids: ["language:new-language"], confirmed: ["language:new-language"] });
+  const list = await entries("language");
+  assert.equal(list.at(-1).combos[1], "Full professional");
+});
+
+test("date guard rechecks between endpoints and preserves a user's edit after the start write", async () => {
+  const desired = { work: [{ id: "late-dates", company: "Delta", title: "Engineer", start: "2024-02", end: "2025-06" }] };
+  await page.evaluate(() => {
+    const entry = window.__addEntry("career");
+    const input = entry.querySelector("input"); input.value = "Delta"; input.dispatchEvent(new Event("input", { bubbles: true }));
+    const labels = entry.querySelectorAll(".atsx-date-picker-period-month-label-value");
+    const observer = new MutationObserver(() => {
+      if (labels[0].textContent === "2024-02") {
+        observer.disconnect();
+        labels[1].textContent = "2026-09";
+      }
+    });
+    observer.observe(labels[0], { childList: true, subtree: true, characterData: true });
+  });
+  await call({ type: "plan-sections", desired });
+  const result = await call({ type: "apply-sections", desired, ids: ["work:late-dates"], confirmed: [] });
+  assert.notEqual(result.results[0].outcome, "done");
+  assert.deepEqual((await entries("career")).at(-1).dates, ["2024-02", "2026-09"]);
 });

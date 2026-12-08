@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { chromium } from "playwright-core";
+import { chromiumPath, ROOT, startServer } from "./helpers.mjs";
+
+let browser, srv, page;
+before(async () => {
+  srv = await startServer();
+  browser = await chromium.launch({ executablePath: chromiumPath(), headless: true });
+});
+after(async () => { await browser?.close(); srv?.server.close(); });
+beforeEach(async () => {
+  await page?.close();
+  page = await browser.newPage();
+  await page.goto(`${srv.base}/fixtures/tiktok.html`);
+  await page.addScriptTag({ path: join(ROOT, "dist/content.js") });
+});
+const call = (m) => page.evaluate((message) => window.__ayaForm.handle(message), m);
+async function find(text) {
+  const scan = await call({ type: "scan-questions" });
+  const q = scan.find((q) => q.question.includes(text));
+  assert.ok(q, JSON.stringify(scan));
+  return call({ type: "read-options", ref: q.ref });
+}
+const popups = () => page.locator(".ud-select-dropdown, .atsx-select-dropdown, [role=listbox]").count();
+
+test("ud discovery excludes repeatable sections; reading options selects nothing and closes all menus", async () => {
+  const questions = await call({ type: "scan-questions" });
+  assert.equal(questions.length, 9);
+  assert.ok(questions.every((q) => !/Language|School|Proficiency/.test(q.question)));
+  for (const q of questions) {
+    const read = await call({ type: "read-options", ref: q.ref });
+    assert.ok(read.options.length >= 2);
+    assert.deepEqual(read.current, []);
+    assert.equal(await popups(), 0);
+  }
+  assert.equal(await page.evaluate(() => window.__submitCount), 0);
+});
+
+test("exact single and persistent multi choices read back the complete set; user changes survive", async () => {
+  const context = await call({ type: "job-context" });
+  const q = await find("right to work");
+  assert.deepEqual(await call({ type: "choose", question: q, answer: ["Yes"], context }), { ok: true, reason: "verified" });
+  assert.equal(await popups(), 0);
+  let multi = await find("areas interest");
+  assert.equal(multi.multi, true);
+  assert.deepEqual(await call({ type: "choose", question: multi, answer: ["Engineering", "Research"], context }), { ok: true, reason: "verified" });
+  assert.equal(await popups(), 0);
+  multi = await find("areas interest");
+  assert.deepEqual(multi.current.sort(), ["Engineering", "Research"]);
+  assert.equal((await call({ type: "choose", question: multi, answer: ["Design"], context })).ok, true);
+  await page.click("#ud-survey .ud-select-selector");
+  await page.getByText("Research", { exact: true }).last().click();
+  await page.keyboard.press("Escape");
+  const edited = await find("areas interest");
+  assert.equal((await call({ type: "choose", question: edited, answer: ["Engineering"], context })).reason, "user_value");
+  assert.equal((await call({ type: "choose", question: edited, answer: ["Engineering"], context, confirmed: true })).ok, true);
+  assert.equal(await page.evaluate(() => window.__submitCount), 0);
+});
+
+test("native select/radio, ARIA, atsx and ant discovery retains complete question labels", async () => {
+  const long = "Please describe which career area you prefer for this application and why it interests you. ".repeat(4);
+  await page.evaluate((long) => {
+    const div = document.createElement("div");
+    div.innerHTML = `<label for="native-q">${long}</label><select id="native-q"><option value="">Choose</option><option>Alpha</option><option>Beta</option></select>
+      <fieldset><legend>Have you been referred for this role?</legend><label><input type="radio" name="referral-q" value="y">Yes</label><label><input type="radio" name="referral-q" value="n">No</label></fieldset>
+      <div class="atsx-form-item"><label>Which work area interests you?</label><div role="combobox" tabindex="0" style="height:25px;border:1px solid">Choose</div></div>
+      <div class="ant-form-item"><label>Which office do you prefer?</label><div class="ant-select" style="height:25px;border:1px solid"><div class="ant-select-selector"><input role="combobox"></div></div></div>`;
+    document.body.append(div);
+  }, long);
+  const scan = await call({ type: "scan-questions" });
+  const native = scan.find((q) => q.question === long.trim());
+  assert.ok(native && native.question.length > 200);
+  assert.deepEqual(native.options, ["Alpha", "Beta"]);
+  const radio = scan.find((q) => q.question.includes("been referred"));
+  assert.deepEqual(radio.options, ["Yes", "No"]);
+  assert.equal(scan.filter((q) => q.question.includes("office do you prefer")).length, 1);
+  assert.equal(scan.filter((q) => q.question.includes("work area interests")).length, 1);
+  const context = await call({ type: "job-context" });
+  assert.equal((await call({ type: "choose", question: native, answer: ["Beta"], context })).ok, true);
+  assert.equal((await call({ type: "choose", question: radio, answer: ["Yes"], context })).ok, true);
+  assert.equal(await page.isChecked("input[name=referral-q][value=y]"), true);
+});
+
+test("unavailable options, replaced DOM, changed labels/context and stale user snapshots cannot mutate", async () => {
+  const context = await call({ type: "job-context" });
+  let q = await find("right to work");
+  assert.equal((await call({ type: "choose", question: q, answer: ["YES"], context })).ok, false);
+  await page.evaluate(() => { document.getElementById("question-authorization").textContent = "Changed question"; });
+  assert.equal((await call({ type: "choose", question: q, answer: ["Yes"], context })).reason, "stale");
+  q = await find("Changed question");
+  await page.evaluate(() => { const el = document.getElementById("ud-authorization"); el.replaceWith(el.cloneNode(true)); });
+  assert.equal((await call({ type: "choose", question: q, answer: ["Yes"], context })).reason, "stale");
+  q = await find("sponsorship");
+  await page.click("#ud-sponsorship .ud-select-selector");
+  await page.locator(".ud-select-item-option").filter({ hasText: /^Yes$/ }).click();
+  assert.equal((await call({ type: "choose", question: q, answer: ["No"], context, confirmed: true })).reason, "stale");
+  const fresh = await find("sponsorship");
+  assert.equal((await call({ type: "choose", question: fresh, answer: ["No"], context: { ...context, url: context.url + "#changed" }, confirmed: true })).reason, "stale");
+});
+
+test("cancel during popup wait closes menus and prevents a delayed choice", async () => {
+  const context = await call({ type: "job-context" });
+  const q = await find("right to work");
+  await page.evaluate(() => {
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#ud-authorization .ud-select-selector")) return;
+      setTimeout(() => window.__ayaForm.handle({ type: "cancel" }), 0);
+      document.querySelectorAll(".ud-select-item-option").forEach((o) => o.remove());
+    });
+  });
+  const result = await call({ type: "choose", question: q, answer: ["Yes"], context });
+  assert.equal(result.ok, false);
+  assert.equal(await popups(), 0);
+  assert.equal(await page.locator("#ud-authorization .ud-select-selection-item").count(), 0);
+});
+
+test("job context same-origin fetch uses credentials, removes contacts and control values", async () => {
+  await page.route("**/fixture-job", (route) => route.fulfill({ json: { data: { id: "job-a", title: "Engineer", company: "Example", city: "Seoul", country: "South Korea" } } }));
+  await page.evaluate(() => {
+    const note = document.createElement("p"); note.textContent = "Contact alex@example.com or +82 10 1234 5678"; document.body.append(note);
+    document.querySelector("#name").value = "Private Applicant";
+  });
+  const result = await call({ type: "job-context", endpoint: "/fixture-job" });
+  assert.equal(result.job.posting_id, "job-a");
+  assert.ok(!JSON.stringify(result).includes("alex@example.com") && !JSON.stringify(result).includes("Private Applicant"));
+  await assert.rejects(call({ type: "job-context", endpoint: "https://other.example/job" }), /same origin/);
+});
+
+test("a widget trigger implemented as a default submit button cannot submit the application", async () => {
+  await page.evaluate(() => {
+    const field = document.createElement("div"); field.className = "ud-form-item";
+    field.innerHTML = '<label id="button-label">Which shift do you prefer?</label><button role="combobox" aria-labelledby="button-label">Choose shift</button>';
+    document.getElementById("form").append(field);
+  });
+  const scan = await call({ type: "scan-questions" });
+  const question = scan.find((q) => q.question === "Which shift do you prefer?");
+  assert.ok(question);
+  await call({ type: "read-options", ref: question.ref });
+  assert.equal(await page.evaluate(() => window.__submitCount), 0);
+});

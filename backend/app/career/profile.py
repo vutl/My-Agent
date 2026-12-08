@@ -86,6 +86,10 @@ class Project(BaseModel):
     id: str
     name: str
     summary: str = ""
+    role: str = ""
+    start: str = ""
+    end: str = ""
+    url: str = ""
     bullets: list[Fact] = Field(default_factory=list)
     status: Status = "from_cv"
 
@@ -126,6 +130,21 @@ class Question(BaseModel):
     options: list[str] = Field(default_factory=list)
 
 
+class Language(BaseModel):
+    name: str
+    level: Literal["", "A1", "A2", "B1", "B2", "C1", "C2", "native"] = ""
+    evidence: str = ""
+    source: str = ""
+    status: Status = "from_cv"
+
+
+class SelfId(BaseModel):
+    gender: str = ""
+    ethnicity: str = ""
+    disability: str = ""
+    veteran: str = ""
+
+
 class Profile(BaseModel):
     version: int = 1
     identity: Identity
@@ -137,6 +156,9 @@ class Profile(BaseModel):
     projects: list[Project] = Field(default_factory=list)
     certifications: list[Fact] = Field(default_factory=list)
     skills: list[SkillGroup] = Field(default_factory=list)
+    languages: list[Language] = Field(default_factory=list)
+    self_id: SelfId = Field(default_factory=SelfId)
+    study_mode: str = ""
     work_authorization: list[Fact] = Field(default_factory=list)
     preferences: dict[str, str] = Field(default_factory=dict)
     questions: list[Question] = Field(default_factory=list)

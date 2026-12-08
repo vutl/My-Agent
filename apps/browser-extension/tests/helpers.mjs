@@ -26,7 +26,7 @@ export const ENTRIES = {
       degree_level: "Bachelor's degree", field: "Computer Science", start: "2022-10", end: "2026-03" },
   ],
   work: [{ id: "job-a", company: "Acme Lab", title: "Team Leader", start: "2024-08", end: "present", description: "- Built models" }],
-  internship: [], project: [], language: [{ id: "lang-english", language: "English" }],
+  internship: [], project: [], language: [{ id: "lang-english", language: "English", proficiency_candidates: ["Professional working", "B2"] }],
 };
 
 export function chromiumPath() {
@@ -50,6 +50,7 @@ export function chromiumPath() {
 export async function startServer() {
   const requests = [];
   const audit = [];
+  const saved = new Map();
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     requests.push(url.pathname);
@@ -67,6 +68,26 @@ export async function startServer() {
     if (url.pathname === "/browser/profile-values") {
       const keys = (url.searchParams.get("keys") || "").split(",");
       return json(res, 200, { values: Object.fromEntries(keys.filter((k) => k in VALUES).map((k) => [k, VALUES[k]])) });
+    }
+    if (url.pathname === "/browser/answers" || url.pathname === "/browser/answers/save") {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        const data = JSON.parse(body);
+        if (url.pathname.endsWith("/save")) {
+          const scope = JSON.stringify([data.url, data.job.posting_id || data.job.title, data.question.question, data.question.options.slice().sort()]);
+          saved.set(scope, data.answer);
+          return json(res, 200, { saved: true, applicable: true });
+        }
+        const answers = data.questions.map((q) => {
+          const scope = JSON.stringify([data.url, data.job.posting_id || data.job.title, q.question, q.options.slice().sort()]);
+          if (saved.has(scope)) return { ref: q.ref, answer: saved.get(scope), kind: "saved", reason: "confirmed" };
+          const answer = /right to work/i.test(q.question) ? ["Yes"] : /sponsorship/i.test(q.question) ? ["No"] : /areas interest/i.test(q.question) ? ["Research", "Engineering"] : [];
+          return { ref: q.ref, answer, kind: answer.length ? /areas interest/i.test(q.question) ? "guess" : "fact" : "none", reason: answer.length ? "fixture" : "evidence_missing" };
+        });
+        json(res, 200, { answers });
+      });
+      return;
     }
     if (url.pathname === "/browser/profile-entries") return json(res, 200, ENTRIES);
     if (url.pathname === "/browser/documents") {
@@ -93,7 +114,10 @@ export async function startServer() {
     }
     json(res, 404, { detail: "unknown" });
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
+  });
   const port = server.address().port;
   return { server, port, base: `http://127.0.0.1:${port}`, requests, audit };
 }

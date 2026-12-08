@@ -171,3 +171,16 @@ def test_rewrites_lists_only_changed_wording():
         {"text": "Built a speech emotion model reaching 91.5% accuracy on an internal set.", "fact_ids": ["a-1"]},
         {"text": "Curated a 30-hour corpus.", "fact_ids": ["a-2"]}]}]})
     assert [item["id"] for item in rewrites(profile, plan)] == ["job-a#1"]
+
+
+def test_old_profile_roundtrip_keeps_private_fields_out_of_cv_content(tmp_path):
+    from app.career.render import resolve
+
+    profile = make_profile(self_id=dict(gender="private gender", ethnicity="private ethnicity"), study_mode="private study mode")
+    save_profile(tmp_path, profile)
+    assert load_profile(tmp_path) == profile
+    content = str(resolve(profile, CVPlan()))
+    assert "private gender" not in content and "private ethnicity" not in content and "private study mode" not in content
+    old = make_profile().model_dump(exclude={"languages", "self_id", "study_mode"})
+    restored = Profile.model_validate(old)
+    assert restored.version == 1 and restored.languages == [] and restored.study_mode == ""

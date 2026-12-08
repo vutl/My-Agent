@@ -167,6 +167,20 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
   when the old one is orphaned by an extension reload. 16 extension tests pass.
 
 ### S3b — Job intake, answers, mapping cache (was S3)
+
+- 2026-12-08: implemented the approved S3b screening-answer and enriched-entry plan in the worktree:
+  context-derived scoped confirmations (country/application/intrinsic self-identification), conservative
+  fact rules, one bounded approved-model survey batch, paired answer/save routes, private answer audit,
+  language derivation and project metadata. Per-control verified writes and field-bound confirmations
+  preserve user edits; partial date writes claim only changed endpoints. The panel runs
+  flat → sections → fresh questions/options → answers → guarded choices → audit, with verified overrides,
+  run/document/tab checks and cancellation. No submission is implemented.
+- Validation is recorded in the handoff append below. Browser acceptance remains **unverified** in this
+  sandbox (localhost fixture listener returns EPERM; escalation request rejected). Real offline dataset
+  integration requires the new pinned dependencies; dependency download escalation was rejected.
+- This implementation covers the approved file-by-file plan. The broader roadmap items below (job intake,
+  mapping cache and application state table) remain separate slices; they were outside that approved plan.
+
 - `career/jobs.py`:
   - URL → ATS detection → public API (D6) or JSON-LD fallback;
   - normalised `Job` with a dedup key: canonical URL, plus a hash of company, title and location;

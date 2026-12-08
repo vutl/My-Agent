@@ -26,7 +26,7 @@ before(async () => {
 after(async () => {
   await context?.close();
   srv?.server.close();
-  rmSync(profileDir, { recursive: true, force: true });
+  if (profileDir) rmSync(profileDir, { recursive: true, force: true });
 });
 
 async function panelFor(page) {
@@ -65,7 +65,7 @@ test("paired panel fills a Greenhouse-style form, uploads the matching tailored 
   // The page title names Gamma AI, so its tailored CV is preselected over the master CV.
   assert.equal(await panel.inputValue("#cv"), "gamma-ai--ml-engineer/20261207-120000");
   await panel.click("#fill-all");
-  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Filled"));
+  await panel.waitForFunction(() => document.getElementById("status").textContent.includes("Questions:"));
   const status = await panel.textContent("#status");
 
   assert.equal(await page.inputValue("#first_name"), "Alex");
@@ -113,7 +113,7 @@ test("TikTok-style form: Fill form adds and fills sections; a ticked replacement
   await panel.waitForFunction(() => document.querySelectorAll("#sections .field").length > 0);
   assert.match(await panel.textContent("#sections"), /Khoa Hanoi University/);
   await panel.click("#fill-all");
-  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Sections"), null, { timeout: 60000 });
+  await panel.waitForFunction(() => document.getElementById("status").textContent.includes("Questions:"), null, { timeout: 60000 });
   // Education has no "Present" and the profile has no expected graduation: the panel says what to do.
   assert.match(await panel.textContent("#status"), /Chung Ang University \(this form has no 'Present': pick the expected graduation date\)/);
   await panel.waitForFunction(() => !document.getElementById("apply-sections").disabled);            // not left busy
@@ -136,4 +136,67 @@ test("TikTok-style form: Fill form adds and fills sections; a ticked replacement
   assert.ok(!srv.audit.some((event) => event.action === "remove_entry"), "extras are never removed unticked");
   await panel.close();
   await page.close();
+});
+
+test("screening pass orders sections before questions, applies facts/guesses, and saves verified overrides", async () => {
+  const page = await context.newPage();
+  await page.goto(`${srv.base}/fixtures/tiktok.html`);
+  const panel = await panelFor(page);
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+  const start = srv.requests.length;
+  await panel.click("#fill-all");
+  await panel.waitForFunction(() => /Questions:/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
+  assert.match(await panel.textContent("#questions"), /Aya’s guess — check/);
+  assert.match(await panel.textContent("#questions"), /Applied and verified/);
+  assert.equal(await page.textContent("#ud-authorization .ud-select-selection-item"), "Yes");
+  assert.equal(await page.textContent("#ud-sponsorship .ud-select-selection-item"), "No");
+  assert.deepEqual((await page.locator("#ud-survey .ud-select-selection-item").allTextContents()).sort(), ["Engineering", "Research"]);
+  const paths = srv.requests.slice(start);
+  assert.ok(paths.indexOf("/browser/profile-entries") < paths.indexOf("/browser/answers"));
+  assert.ok(srv.audit.filter((e) => e.action === "answer").every((e) => Object.keys(e).every((k) => ["action", "ref", "outcome", "reason"].includes(k))));
+  const referral = panel.locator("#questions .question", { hasText: "How did you hear" });
+  await referral.locator("select").selectOption("Career website");
+  await referral.getByText("Apply and save", { exact: true }).click();
+  await panel.waitForFunction(() => /Saved for this context/.test(document.getElementById("status").textContent));
+  assert.equal(await page.textContent("#ud-referral .ud-select-selection-item"), "Career website");
+  assert.ok(srv.requests.includes("/browser/answers/save"));
+  await panel.click("#fill-all");
+  await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
+  assert.match(await referral.textContent(), /saved/);
+  await page.evaluate(() => {
+    const script = document.querySelector('script[type="application/ld+json"]');
+    const job = JSON.parse(script.textContent); job.identifier.value = "fixture-b"; script.textContent = JSON.stringify(job);
+  });
+  await panel.click("#fill-all");
+  await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
+  assert.match(await referral.textContent(), /none/);
+  assert.equal(await page.textContent("#ud-referral .ud-select-selection-item"), "Career website", "user confirmation does not authorize later overwrite");
+  assert.equal(await page.evaluate(() => window.__submitCount), 0);
+  await panel.close(); await page.close();
+});
+
+test("cancellation and navigation discard a delayed answers response", async () => {
+  for (const navigate of [false, true]) {
+    const page = await context.newPage();
+    await page.goto(`${srv.base}/fixtures/tiktok.html`);
+    const panel = await panelFor(page);
+    await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await panel.route("**/browser/answers", async (route) => {
+      const data = route.request().postDataJSON();
+      await held;
+      await route.fulfill({ json: { answers: data.questions.map((q) => ({ ref: q.ref, answer: ["Yes"], kind: "guess", reason: "fixture" })) } });
+    });
+    const arrived = panel.waitForRequest("**/browser/answers");
+    await panel.click("#fill-all"); await arrived;
+    if (navigate) await page.goto(`${srv.base}/fixtures/tiktok.html?job=other`);
+    else await panel.click("#cancel");
+    release();
+    await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
+    assert.equal(await page.locator("#ud-authorization .ud-select-selection-item").count(), 0);
+    assert.equal(await page.evaluate(() => window.__submitCount), 0);
+    await panel.close(); await page.close();
+  }
 });

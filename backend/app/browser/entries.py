@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from app.career.profile import Fact, Profile
+from app.career.languages import derived_languages
 
 MONTHS = {name: index for index, name in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
@@ -89,9 +90,9 @@ def entries(profile: Profile) -> dict[str, list[dict[str, Any]]]:
     projects = []
     for project in profile.projects:
         bullets = _usable(project.bullets)
-        if project.status != "suggested" and bullets:
+        if project.status != "suggested":
             projects.append(dict(id=project.id, name=re.split(r"\s+[—–-]\s+", project.name)[0].strip(),
-                                 description="\n".join(f"- {text}" for text in bullets)))
-    languages = [dict(id=f"lang-{name.lower()}", language=name)
-                 for group in profile.skills if group.group.lower().startswith("lang") for name in group.items]
+                                 description="\n".join(f"- {text}" for text in bullets), title=project.role,
+                                 start=month(project.start), end=month(project.end), url=project.url))
+    languages = derived_languages(profile)
     return dict(education=education, work=work, internship=internships, project=projects, language=languages)

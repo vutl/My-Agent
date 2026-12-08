@@ -7,9 +7,15 @@
 import { Actor } from "./form/act";
 import { Registry } from "./form/scan";
 import { apply, cancel, Desired, plan } from "./form/sections";
+import { jobContext, PageContext, Question, Questions } from "./form/questions";
 import type { FillAction } from "./form/types";
 
 type Message =
+  | { type: "scan-questions" }
+  | { type: "read-options"; ref: string }
+  | { type: "choose"; question: Question; answer: string[]; context: PageContext; confirmed?: boolean }
+  | { type: "job-context"; endpoint?: string }
+  | { type: "begin-run"; run: string }
   | { type: "scan" }
   | { type: "fill"; actions: FillAction[] }
   | { type: "upload"; ref: string; data: string; filename: string; mime: string }
@@ -25,6 +31,10 @@ const COLORS = { todo: "#e8a33d", done: "#3aa76d", error: "#d64545" };
 function install() {
   const registry = new Registry();
   const actor = new Actor(registry);
+  const questions = new Questions(registry);
+  const documentId = crypto.randomUUID();
+  let run = "";
+  let runUrl = location.href;
   const outlined = new Map<HTMLElement, string>();
   new MutationObserver(() => registry.stateVersion++).observe(document.documentElement, {
     childList: true, subtree: true, attributes: true, attributeFilter: ["aria-invalid", "hidden", "disabled"],
@@ -35,13 +45,27 @@ function install() {
     outlined.clear();
   }
 
-  async function handle(message: Message): Promise<unknown> {
+  async function handle(message: Message & { documentId?: string; run?: string }): Promise<unknown> {
+    if (message.documentId && message.documentId !== documentId) throw new Error("stale document");
+    if (message.run && message.type !== "begin-run" && (message.run !== run || runUrl !== location.href)) throw new Error("cancelled run");
     switch (message.type) {
+      case "begin-run":
+        run = message.run;
+        runUrl = location.href;
+        questions.begin();
+        return { ok: true };
+      case "scan-questions": return questions.scan();
+      case "read-options": return questions.readOptions(message.ref);
+      case "choose": return questions.choose(message.question, message.answer, message.context, message.confirmed);
+      case "job-context": return jobContext(message.endpoint);
       case "scan":
         return registry.scan();
       case "fill": {
         const results = [];
-        for (const action of message.actions) results.push(await actor.fill(action));
+        for (const action of message.actions) {
+          if (message.run && (message.run !== run || location.href !== runUrl)) break;
+          results.push(await actor.fill(action));
+        }
         return { results, stateVersion: registry.stateVersion };
       }
       case "upload": {
@@ -68,9 +92,11 @@ function install() {
         return { results: await apply(message.desired, message.ids, message.confirmed, report) };
       case "cancel":
         cancel();
+        questions.cancel();
+        run = "";
         return { ok: true };
       case "ping":
-        return { ok: true };
+        return { ok: true, documentId };
     }
   }
 

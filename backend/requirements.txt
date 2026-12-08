@@ -13,3 +13,7 @@ uvicorn[standard]>=0.30.0
 pytest>=8.0.0
 lightrag-hku==1.5.4
 agent-harness @ git+https://github.com/vutl/Agent-Harness@v0.4.0
+
+# Pinned offline country/demonym and GeoNames alternate-name datasets.
+countryinfo==0.1.2
+geonamescache==3.0.0

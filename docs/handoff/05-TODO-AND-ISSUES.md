@@ -412,3 +412,9 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
 - 2026-12-02 — Research reports still have no charts, diagrams or comparison tables: add an evidence-grounded visual step (every chart value tied to a card quote), drawn in the panel and in the Typst PDF. Mermaid blocks in make_document PDFs stay as code (no server-side renderer).
 - 2026-12-02 — Research visuals not yet seen in a full live run (only a synthesis re-run). Charts appear only when papers report like-for-like numbers. Diagram layout is a simple layered layout (no crossing minimisation).
 - 2026-12-02 — Docling sometimes fails silently inside research parsing (falls back to pypdf crops with weaker captions); no log line says why. Add a logged reason.
+
+
+### 2026-12-08 — S3b verification blockers
+- Rerun `cd apps/browser-extension && npm run typecheck && npm test` in an environment allowing localhost fixture servers/Chromium. This worktree reports 3 passing ownership tests and 30 setup failures (listen EPERM); browser-test escalation was rejected. Widget/override/navigation/zero-submission assertions are implemented but not exercised here.
+- Install pinned `countryinfo==0.1.2` and `geonamescache==3.0.0` in the test environment, then rerun test_browser_answers.py with the real offline-geography integration check. Download escalation was rejected; 86 backend tests pass using isolated tmp_path storage and fake dataset/model interfaces, 1 real-data test skips. Authorization remains none when datasets are absent.
+- S3b is implemented against the approved screening/enriched-entry plan; acceptance remains pending the above checks. Broader job intake/mapping-cache/application-state roadmap work is outside that plan.
