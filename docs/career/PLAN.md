@@ -189,6 +189,17 @@ Notifications use the existing channels.
 - Hard filters in code (location, seniority, visa), then explainable fit: must-have covered or
   missing, with the evidence.
 - Research on the company for shortlisted jobs, using the research engine at quick depth.
+- Taken from ApplyCrew (reviewed 2026-12-08; it reads LinkedIn/Duunitori alert emails with one LLM
+  call per email, keeps an Excel tracker):
+  - job-alert emails as a source: read-only Gmail OAuth, processed-message ids, link-preserving
+    email-to-text, canonical job ids (LinkedIn job id, else host+path), dedup before any fetch;
+  - a language-requirement check with the deciding sentence quoted (Yes / Nice to have / No /
+    Unknown), generalised to any language (Korean for Korea jobs, Vietnamese for Vietnam jobs) and
+    to the other hard filters (seniority, years, work authorization);
+  - user-edited tracker columns (status, notes) never overwritten by a later scan.
+  Not taken: an LLM call per email (source-specific parsers first, the model only for ambiguous
+  jobs), `requests` with a fake user agent as the JD fetcher (typed fetch outcomes instead: ok,
+  login wall, captcha, too short; short text is never a JD), Excel as the store (SQLite, Excel export).
 
 ### S6 — Review and submit
 - Multi-step forms (Workday).
@@ -200,10 +211,11 @@ Notifications use the existing channels.
 
 | # | Work | When | Where |
 |---|---|---|---|
-| H1 | Reliability fixes from §1, each with a regression test: <ul><li>validate verdicts against the schema; treat `{}`, missing `verdict` or `result.ok=False` as revise;</li><li>check executor `ok` and fail on a no-change round;</li><li>"no test command" is reported, not silently passed;</li><li>lease heartbeat for long handlers, and `finish` checks the owner;</li><li>idempotent push → PR;</li><li>remove or implement the documented sandbox and `task` tool.</li></ul> | now (independent of career) | Agent-Harness |
-| H2 | Concurrency tests: several claimers, lease expiry mid-handler, approval races. | with H1 | Agent-Harness |
+| H1 | **Done 2026-12-08** (run 20261208-220832, merged, 236 tests). Reliability fixes from §1, each with a regression test: <ul><li>validate verdicts against the schema; treat `{}`, missing `verdict` or `result.ok=False` as revise;</li><li>check executor `ok` and fail on a no-change round;</li><li>"no test command" is reported, not silently passed;</li><li>lease heartbeat for long handlers, and `finish` checks the owner;</li><li>idempotent push → PR;</li><li>remove or implement the documented sandbox and `task` tool.</li></ul> | now (independent of career) | Agent-Harness |
+| H2 | **Done with H1.** Concurrency tests: several claimers, lease expiry mid-handler, approval races. | with H1 | Agent-Harness |
 | H3 | Async-friendly API: an `AsyncWorker` that wraps the sync core in threads, without rewriting it. | when Aya's task worker moves to the harness (not before S5) | Agent-Harness |
 | H4 | Fan-out/fan-in with bounded concurrency and child budgets. This is the research runner's pattern made generic. | when S5 needs several job pipelines at once | Agent-Harness, then Aya |
+| H6 | Verification gate, from the 100x skill's method (reviewed 2026-12-08): for logic-heavy blocks (leases, approvals, the form reconciler) state the six properties (state, transitions, pre/postconditions, invariants, liveness), check them with a small model over the real functions, record them in a ledger that goes stale when the code changes. The 100x orchestrator itself is not adopted (it competes with `ah` and spends judge rounds); its `prove-it` skill is in `.agents/skills`. | after S3b | Agent-Harness |
 | H5 | Declarative workflows (trigger, tool, agent, browser, wait, approval, foreach). | after S6 shows repeated shapes | later |
 
 Aya keeps its domain logic: research cards and coverage, RAG and evidence validation, memory and
