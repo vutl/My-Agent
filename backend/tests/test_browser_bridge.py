@@ -32,6 +32,10 @@ def setup(tmp_path, **identity):
 
 def test_every_route_needs_the_token_and_a_local_host(tmp_path):
     settings, client, auth = setup(tmp_path)
+    for route in ("/browser/answers", "/browser/answers/save"):
+        assert client.post(route, json={}).status_code == 401
+        rebound = TestClient(client.app, base_url="http://evil.example:7777")
+        assert rebound.post(route, json={}, headers=auth).status_code == 403
     assert client.get("/browser/ping").status_code == 401
     assert client.get("/browser/ping", headers={"Authorization": "Bearer nope"}).status_code == 401
     assert client.get("/browser/profile-values?keys=email").status_code == 401
@@ -120,4 +124,5 @@ def test_profile_entries_normalise_dates_degrees_and_split_internships(tmp_path)
     assert (data["education"][1]["end"], data["education"][1]["expected_end"]) == ("present", "2028-08")
     assert [job["company"] for job in data["work"]] == ["Acme Lab"] and data["work"][0]["description"] == "- Built a model."
     assert data["internship"][0]["title"] == "AI Engineer Internship" and data["internship"][0]["end"] == "2023-05"
-    assert entries(profile)["language"] == [dict(id="lang-english", language="English")]
+    assert [(item["language"], item["level"]) for item in entries(profile)["language"]] == [("English", "B2"), ("French", "B1")]
+    assert entries(profile)["language"][0]["proficiency_candidates"][0] == "Professional working"

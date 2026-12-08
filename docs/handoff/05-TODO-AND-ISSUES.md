@@ -413,3 +413,16 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
 - 2026-12-02 — Research reports still have no charts, diagrams or comparison tables: add an evidence-grounded visual step (every chart value tied to a card quote), drawn in the panel and in the Typst PDF. Mermaid blocks in make_document PDFs stay as code (no server-side renderer).
 - 2026-12-02 — Research visuals not yet seen in a full live run (only a synthesis re-run). Charts appear only when papers report like-for-like numbers. Diagram layout is a simple layered layout (no crossing minimisation).
 - 2026-12-02 — Docling sometimes fails silently inside research parsing (falls back to pypdf crops with weaker captions); no log line says why. Add a logged reason.
+
+
+### 2026-12-08 — S3b verification blockers
+- 2026-12-09: rerun full `npm test` on a host permitting the localhost fixture server and Chromium.
+  Current result: 11 in-process tests pass, 34 browser tests fail at startup with `listen EPERM`;
+  automatic approval review rejected the unsandboxed command (`approval request failed`). Hidden Cancel
+  and incorrect UD selectors were reproduced with in-process regressions and corrected; browser
+  execution is still required before claiming the requested full extension gate passes.
+- Rerun `cd apps/browser-extension && npm run typecheck && npm test` in an environment allowing localhost fixture servers/Chromium. This worktree reports 3 passing ownership tests and 30 setup failures (listen EPERM); browser-test escalation was rejected. Widget/override/navigation/zero-submission assertions are implemented but not exercised here.
+- Install pinned `countryinfo==0.1.2` and `geonamescache==3.0.0` in the test environment, then rerun test_browser_answers.py with the real offline-geography integration check. Download escalation was rejected; 86 backend tests pass using isolated tmp_path storage and fake dataset/model interfaces, 1 real-data test skips. Authorization remains none when datasets are absent.
+- S3b is implemented against the approved screening/enriched-entry plan; acceptance remains pending the above checks. Broader job intake/mapping-cache/application-state roadmap work is outside that plan.
+
+- 2026-12-08 — S3b review: rerun full extension browser/panel suite where localhost/Chromium are permitted (7 passed, 33 fixture-startup failures here: listen EPERM; automatic approval review rejected npm test outside sandbox). Install existing pinned offline geography dependency in an authorized environment to run the 1 skipped integration test. No production services or data touched.

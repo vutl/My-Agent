@@ -3,8 +3,9 @@
  * Page text (labels, options) is untrusted: it is only ever written with textContent.
  */
 
-import { Bridge, DocumentInfo, loadSettings, saveSettings } from "./bridge";
+import { Answer, Bridge, DocumentInfo, loadSettings, saveSettings } from "./bridge";
 import type { ActionResult, Field, Scan } from "./form/types";
+import type { ChoiceResult, PageContext, Question } from "./form/questions";
 import type { Desired, ItemResult, Plan, PlanItem } from "./form/sections";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,13 +33,25 @@ async function targetTab(): Promise<number> {
   return tab.id;
 }
 
+interface Run { tabId: number; documentId: string; run: string; stopped: boolean; }
+let activeRun: Run | null = null;
+function checkRun(run = activeRun): void {
+  if (run?.stopped || (run && activeRun !== run)) throw new Error("Cancelled or navigated away; scan again.");
+}
 async function send<T>(message: unknown): Promise<T> {
-  const tabId = await targetTab();
+  const run = activeRun;
+  checkRun(run);
+  const tabId = run?.tabId ?? await targetTab();
   // Inject only when no live copy answers. A copy left from before the extension was reloaded is
   // orphaned (it no longer hears Aya), so the fresh copy must install even though the page has one.
   const alive = await chrome.tabs.sendMessage(tabId, { type: "ping" }).then((reply) => reply?.ok === true, () => false);
   if (!alive) await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
-  const reply = await chrome.tabs.sendMessage(tabId, message);
+  checkRun(run);
+  const ping = await chrome.tabs.sendMessage(tabId, { type: "ping" });
+  if (run && ping.documentId !== run.documentId) { run.stopped = true; checkRun(run); }
+  const reply = await chrome.tabs.sendMessage(tabId, { ...(message as object),
+    ...(run ? { documentId: run.documentId, run: run.run } : {}) });
+  checkRun(run);
   if (reply?.error) throw new Error(reply.error);
   return reply as T;
 }
@@ -132,6 +145,7 @@ function render() {
 }
 
 async function doScan(): Promise<Scan> {
+  confirmedIds.clear();
   scan = await send<Scan>({ type: "scan" });
   renderDocuments(`${scan.title} ${scan.url}`);
   const keys = [...new Set(scan.fields.map((field) => field.key).filter((key): key is string => !!key && !FILE_KEYS.has(key)))];
@@ -272,20 +286,106 @@ async function run(fields: Field[]) {
   await doScan();
 }
 
+interface QuestionRow { question: Question; answer: Answer; outcome: string; }
+async function runQuestions() {
+  if (!bridge) return;
+  const context = await send<PageContext>({ type: "job-context" });
+  const discovered = await send<Question[]>({ type: "scan-questions" });
+  const questions: Question[] = [];
+  for (const question of discovered) {
+    const fresh = await send<Question | null>({ type: "read-options", ref: question.ref });
+    if (fresh) questions.push(fresh);
+  }
+  const answers = questions.length ? await bridge.answers(context, questions) : [];
+  checkRun();
+  const rows: QuestionRow[] = [];
+  for (const question of questions) {
+    const answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: "evidence_missing" };
+    let result: ChoiceResult = { ok: false, reason: "none" };
+    if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length) {
+      result = await send<ChoiceResult>({ type: "choose", question, answer: answer.answer, context });
+    }
+    rows.push({ question, answer, outcome: result.ok ? "Applied and verified" : result.reason === "none" ? "You choose" : `Kept current value (${result.reason})` });
+    await bridge.audit([{ action: "answer", ref: question.ref, outcome: result.ok ? "filled" : "skipped", reason: result.reason }]);
+  }
+  renderQuestions(context, rows);
+  const prefix = $("status").textContent || "";
+  status(`${prefix} Questions: ${rows.filter((r) => r.outcome === "Applied and verified").length} of ${rows.length} applied. Review all choices.`);
+}
+function renderQuestions(context: PageContext, rows: QuestionRow[]) {
+  const container = $("questions");
+  container.replaceChildren();
+  if (!rows.length) return;
+  const heading = document.createElement("h2"); heading.textContent = "Questions"; container.append(heading);
+  for (const row of rows) {
+    const box = document.createElement("div"); box.className = "field question";
+    const label = document.createElement("div"); label.className = "label"; label.textContent = row.question.question;
+    const badge = document.createElement("div"); badge.className = `badge ${row.answer.kind}`;
+    badge.textContent = row.answer.kind === "guess" ? "Aya’s guess — check" : row.answer.kind;
+    const detail = document.createElement("div"); detail.className = "detail";
+    detail.textContent = `Current: ${(row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ") || "(empty)"} · Suggested: ${row.answer.answer.join(", ") || "No answer"} · ${row.answer.reason} · ${row.outcome}`;
+    const select = document.createElement("select"); select.multiple = row.question.multi;
+    if (!select.multiple) { const blank = document.createElement("option"); blank.value = ""; blank.textContent = "Choose an answer"; select.append(blank); }
+    for (const option of row.question.options) {
+      const node = document.createElement("option"); node.value = option; node.textContent = option;
+      node.selected = row.answer.answer.includes(option); select.append(node);
+    }
+    const button = document.createElement("button"); button.textContent = "Apply and save";
+    button.addEventListener("click", () => exclusive(async () => {
+      if (!bridge) return;
+      const answer = Array.from(select.selectedOptions).map((o) => o.value).filter(Boolean);
+      if (!answer.length) return status("Choose an answer first.");
+      const freshContext = await send<PageContext>({ type: "job-context" });
+      if (JSON.stringify(freshContext) !== JSON.stringify(context)) throw new Error("Application changed; Fill form again.");
+      const fresh = await send<Question | null>({ type: "read-options", ref: row.question.ref });
+      if (!fresh || fresh.question !== row.question.question || fresh.multi !== row.question.multi
+          || JSON.stringify(fresh.options.slice().sort()) !== JSON.stringify(row.question.options.slice().sort())) throw new Error("Question changed; Fill form again.");
+      // The current value displayed when the user clicked is the one this confirmation may replace.
+      const expectedCurrent = row.outcome === "Applied and verified" ? row.answer.answer : row.question.current;
+      if (JSON.stringify(fresh.current.slice().sort()) !== JSON.stringify(expectedCurrent.slice().sort())) throw new Error("Selection changed; Fill form again before replacing it.");
+      const result = await send<ChoiceResult>({ type: "choose", question: fresh, answer, context, confirmed: true });
+      await bridge.audit([{ action: "answer", ref: fresh.ref, outcome: result.ok ? "filled" : "failed", reason: result.reason }]);
+      if (!result.ok) return status(`Choice was not applied: ${result.reason}`, "error");
+      row.question = { ...fresh, current: answer };
+      row.answer = { ...row.answer, answer, kind: "saved", reason: "confirmed" };
+      row.outcome = "Applied and verified";
+      try {
+        const saved = await bridge.saveAnswer(context, fresh, answer);
+        checkRun();
+        detail.textContent = `Applied and verified · ${saved.applicable ? "Saved for this context" : "Saved; applicability unknown, confirmation required next time"}`;
+        badge.textContent = "saved";
+        status(detail.textContent, "ok");
+      } catch (error) { status(`Applied and verified, but saving failed: ${(error as Error).message}`, "error"); }
+    }));
+    box.append(label, badge, detail, select, button); container.append(box);
+  }
+}
+
 /** One page action at a time: two runs clicking the same widgets fight each other and both stall. */
 let busy = false;
 async function exclusive(task: () => Promise<unknown>): Promise<void> {
   if (busy) return status("Aya is still working on this page. Wait, or press Cancel.", "info");
   busy = true;
   document.body.classList.add("busy");
+  $("cancel").hidden = false;
   for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = true;
   try {
+    const tabId = await targetTab();
+    let ping = await chrome.tabs.sendMessage(tabId, { type: "ping" }).catch(() => null);
+    if (!ping?.documentId) {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+      ping = await chrome.tabs.sendMessage(tabId, { type: "ping" });
+    }
+    activeRun = { tabId, documentId: ping.documentId, run: crypto.randomUUID(), stopped: false };
+    await send({ type: "begin-run", run: activeRun.run });
     await task();
   } catch (error) {
     status(String((error as Error).message || error), "error");
   } finally {
+    activeRun = null;
     busy = false;
     document.body.classList.remove("busy");
+    $("cancel").hidden = true;
     for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = false;
     $("progress").hidden = true;
   }
@@ -300,8 +400,18 @@ $("fill-all").addEventListener("click", () => exclusive(async () => {
   const current = await doScan();
   await run(current.fields);
   await runSections();
+  await runQuestions();
 }));
 $("apply-sections").addEventListener("click", () => exclusive(runSections));
-$("cancel").addEventListener("click", () => send({ type: "cancel" }).catch(() => undefined));
+$("cancel").addEventListener("click", () => {
+  const run = activeRun;
+  if (!run) return;
+  run.stopped = true;
+  chrome.tabs.sendMessage(run.tabId, { type: "cancel", documentId: run.documentId }).catch(() => undefined);
+  status("Cancelled. Review the values already applied.");
+});
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (activeRun?.tabId === tabId && (change.status === "loading" || change.url)) activeRun.stopped = true;
+});
 
 connect();

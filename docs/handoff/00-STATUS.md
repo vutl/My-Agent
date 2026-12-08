@@ -1,5 +1,20 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-09 — S3b follow-up (browser acceptance pending)
+
+- Checked all seven round-1 findings. Completed UD trigger/dropdown/option selectors and the supplied
+  Formily structure/questions/options; language candidates now exactly follow the task, including
+  Beginner for A2. Authorization, job-detail parsing, self-ID invalidation, surveys and fallback scopes
+  retain their passing regressions.
+- Delayed-answer timeout: Cancel was inside the section progress container, hidden before the answer
+  request. Cancel now stays available for the entire panel action. In-process cancellation/navigation
+  checks reject delayed answers without choices, rendered results or answer audits.
+- Requested backend command: **15 passed**; answer suite: **92 passed, 1 skipped** (offline geography
+  dependency absent). Typecheck/build and **11 in-process extension tests pass**. `npm test`: **11 passed,
+  34 fixture-startup failures**, all localhost `listen EPERM`; automatic approval review rejected the
+  unsandboxed run (`approval request failed`). Browser acceptance remains unverified. Graphify updated;
+  changes uncommitted; nothing under `data/` read.
+
 ## 2026-12-07 — Career Agent S3a (started): form engine on TikTok Careers
 
 - Extension: repeatable sections (education, work, internship, project, language) reconciled with the
@@ -1168,3 +1183,10 @@ Open:
 
 ---
 Older entries (before 2026-10-13): `docs/archive/handoff-history/00-STATUS-before-2026-10-13.md`.
+
+
+### 2026-12-08 — S3b screening answers worktree
+- Implemented context-scoped confirmations, conservative authorization/self-ID rules, bounded 9router survey answers, enriched languages/projects, and per-control/endpoint ownership preserving later edits. Panel has question overrides, verified apply-before-save, cancellation and document/run checks; no submissions.
+- Validation: requested backend suites plus new answer tests **86 passed, 1 skipped** (real offline datasets unavailable); typecheck/build and 3 ownership tests pass. Full extension suite **3 passed, 30 failed at setup**: localhost fixture listener denied with EPERM. Escalation requests for browser tests and dependency downloads were rejected. Browser acceptance and real-data geography integration remain unverified. Graphify rebuilt from the initially missing graph; no production data writes or commits.
+
+- 2026-12-08 — S3b review fixes: affirmative country-bound authorization, Formily/UD widgets, URL-derived job/city context, self-ID fact invalidation, agreement surveys, corrected proficiency candidates and fallback application identity. Backend 107 passed/1 skipped; typecheck/build and 7 in-process extension tests pass. Browser tests remain blocked by localhost EPERM (33 startup failures); unsandboxed approval rejected. No submission/commit or production data writes.

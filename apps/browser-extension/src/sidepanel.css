@@ -29,3 +29,8 @@ h2 { font-size: 14px; margin: 14px 0 4px; }
 .track { height: 6px; background: #e5e5ea; border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
 .bar { height: 100%; width: 0; background: #2f6fde; transition: width .2s; }
 #apply-sections { margin: 8px 0; font-size: 12px; }
+
+.badge { display: inline-block; padding: 2px 6px; border-radius: 4px; background: #e8eef5; }
+.badge.guess { background: #fff0cc; }
+.question select { display: block; width: 100%; margin: 8px 0; }
+.busy .question button { pointer-events: none; opacity: .5; }

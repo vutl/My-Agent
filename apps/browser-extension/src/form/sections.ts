@@ -11,11 +11,13 @@
  * Values the user typed are never changed without that OK. Nothing here submits a form.
  */
 
+import { encode, remember, rememberDate, writable, writableDate } from "./ownership";
 import { norm } from "./resolve";
 import { chooseCombo, closePopups, comboText, fillMonthRange, fillText, monthRangeText, Outcome, press, sleep, waitFor } from "./widgets";
 
 export type SectionKind = "education" | "work" | "internship" | "project" | "language";
-export type Desired = Record<SectionKind, Record<string, string>[]>;
+export interface DesiredEntry { id: string; [key: string]: string | string[]; }
+export type Desired = Record<SectionKind, DesiredEntry[]>;
 
 type ControlKind = "text" | "combo" | "months";
 interface Control {
@@ -64,7 +66,8 @@ const KIND_BY_TITLE: [SectionKind, RegExp][] = [
 
 const FIELD_BY_LABEL: [string, RegExp][] = [
   ["company", /^(company|employer)( name)?$/],
-  ["title", /^(job )?title$|^position$|^role$/],
+  ["title", /^(job |project )?title$|^position$|^(project )?role$/],
+  ["url", /^(project )?(url|link|website)$/],
   ["dates", /start.*end|^period$|^duration$/],
   ["description", /^description$|^responsibilities$/],
   ["school", /^school( name)?$|^university$|^institution$/],
@@ -116,8 +119,8 @@ class AtsxSection {
     return values;
   }
 
-  async add(): Promise<Element | null> {
-    await closePopups();
+  async add(guard: () => boolean): Promise<Element | null> {
+    if (!(await closePopups()) || !guard()) return null;
     const before = this.entries().length;
     const buttons = Array.from(this.root.querySelectorAll(".addMore-add"));
     const button = buttons[buttons.length - 1];
@@ -129,8 +132,8 @@ class AtsxSection {
     return list[list.length - 1];
   }
 
-  async remove(entry: Element): Promise<boolean> {
-    await closePopups();
+  async remove(entry: Element, guard: () => boolean): Promise<boolean> {
+    if (!(await closePopups()) || !guard()) return false;
     const before = this.entries().length;
     const icon = entry.querySelector(".formOperate-remove");
     if (!icon) return false;
@@ -173,7 +176,8 @@ export function similar(a: string, b: string): boolean {
 }
 
 /** The value each control should get for a profile entry, plus the alternatives a picker may list. */
-function wantedFor(kind: SectionKind, desired: Record<string, string>): Record<string, { value: string; candidates?: string[]; search?: string }> {
+function wantedFor(kind: SectionKind, entry: DesiredEntry): Record<string, { value: string; candidates?: string[]; search?: string }> {
+  const desired = Object.fromEntries(Object.entries(entry).filter(([, value]) => typeof value === "string")) as Record<string, string>;
   switch (kind) {
     case "education":
       return {
@@ -189,9 +193,12 @@ function wantedFor(kind: SectionKind, desired: Record<string, string>): Record<s
         start: { value: desired.start }, end: { value: desired.end }, description: { value: desired.description },
       };
     case "project":
-      return { name: { value: desired.name }, description: { value: desired.description } };
+      return { name: { value: desired.name }, title: { value: desired.title }, start: { value: desired.start },
+        end: { value: desired.end }, url: { value: desired.url }, description: { value: desired.description } };
     case "language":
-      return { language: { value: desired.language, candidates: [desired.language] } };
+      return { language: { value: desired.language, candidates: [desired.language] },
+        proficiency: { value: (entry.proficiency_candidates as string[] | undefined)?.[0] || "",
+          candidates: entry.proficiency_candidates as string[] | undefined } };
   }
 }
 
@@ -211,14 +218,23 @@ function same(field: string, page: string, want: string): boolean {
   return ["school", "degree", "language"].includes(field) && a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a));
 }
 
-/** Entries Aya added or filled in this page: their remaining differences are Aya's to fix. */
-const ayaEntries = new WeakSet<Element>();
+/** Creation is structural bookkeeping; every write needs separate control authority. */
+const ayaEntries = new WeakSet<Element>(); // structural creation only, never overwrite authority
+interface Approval { element: Element; from: string; to: string; }
+let displayed = new Map<string, Approval[]>();
+function snapshot(control: Control): string | string[] {
+  return control.kind === "months" ? monthRangeText(control.element) : control.kind === "combo"
+    ? comboText(control.element) : (control.element as HTMLInputElement).value;
+}
+function equivalent(field: string, page: string, spec: { value: string; candidates?: string[] }): boolean {
+  return (spec.candidates?.length ? spec.candidates : [spec.value]).filter(Boolean).some((candidate) => same(field, page, candidate));
+}
 let cancelled = false;
 export function cancel(): void {
   cancelled = true;
 }
 
-function match(section: AtsxSection, desired: Record<string, string>[]) {
+function match(section: AtsxSection, desired: DesiredEntry[]) {
   const key = KEY_FIELD[section.kind];
   const entries = section.entries().map((element, index) => {
     const values = section.read(element);
@@ -245,7 +261,8 @@ function match(section: AtsxSection, desired: Record<string, string>[]) {
   return { entries, pairs, used };
 }
 
-export function plan(desired: Partial<Desired>): Plan {
+export function plan(desired: Partial<Desired>, capture = true): Plan {
+  const approvals = new Map<string, Approval[]>();
   const adapter = detectAdapter();
   const result: Plan = { adapter, sections: [], items: [] };
   if (!adapter) return result;
@@ -264,60 +281,78 @@ export function plan(desired: Partial<Desired>): Plan {
       const entry = entries[index];
       const wanted = wantedFor(section.kind, want);
       const changes = Object.entries(wanted)
-        .filter(([field, spec]) => !same(field, entry.values[field] || "", spec.value))
+        .filter(([field, spec]) => !!spec.value && !equivalent(field, entry.values[field] || "", spec))
         .map(([field, spec]) => ({ field, from: entry.values[field] || "", to: spec.value }));
-      const overwrites = changes.filter((change) => change.from);
-      const mine = entry.empty || ayaEntries.has(entry.element);
-      const action = !changes.length ? "ok" : overwrites.length && !mine ? "update" : "fill";
+      const controls = section.controls(entry.element);
+      const blocked = changes.some((change) => {
+        const control = controls.find((c) => c.name === change.field || (c.kind === "months" && ["start", "end"].includes(change.field)));
+        return change.from && (!control || (control.kind === "months"
+          ? !writableDate(control.element, change.field === "start" ? 0 : 1, change.from)
+          : !writable(control.element, snapshot(control))));
+      });
+      approvals.set(id, controls.map((control) => ({ element: control.element, from: encode(snapshot(control)),
+        to: JSON.stringify(wanted) })));
+      const action = !changes.length ? "ok" : blocked ? "update" : "fill";
       result.items.push({ id, section: section.kind, title: section.title, action, auto: action !== "update", label, changes });
     });
     entries.forEach((entry) => {
       if (used.has(entry.index) || entry.empty) return;
       const label = entry.values[KEY_FIELD[section.kind]] || Object.values(entry.values).find(Boolean) || `entry ${entry.index + 1}`;
+      approvals.set(`extra:${section.kind}:${entry.index}:${norm(label).slice(0, 40)}`, [{ element: entry.element, from: JSON.stringify(entry.values), to: "remove" }]);
       result.items.push({
         id: `extra:${section.kind}:${entry.index}:${norm(label).slice(0, 40)}`, section: section.kind, title: section.title,
         action: "extra", auto: false, label, changes: [],
       });
     });
   }
+  if (capture) displayed = approvals;
   return result;
 }
 
-async function fillEntry(section: AtsxSection, entry: Element, want: Record<string, string>, overwrite: boolean) {
+async function fillEntry(section: AtsxSection, entry: Element, want: DesiredEntry, approval: Approval[]) {
   const wanted = wantedFor(section.kind, want);
-  const current = section.read(entry);
+  const url = location.href;
   const fields: ItemResult["fields"] = [];
   for (const control of section.controls(entry)) {
     if (cancelled) break;
+    const live = () => snapshot(control);
+    const guard = () => !cancelled && location.href === url && entry.isConnected && section.controls(entry).some((c) => c.element === control.element)
+      && (control.kind === "months" ? (live() as string[]).every((value, index) => {
+        const field = index === 0 ? "start" : "end";
+        return same(field, value, wanted[field]?.value || "") || writableDate(control.element, index, value)
+          || approval.some((a) => a.element === control.element && a.to === JSON.stringify(wanted)
+            && (JSON.parse(a.from) as string[])[index] === value);
+      }) : (writable(control.element, live()) || approval.some((a) => a.element === control.element
+        && a.from === encode(live()) && a.to === JSON.stringify(wanted))));
     let outcome: Outcome;
     if (control.kind === "months") {
       const start = wanted.start?.value || "", end = wanted.end?.value || "";
       if (!start && !end) continue;
+      const current = section.read(entry);
       if (same("start", current.start || "", start) && same("end", current.end || "", end)) continue;
-      if ((current.start || current.end) && !overwrite) {
-        fields.push({ field: "dates", ok: false, reason: "page_value" });
-        continue;
-      }
-      outcome = await fillMonthRange(control.element, start, end, want.expected_end || "");
+      if (!guard()) { fields.push({ field: "dates", ok: false, reason: "page_value" }); continue; }
+      const before = live() as string[];
+      outcome = await fillMonthRange(control.element, start, end, String(want.expected_end || ""), guard, () => {
+        (live() as string[]).forEach((value, index) => {
+          if (value !== before[index]) rememberDate(control.element, index, value);
+        });
+      });
       fields.push({ field: "dates", ok: outcome.ok, reason: outcome.ok ? undefined : outcome.reason });
-      if (!outcome.ok) await closePopups();
-      continue;
+    } else {
+      const spec = wanted[control.name];
+      if (!spec?.value || equivalent(control.name, section.read(entry)[control.name] || "", spec)) continue;
+      if (!guard()) { fields.push({ field: control.name, ok: false, reason: "page_value" }); continue; }
+      outcome = control.kind === "combo"
+        ? await chooseCombo(control.element, spec.candidates || [spec.value], spec.search || "", guard)
+        : await fillText(control.element as HTMLInputElement, spec.value, guard);
+      if (outcome.ok && (cancelled || location.href !== url || !control.element.isConnected
+          || !section.controls(entry).some((c) => c.element === control.element))) outcome = { ok: false, reason: "stale" };
+      if (outcome.ok) remember(control.element, live());
+      fields.push({ field: control.name, ok: outcome.ok, reason: outcome.ok ? undefined : outcome.reason });
     }
-    const spec = wanted[control.name];
-    if (!spec?.value) continue;
-    if (same(control.name, current[control.name] || "", spec.value)) continue;
-    if (current[control.name] && !overwrite) {
-      fields.push({ field: control.name, ok: false, reason: "page_value" });
-      continue;
-    }
-    outcome = control.kind === "combo"
-      ? await chooseCombo(control.element, spec.candidates || [spec.value], spec.search || "")
-      : await fillText(control.element as HTMLInputElement, spec.value);
-    fields.push({ field: control.name, ok: outcome.ok, reason: outcome.ok ? undefined : outcome.reason });
-    if (!outcome.ok) await closePopups();
+    if (!(await closePopups())) { fields.push({ field: "popup", ok: false, reason: "popup_open" }); break; }
     await sleep(40);
   }
-  ayaEntries.add(entry);
   return fields;
 }
 
@@ -326,12 +361,14 @@ export async function apply(desired: Partial<Desired>, ids: string[], confirmed:
                             progress: (done: number, total: number, label: string) => void): Promise<ItemResult[]> {
   cancelled = false;
   const results: ItemResult[] = [];
-  const todo = plan(desired).items.filter((item) => ids.includes(item.id));
+  const url = location.href;
+  const approved = displayed;
+  const todo = plan(desired, false).items.filter((item) => ids.includes(item.id));
   const removals = todo.filter((item) => item.action === "extra");
   const fills = todo.filter((item) => item.action !== "extra");
   let done = 0;
   for (const item of fills) {
-    if (cancelled) {
+    if (cancelled || location.href !== url) {
       results.push({ id: item.id, outcome: "skipped", fields: [] });
       continue;
     }
@@ -341,29 +378,35 @@ export async function apply(desired: Partial<Desired>, ids: string[], confirmed:
     const d = wantList.findIndex((want, index) => `${item.section}:${want.id || index}` === item.id);
     const { entries, pairs } = match(section, wantList);
     let entry: Element | null = pairs.has(d) ? entries[pairs.get(d)!].element : null;
-    if (!entry) entry = await section.add();
+    if (!entry) entry = await section.add(() => !cancelled && location.href === url && section.root.isConnected);
+    if (cancelled || location.href !== url) {
+      results.push({ id: item.id, outcome: "skipped", fields: [] });
+      continue;
+    }
     if (!entry) {
       results.push({ id: item.id, outcome: "failed", fields: [{ field: "entry", ok: false, reason: "add_failed" }] });
       continue;
     }
     if (item.action === "add") ayaEntries.add(entry);
-    const overwrite = confirmed.includes(item.id) || ayaEntries.has(entry);
-    const fields = await fillEntry(section, entry, wantList[d], overwrite);
+    const fields = await fillEntry(section, entry, wantList[d], confirmed.includes(item.id) ? approved.get(item.id) || [] : []);
     const failed = fields.filter((field) => !field.ok).length;
     results.push({ id: item.id, outcome: !failed ? "done" : failed === fields.length ? "failed" : "partial", fields });
     done++;
   }
   // Removals last, highest index first, each one re-checked against a fresh plan.
   for (const item of removals.sort((a, b) => Number(b.id.split(":")[2]) - Number(a.id.split(":")[2]))) {
-    if (cancelled || !confirmed.includes(item.id)) {
+    if (cancelled || location.href !== url || !confirmed.includes(item.id)) {
       results.push({ id: item.id, outcome: "skipped", fields: [] });
       continue;
     }
     progress(done, todo.length, item.label);
-    const fresh = plan(desired).items.find((candidate) => candidate.id === item.id);
+    const fresh = plan(desired, false).items.find((candidate) => candidate.id === item.id);
     const section = atsxSections().find((candidate) => candidate.kind === item.section)!;
     const entry = fresh ? section.entries()[Number(item.id.split(":")[2])] : null;
-    const ok = !!entry && (await section.remove(entry));
+    const removal = approved.get(item.id)?.[0];
+    const guard = () => !cancelled && location.href === url && !!entry?.isConnected
+      && removal?.element === entry && removal.from === JSON.stringify(section.read(entry));
+    const ok = !!entry && guard() && (await section.remove(entry, guard));
     results.push({ id: item.id, outcome: ok ? "done" : "failed", fields: [{ field: "entry", ok, reason: ok ? undefined : "remove_failed" }] });
     done++;
   }

@@ -167,6 +167,39 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
   when the old one is orphaned by an extension reload. 16 extension tests pass.
 
 ### S3b — Job intake, answers, mapping cache (was S3)
+
+- Follow-up (2026-12-09): completed `.ud__select__selector`, `.ud__select__dropdown` and
+  `.ud__select__list__item` support, fixture controls/wording/options, and the exact proficiency lists
+  (A2 includes Beginner). Cancel now belongs to the whole panel action instead of section progress;
+  delayed-answer cancellation/navigation regressions run in-process. Requested backend gate 15 passed;
+  answer suite 92 passed/1 skipped; extension typecheck/build and 11 in-process checks pass. Full
+  `npm test` still has 34 fixture-startup EPERM failures; escalation rejected, browser gate unverified.
+
+- Review fixes (2026-12-08): affirmative country-bound authorization assertions replace substring
+  matching; general self-identification wording retains relevant-facts fingerprints; subjective job
+  information agreement surveys can reach the model. Fallback application identity accepts a distinct
+  job URL plus title/text without requiring a company. A1/A2 prioritize Elementary and proficiency
+  alternatives are complete. Formily/UD discovery, labels, readonly inputs and persistent multi-select
+  fixtures use the supplied class structure; resume URLs derive the credentialed job-detail endpoint
+  and city context. Numeric posting IDs bypass phone redaction. No submissions or commits.
+- Review validation: backend answer/bridge/career tests **107 passed, 1 skipped** (offline geography
+  dependency unavailable); extension typecheck/build pass and in-process tests **7 passed**. Full
+  extension suite **7 passed, 33 failed at fixture startup** (`listen EPERM` in this sandbox).
+  Automatic approval review rejected the unsandboxed test request (`approval request failed`). Browser
+  acceptance remains unverified. `graphify update .` and `git diff --check` pass.
+- 2026-12-08: implemented the approved S3b screening-answer and enriched-entry plan in the worktree:
+  context-derived scoped confirmations (country/application/intrinsic self-identification), conservative
+  fact rules, one bounded approved-model survey batch, paired answer/save routes, private answer audit,
+  language derivation and project metadata. Per-control verified writes and field-bound confirmations
+  preserve user edits; partial date writes claim only changed endpoints. The panel runs
+  flat → sections → fresh questions/options → answers → guarded choices → audit, with verified overrides,
+  run/document/tab checks and cancellation. No submission is implemented.
+- Validation is recorded in the handoff append below. Browser acceptance remains **unverified** in this
+  sandbox (localhost fixture listener returns EPERM; escalation request rejected). Real offline dataset
+  integration requires the new pinned dependencies; dependency download escalation was rejected.
+- This implementation covers the approved file-by-file plan. The broader roadmap items below (job intake,
+  mapping cache and application state table) remain separate slices; they were outside that approved plan.
+
 - `career/jobs.py`:
   - URL → ATS detection → public API (D6) or JSON-LD fallback;
   - normalised `Job` with a dedup key: canonical URL, plus a hash of company, title and location;

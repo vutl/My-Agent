@@ -1,4 +1,9 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-09 S3b follow-up: completed exact UD selectors/fixture and ordered language candidates;
+  moved Cancel outside section progress so delayed answer requests remain cancellable. New unit
+  regressions failed before the fixes and pass afterward. Backend 15 + 92 passed, 1 geography skip;
+  extension typecheck/build and 11 in-process tests pass. Full browser acceptance remains blocked by
+  localhost EPERM and rejected escalation. No commits or `data/` reads.
 - 2026-12-07 Career Agent S3a fixes from the first live TikTok run: pickers without Present (expected graduation, never guessed), stuck dropdowns, resume upload under a class-titled block, single-run panel, re-injection after extension reload.
 - 2026-12-07 Career Agent S3a (part 1): repeatable sections on TikTok Careers (add, fill, confirm-to-replace, confirm-to-remove), combobox and month-picker handlers.
 - 2026-12-07 Career Agent S2: Chrome extension that fills application forms from the profile and uploads the tailored CV (no model calls, never submits).
@@ -530,3 +535,11 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/04-DONE-before-
 - 2026-12-02 — Live standard run 65e3f1df; paper-figure selection by the visuals step; shared crops for duplicate captions; placeholder source titles; SVG icon set; drawing-request routing fix.
 - 2026-12-02 — Research report voice rewrite (synthesis v7: briefing voice, block styles, conclusions first, compact citations); ANSWER_STYLE for chat; MarkdownBlock stall fix.
 - 2026-12-02 — Research breadth (abstract batches, capped full reads), source quality tiers, evidence-strength tags, long-section trim fix.
+
+
+### 2026-12-08 — S3b implementation (acceptance pending)
+- Added private atomic scoped-answer storage with process locking; same-context lookup, facts/options/cardinality invalidation, inactive legacy/unknown applicability, paired answer/save routes and value-free answer audit. Approved answer model stays cx/gpt-6.1-sol on the OpenAI-compatible 9router client.
+- Added read-only certificate derivation, private profile defaults, metadata-only project entries; section writes now use per-control snapshots, field-bound confirmation and per-endpoint partial date ownership. Added ud/ARIA/atsx/ant/native question discovery, exact choices, dropdown finalizers, context/run guards and panel overrides. Updated fixtures and docs.
+- Backend: 86 passed, 1 skipped. Extension: typecheck/build pass; 3 ownership tests pass; 30 fixture/e2e tests fail in setup due sandbox listen EPERM. No claim of completed browser acceptance; no staging, commits, production services or production-data writes.
+
+- 2026-12-08 — S3b review mechanisms and regressions added for negative/uncertain authorization, exact UD class structure, job_post_detail/city_info, general self-ID phrasing, subjective agreement surveys, all language levels and fallback saved scopes. Backend 107 passed/1 skipped; extension typecheck/build and 7 in-process checks pass; Graphify updated. Browser fixture acceptance remains unverified.
