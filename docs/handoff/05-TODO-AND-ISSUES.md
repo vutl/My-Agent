@@ -415,6 +415,11 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/05-TODO-AND-ISS
 
 
 ### 2026-12-08 — S3b verification blockers
+- 2026-12-09: rerun full `npm test` on a host permitting the localhost fixture server and Chromium.
+  Current result: 11 in-process tests pass, 34 browser tests fail at startup with `listen EPERM`;
+  automatic approval review rejected the unsandboxed command (`approval request failed`). Hidden Cancel
+  and incorrect UD selectors were reproduced with in-process regressions and corrected; browser
+  execution is still required before claiming the requested full extension gate passes.
 - Rerun `cd apps/browser-extension && npm run typecheck && npm test` in an environment allowing localhost fixture servers/Chromium. This worktree reports 3 passing ownership tests and 30 setup failures (listen EPERM); browser-test escalation was rejected. Widget/override/navigation/zero-submission assertions are implemented but not exercised here.
 - Install pinned `countryinfo==0.1.2` and `geonamescache==3.0.0` in the test environment, then rerun test_browser_answers.py with the real offline-geography integration check. Download escalation was rejected; 86 backend tests pass using isolated tmp_path storage and fake dataset/model interfaces, 1 real-data test skips. Authorization remains none when datasets are absent.
 - S3b is implemented against the approved screening/enriched-entry plan; acceptance remains pending the above checks. Broader job intake/mapping-cache/application-state roadmap work is outside that plan.

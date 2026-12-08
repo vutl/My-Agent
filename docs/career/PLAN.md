@@ -168,6 +168,13 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
 
 ### S3b — Job intake, answers, mapping cache (was S3)
 
+- Follow-up (2026-12-09): completed `.ud__select__selector`, `.ud__select__dropdown` and
+  `.ud__select__list__item` support, fixture controls/wording/options, and the exact proficiency lists
+  (A2 includes Beginner). Cancel now belongs to the whole panel action instead of section progress;
+  delayed-answer cancellation/navigation regressions run in-process. Requested backend gate 15 passed;
+  answer suite 92 passed/1 skipped; extension typecheck/build and 11 in-process checks pass. Full
+  `npm test` still has 34 fixture-startup EPERM failures; escalation rejected, browser gate unverified.
+
 - Review fixes (2026-12-08): affirmative country-bound authorization assertions replace substring
   matching; general self-identification wording retains relevant-facts fingerprints; subjective job
   information agreement surveys can reach the model. Fallback application identity accepts a distinct

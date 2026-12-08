@@ -12,13 +12,13 @@ from app.career.profile import Language, Profile
 
 LEVELS = ["", "A1", "A2", "B1", "B2", "C1", "C2", "native"]
 CANDIDATES = {
-    "A1": ["Elementary", "Beginner", "Basic", "A1"],
-    "A2": ["Elementary", "Basic", "A2"],
-    "B1": ["Limited working", "Intermediate", "Conversational", "B1"],
-    "B2": ["Professional working", "Upper intermediate", "Good", "B2"],
-    "C1": ["Full professional", "Advanced", "Fluent", "C1"],
-    "C2": ["Full professional", "Proficient", "Fluent", "Near native", "C2"],
-    "native": ["Native or bilingual", "Native", "Bilingual", "Mother tongue"],
+    "A1": ["Elementary", "Beginner", "Basic"],
+    "A2": ["Elementary", "Beginner", "Basic"],
+    "B1": ["Limited working", "Intermediate", "Conversational"],
+    "B2": ["Professional working", "Upper intermediate", "Good"],
+    "C1": ["Full professional", "Advanced", "Fluent"],
+    "C2": ["Full professional", "Proficient", "Fluent", "Near native"],
+    "native": ["Native or bilingual", "Native", "Mother tongue"],
 }
 
 

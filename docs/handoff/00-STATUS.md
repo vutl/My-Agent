@@ -1,5 +1,20 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-09 — S3b follow-up (browser acceptance pending)
+
+- Checked all seven round-1 findings. Completed UD trigger/dropdown/option selectors and the supplied
+  Formily structure/questions/options; language candidates now exactly follow the task, including
+  Beginner for A2. Authorization, job-detail parsing, self-ID invalidation, surveys and fallback scopes
+  retain their passing regressions.
+- Delayed-answer timeout: Cancel was inside the section progress container, hidden before the answer
+  request. Cancel now stays available for the entire panel action. In-process cancellation/navigation
+  checks reject delayed answers without choices, rendered results or answer audits.
+- Requested backend command: **15 passed**; answer suite: **92 passed, 1 skipped** (offline geography
+  dependency absent). Typecheck/build and **11 in-process extension tests pass**. `npm test`: **11 passed,
+  34 fixture-startup failures**, all localhost `listen EPERM`; automatic approval review rejected the
+  unsandboxed run (`approval request failed`). Browser acceptance remains unverified. Graphify updated;
+  changes uncommitted; nothing under `data/` read.
+
 ## 2026-12-07 — Career Agent S3a (started): form engine on TikTok Careers
 
 - Extension: repeatable sections (education, work, internship, project, language) reconciled with the

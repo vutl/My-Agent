@@ -68,6 +68,7 @@ answer request. The Questions panel shows `fact`, `saved`, `none`, or **Aya’s 
 the actual application result. Review every choice. **Apply and save** applies an explicit override,
 verifies the whole selection, then persists it. A persistence failure is reported separately.
 No handler submits the form; submit suppression is scoped to Aya's widget clicks.
+Cancel stays available throughout the panel action, including while Aya is waiting for answers.
 
 - Per-control last verified writes protect later user edits, including proficiency, project roles,
   dates and URLs. A replacement tick is bound to the displayed control and values. Replaced DOM
@@ -114,7 +115,10 @@ Both A1 and A2 try **Elementary** first; Limited working starts at B1. Alternati
 Basic, Conversational, Good, Near native and Mother tongue at their corresponding levels.
 
 The TikTok fixture uses `.ud-formily-item` labels with full `title` attributes, `.ud__select` controls,
-readonly combobox inputs and the `multiSelect` class, with persistent multi-select dropdowns.
+`.ud-formily-item-control` wrappers, `.ud__select__selector` triggers and
+`.ud__select__selector__search__input` comboboxes (readonly for single choices). Dropdowns use
+`.ud__select__dropdown` and `.ud__select__list__item > .ud__select__list__item__content`.
+The `multiSelect` class establishes multiple choices, and those dropdowns persist across clicks.
 `tests/job-context.test.mjs` checks URL-derived requests and response parsing in-process; DOM
 interaction and panel acceptance still require the browser fixture tests.
 

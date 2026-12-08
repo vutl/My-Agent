@@ -79,7 +79,7 @@ export function comboRoot(combo: Element): Element {
 }
 export function comboTrigger(combo: Element): Element {
   const root = comboRoot(combo);
-  return root.querySelector(".ud__select-selector, .ud__select-selection, .ud-select-selector, .ant-select-selector, [role='combobox']") || root;
+  return root.querySelector(".ud__select__selector, .ud__select-selector, .ud__select-selection, .ud-select-selector, .ant-select-selector, [role='combobox']") || root;
 }
 export function listboxOf(combo: Element): Element | null {
   combo = comboRoot(combo);
@@ -87,7 +87,7 @@ export function listboxOf(combo: Element): Element | null {
     || combo.querySelector("[aria-controls]")?.getAttribute("aria-controls");
   const byId = id ? document.getElementById(id) : null;
   if (byId && shown(byId)) return byId;
-  const open = Array.from(document.querySelectorAll("[role='listbox'], .ud__select-dropdown, .ud-select-dropdown, .ant-select-dropdown, .atsx-select-dropdown")).filter(shown);
+  const open = Array.from(document.querySelectorAll("[role='listbox'], .ud__select__dropdown, .ud__select-dropdown, .ud-select-dropdown, .ant-select-dropdown, .atsx-select-dropdown")).filter(shown);
   return open[open.length - 1] || null;
 }
 
@@ -166,7 +166,7 @@ function parseMonth(value: string): { year: string; month: string } | "present" 
 const openDropdown = () =>
   Array.from(document.querySelectorAll(".atsx-date-picker-dropdown")).find(shown) || null;
 
-const POPUPS = ".atsx-date-picker-dropdown, .atsx-select-dropdown, .ant-select-dropdown, .ant-picker-dropdown, .ud__select-dropdown, .ud-select-dropdown, [role='listbox']";
+const POPUPS = ".atsx-date-picker-dropdown, .atsx-select-dropdown, .ant-select-dropdown, .ant-picker-dropdown, .ud__select__dropdown, .ud__select-dropdown, .ud-select-dropdown, [role='listbox']";
 const openPopups = () => Array.from(document.querySelectorAll(POPUPS)).filter(shown);
 
 /**

@@ -224,13 +224,13 @@ test("date guard rechecks between endpoints and preserves a user's edit after th
 
 test("each CEFR level selects the first supported TikTok proficiency without overstating A2", async () => {
   const levels = [
-    [["Elementary", "Beginner", "Basic", "A1"], "Elementary"],
-    [["Elementary", "Basic", "A2"], "Elementary"],
-    [["Limited working", "Intermediate", "Conversational", "B1"], "Limited working"],
-    [["Professional working", "Upper intermediate", "Good", "B2"], "Professional working"],
-    [["Full professional", "Advanced", "Fluent", "C1"], "Full professional"],
-    [["Full professional", "Proficient", "Fluent", "Near native", "C2"], "Full professional"],
-    [["Native or bilingual", "Native", "Bilingual", "Mother tongue"], "Native or bilingual"],
+    [["Elementary", "Beginner", "Basic"], "Elementary"],
+    [["Elementary", "Beginner", "Basic"], "Elementary"],
+    [["Limited working", "Intermediate", "Conversational"], "Limited working"],
+    [["Professional working", "Upper intermediate", "Good"], "Professional working"],
+    [["Full professional", "Advanced", "Fluent"], "Full professional"],
+    [["Full professional", "Proficient", "Fluent", "Near native"], "Full professional"],
+    [["Native or bilingual", "Native", "Mother tongue"], "Native or bilingual"],
   ];
   for (const [candidates, expected] of levels) {
     await page.goto(`${srv.base}/fixtures/tiktok.html`);

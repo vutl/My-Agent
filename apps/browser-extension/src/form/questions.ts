@@ -19,7 +19,7 @@ export interface PageContext { url: string; job: JobContext; }
 interface Target { root: HTMLElement; controls: HTMLElement[]; kind: "select" | "group" | "combo"; }
 export interface ChoiceResult { ok: boolean; reason: string; }
 const COMBOS = ".ud__select, .ud-select, .ant-select, .atsx-select, [role='combobox']";
-const OPTION_SELECTOR = "[role='option'], .ud__select-item-option, .ud__select-dropdown-menu-item, .ud-select-item-option, .ant-select-item-option, .atsx-select-dropdown-menu-item";
+const OPTION_SELECTOR = "[role='option'], .ud__select__list__item, .ud__select-item-option, .ud__select-dropdown-menu-item, .ud-select-item-option, .ant-select-item-option, .atsx-select-dropdown-menu-item";
 const squeeze = (s: string) => s.replace(/\s+/g, " ").trim();
 const same = (a: string[], b: string[]) => encode([...a].sort()) === encode([...b].sort());
 
@@ -35,12 +35,13 @@ function fullLabel(root: HTMLElement): string {
 }
 function optionLabel(element: Element): string {
   return squeeze(element.getAttribute("title") || element.querySelector("[title]")?.getAttribute("title")
-    || element.textContent || "");
+    || element.querySelector(".ud__select__list__item__content")?.textContent || element.textContent || "");
 }
 function popupOptions(root: Element): HTMLElement[] {
   const popup = listboxOf(root);
   return popup ? Array.from(popup.querySelectorAll<HTMLElement>(OPTION_SELECTOR)).filter((e) => shown(e)
     && e.getAttribute("aria-disabled") !== "true" && !e.classList.contains("ud-select-item-option-disabled")
+    && !e.classList.contains("ud__select__list__item--disabled")
     && !e.classList.contains("ud__select-item-option-disabled") && !e.classList.contains("ud__select-dropdown-menu-item-disabled")
     && !e.querySelector(OPTION_SELECTOR)) : [];
 }
@@ -271,7 +272,7 @@ export async function jobContext(endpoint = ""): Promise<PageContext> {
   let count = 0;
   for (let node = walker.nextNode(); node && count < 6000; node = walker.nextNode()) {
     const parent = node.parentElement;
-    if (!parent || parent.closest("input, select, textarea, button, script, style, .resumeEditForm-item, .ud__select-dropdown, .ud-select-dropdown, [role='option'], [role='listbox']")
+    if (!parent || parent.closest("input, select, textarea, button, script, style, .resumeEditForm-item, .ud__select__dropdown, .ud__select-dropdown, .ud-select-dropdown, [role='option'], [role='listbox']")
         || excluded.some((e) => e.contains(parent)) || !rendered(parent)) continue;
     parts.push(node.textContent || ""); count += node.textContent?.length || 0;
   }

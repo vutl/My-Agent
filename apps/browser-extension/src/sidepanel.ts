@@ -367,6 +367,7 @@ async function exclusive(task: () => Promise<unknown>): Promise<void> {
   if (busy) return status("Aya is still working on this page. Wait, or press Cancel.", "info");
   busy = true;
   document.body.classList.add("busy");
+  $("cancel").hidden = false;
   for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = true;
   try {
     const tabId = await targetTab();
@@ -384,6 +385,7 @@ async function exclusive(task: () => Promise<unknown>): Promise<void> {
     activeRun = null;
     busy = false;
     document.body.classList.remove("busy");
+    $("cancel").hidden = true;
     for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = false;
     $("progress").hidden = true;
   }

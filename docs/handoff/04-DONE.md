@@ -1,4 +1,9 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-09 S3b follow-up: completed exact UD selectors/fixture and ordered language candidates;
+  moved Cancel outside section progress so delayed answer requests remain cancellable. New unit
+  regressions failed before the fixes and pass afterward. Backend 15 + 92 passed, 1 geography skip;
+  extension typecheck/build and 11 in-process tests pass. Full browser acceptance remains blocked by
+  localhost EPERM and rejected escalation. No commits or `data/` reads.
 - 2026-12-07 Career Agent S3a fixes from the first live TikTok run: pickers without Present (expected graduation, never guessed), stuck dropdowns, resume upload under a class-titled block, single-run panel, re-injection after extension reload.
 - 2026-12-07 Career Agent S3a (part 1): repeatable sections on TikTok Careers (add, fill, confirm-to-replace, confirm-to-remove), combobox and month-picker handlers.
 - 2026-12-07 Career Agent S2: Chrome extension that fills application forms from the profile and uploads the tailored CV (no model calls, never submits).

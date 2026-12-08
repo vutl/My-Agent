@@ -435,13 +435,13 @@ def test_answer_save_context_fallback_page_contract(tmp_path):
 
 def test_language_derivation_complete_proficiency_candidates():
     assert CANDIDATES == {
-        "A1": ["Elementary", "Beginner", "Basic", "A1"],
-        "A2": ["Elementary", "Basic", "A2"],
-        "B1": ["Limited working", "Intermediate", "Conversational", "B1"],
-        "B2": ["Professional working", "Upper intermediate", "Good", "B2"],
-        "C1": ["Full professional", "Advanced", "Fluent", "C1"],
-        "C2": ["Full professional", "Proficient", "Fluent", "Near native", "C2"],
-        "native": ["Native or bilingual", "Native", "Bilingual", "Mother tongue"],
+        "A1": ["Elementary", "Beginner", "Basic"],
+        "A2": ["Elementary", "Beginner", "Basic"],
+        "B1": ["Limited working", "Intermediate", "Conversational"],
+        "B2": ["Professional working", "Upper intermediate", "Good"],
+        "C1": ["Full professional", "Advanced", "Fluent"],
+        "C2": ["Full professional", "Proficient", "Fluent", "Near native"],
+        "native": ["Native or bilingual", "Native", "Mother tongue"],
     }
     tiktok = ["Elementary", "Limited working", "Professional working", "Full professional", "Native or bilingual"]
     for level, expected in zip(CANDIDATES, [tiktok[0], tiktok[0], tiktok[1], tiktok[2], tiktok[3], tiktok[3], tiktok[4]]):

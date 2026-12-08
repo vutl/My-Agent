@@ -23,24 +23,41 @@ async function find(text) {
   assert.ok(q, JSON.stringify(scan));
   return call({ type: "read-options", ref: q.ref });
 }
-const popups = () => page.locator(".ud__select-dropdown, .atsx-select-dropdown, [role=listbox]").count();
+const popups = () => page.locator(".ud__select__dropdown, .atsx-select-dropdown, [role=listbox]").count();
 
 test("ud discovery excludes repeatable sections; reading options selects nothing and closes all menus", async () => {
   const questions = await call({ type: "scan-questions" });
   assert.equal(questions.length, 10);
-  assert.equal(await page.locator(".ud__select input[role=combobox][readonly]").count(), 10);
-  assert.equal(questions.filter((q) => q.multi).length, 1, "multiSelect class establishes cardinality");
+  assert.equal(await page.locator(".ud__select input.ud__select__selector__search__input[role=combobox][readonly]").count(), 8);
+  assert.equal(questions.filter((q) => q.multi).length, 2, "multiSelect class establishes cardinality");
   const survey = questions.find((q) => q.question.startsWith("The job post gave me"));
   assert.equal(survey.question, "The job post gave me enough information to understand what the team does and assess whether the role would be a good fit for me.");
   assert.equal(questions.find((q) => q.question.includes("gender identity")).question, "What term best describes your gender identity?");
+  assert.equal(questions.find((q) => q.question.includes("gender identity")).section, "Demographic Survey");
+  assert.equal(questions.find((q) => q.question.includes("right to work")).section, "Work Authorization");
+  assert.equal(survey.section, "Others");
   assert.ok(questions.every((q) => !/Language|School|Proficiency/.test(q.question)));
   for (const q of questions) {
     const read = await call({ type: "read-options", ref: q.ref });
+    assert.ok(read, `options must open for ${q.question}`);
     assert.ok(read.options.length >= 2);
     assert.deepEqual(read.current, []);
     assert.equal(await popups(), 0);
   }
   assert.equal(await page.evaluate(() => window.__submitCount), 0);
+});
+
+test("live referral wording and options allow multiple choices in the persistent dropdown", async () => {
+  const q = await find("Where did you hear about this opportunity?");
+  assert.equal(q.multi, true);
+  assert.deepEqual(q.options, ["Campus Event (e.g. Career Fair, Recruitment Talk, etc.)", "School career development office",
+    "Word-of-mouth through friends/campus ambassadors", "Recruitment Website", "Recommendation by company employee",
+    "Social Networking Platforms", "Internet Search", "Others"]);
+  const context = await call({ type: "job-context" });
+  const answer = ["Recruitment Website", "Internet Search"];
+  assert.deepEqual(await call({ type: "choose", question: q, answer, context }), { ok: true, reason: "verified" });
+  assert.deepEqual((await find("Where did you hear")).current.sort(), answer.sort());
+  assert.equal(await popups(), 0);
 });
 
 test("exact single and persistent multi choices read back the complete set; user changes survive", async () => {
@@ -55,7 +72,7 @@ test("exact single and persistent multi choices read back the complete set; user
   multi = await find("areas interest");
   assert.deepEqual(multi.current.sort(), ["Engineering", "Research"]);
   assert.equal((await call({ type: "choose", question: multi, answer: ["Design"], context })).ok, true);
-  await page.click("#ud-interests .ud__select-selector");
+  await page.click("#ud-interests .ud__select__selector");
   await page.getByText("Research", { exact: true }).last().click();
   await page.keyboard.press("Escape");
   const edited = await find("areas interest");
@@ -98,8 +115,8 @@ test("unavailable options, replaced DOM, changed labels/context and stale user s
   await page.evaluate(() => { const el = document.getElementById("ud-authorization"); el.replaceWith(el.cloneNode(true)); });
   assert.equal((await call({ type: "choose", question: q, answer: ["Yes"], context })).reason, "stale");
   q = await find("sponsorship");
-  await page.click("#ud-sponsorship .ud__select-selector");
-  await page.locator(".ud__select-item-option").filter({ hasText: /^Yes$/ }).click();
+  await page.click("#ud-sponsorship .ud__select__selector");
+  await page.locator(".ud__select__list__item").filter({ hasText: /^Yes$/ }).click();
   assert.equal((await call({ type: "choose", question: q, answer: ["No"], context, confirmed: true })).reason, "stale");
   const fresh = await find("sponsorship");
   assert.equal((await call({ type: "choose", question: fresh, answer: ["No"], context: { ...context, url: context.url + "#changed" }, confirmed: true })).reason, "stale");
@@ -110,9 +127,9 @@ test("cancel during popup wait closes menus and prevents a delayed choice", asyn
   const q = await find("right to work");
   await page.evaluate(() => {
     document.addEventListener("click", (e) => {
-      if (!e.target.closest("#ud-authorization .ud__select-selector")) return;
+      if (!e.target.closest("#ud-authorization .ud__select__selector")) return;
       setTimeout(() => window.__ayaForm.handle({ type: "cancel" }), 0);
-      document.querySelectorAll(".ud__select-item-option").forEach((o) => o.remove());
+      document.querySelectorAll(".ud__select__list__item").forEach((o) => o.remove());
     });
   });
   const result = await call({ type: "choose", question: q, answer: ["Yes"], context });

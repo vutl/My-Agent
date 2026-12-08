@@ -160,11 +160,11 @@ test("screening pass orders sections before questions, applies facts/guesses, an
   const paths = srv.requests.slice(start);
   assert.ok(paths.indexOf("/browser/profile-entries") < paths.indexOf("/browser/answers"));
   assert.ok(srv.audit.filter((e) => e.action === "answer").every((e) => Object.keys(e).every((k) => ["action", "ref", "outcome", "reason"].includes(k))));
-  const referral = panel.locator("#questions .question", { hasText: "How did you hear" });
-  await referral.locator("select").selectOption("Career website");
+  const referral = panel.locator("#questions .question", { hasText: "Where did you hear" });
+  await referral.locator("select").selectOption("Recruitment Website");
   await referral.getByText("Apply and save", { exact: true }).click();
   await panel.waitForFunction(() => /Saved for this context/.test(document.getElementById("status").textContent));
-  assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Career website");
+  assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Recruitment Website");
   assert.ok(srv.requests.includes("/browser/answers/save"));
   await panel.click("#fill-all");
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
@@ -175,7 +175,7 @@ test("screening pass orders sections before questions, applies facts/guesses, an
   await panel.click("#fill-all");
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
   assert.match(await referral.textContent(), /none/);
-  assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Career website", "user confirmation does not authorize later overwrite");
+  assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Recruitment Website", "user confirmation does not authorize later overwrite");
   assert.equal(await page.evaluate(() => window.__submitCount), 0);
   await panel.close(); await page.close();
 });
@@ -195,11 +195,17 @@ test("cancellation and navigation discard a delayed answers response", async () 
     });
     const arrived = panel.waitForRequest("**/browser/answers");
     await panel.click("#fill-all"); await arrived;
+    const auditStart = srv.audit.length;
     if (navigate) await page.goto(`${srv.base}/resume/1234567890123456789/apply?job=other`);
-    else await panel.click("#cancel");
+    else {
+      assert.equal(await panel.locator("#cancel").isVisible(), true, "Cancel stays visible while answers are pending");
+      await panel.click("#cancel");
+    }
     release();
     await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
     assert.equal(await page.locator("#ud-authorization .ud__select-selection-item").count(), 0);
+    assert.equal(await panel.locator("#questions .question").count(), 0);
+    assert.ok(!srv.audit.slice(auditStart).some((event) => event.action === "answer"));
     assert.equal(await page.evaluate(() => window.__submitCount), 0);
     await panel.close(); await page.close();
   }
