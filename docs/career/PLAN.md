@@ -168,6 +168,18 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
 
 ### S3b — Job intake, answers, mapping cache (was S3)
 
+- Review fixes (2026-12-08): affirmative country-bound authorization assertions replace substring
+  matching; general self-identification wording retains relevant-facts fingerprints; subjective job
+  information agreement surveys can reach the model. Fallback application identity accepts a distinct
+  job URL plus title/text without requiring a company. A1/A2 prioritize Elementary and proficiency
+  alternatives are complete. Formily/UD discovery, labels, readonly inputs and persistent multi-select
+  fixtures use the supplied class structure; resume URLs derive the credentialed job-detail endpoint
+  and city context. Numeric posting IDs bypass phone redaction. No submissions or commits.
+- Review validation: backend answer/bridge/career tests **107 passed, 1 skipped** (offline geography
+  dependency unavailable); extension typecheck/build pass and in-process tests **7 passed**. Full
+  extension suite **7 passed, 33 failed at fixture startup** (`listen EPERM` in this sandbox).
+  Automatic approval review rejected the unsandboxed test request (`approval request failed`). Browser
+  acceptance remains unverified. `graphify update .` and `git diff --check` pass.
 - 2026-12-08: implemented the approved S3b screening-answer and enriched-entry plan in the worktree:
   context-derived scoped confirmations (country/application/intrinsic self-identification), conservative
   fact rules, one bounded approved-model survey batch, paired answer/save routes, private answer audit,

@@ -74,13 +74,19 @@ No handler submits the form; submit suppression is scoped to Aya's widget clicks
   controls lose authority. Partial date writes claim only the endpoint actually changed.
 - Authorization confirmations apply only to a resolved country. Citizenship or explicit applicable
   authorization may establish work eligibility; residence and a student visa do not. Conflicting or
-  ambiguous locations stay unresolved. Offline datasets: `countryinfo==0.1.2` (country aliases and
+  ambiguous locations stay unresolved. Authorization prose must be a complete affirmative statement
+  about the applicant and that country; negation, uncertainty and third-party statements stay `none`.
+  Offline datasets: `countryinfo==0.1.2` (country aliases and
   demonyms), `geonamescache==3.0.0` (exact city/alternate-name lookup, substring search disabled).
   Missing datasets leave authorization unresolved.
 - Referral, availability, surveys and unclassified questions are scoped to the application origin
   and posting ID, or a conservative canonical URL plus job fingerprint. Tracking parameters and
-  fragments are dropped; job parameters remain. Only recognized intrinsic self-identification
-  questions may use profile-wide confirmations. Changed relevant facts invalidate saved reuse.
+  fragments are dropped; job parameters remain. Without structured job data, a distinct job URL plus
+  page title and stable visible text identifies the application; generic application pages remain
+  unresolved. Only recognized intrinsic self-identification questions (including “What term best
+  describes your gender identity?”) may use profile-wide confirmations. Changed relevant facts
+  invalidate saved reuse. Agreement surveys about the job information can receive a guess when
+  their meaning and agreement scale establish a subjective question; factual statements stay blocked.
 - Unknown context and legacy/unscoped records require confirmation. The versioned
   `<data_dir>/career/answers.json` contains scoped records under full-question/sorted-option keys;
   confirmations use a process lock and atomic mode-600 replacement.
@@ -94,6 +100,9 @@ No handler submits the form; submit suppression is scoped to Aya's widget clicks
 - JobPosting JSON-LD supplies job identity where present; otherwise page title and about 2,000 visible
   text characters are captured without widget values or known contacts. `job-context` accepts a
   supplied same-origin endpoint (also supported via `data-job-endpoint`), using same-origin credentials.
+  On `/resume/<jobId>/apply`, it derives `/api/v1/job/posts/<jobId>?portal_type=6&with_recommend=false`
+  and reads `data.job_post_detail.title` and `city_info.en_name`. Posting IDs retain their exact text,
+  including numeric IDs. See this [recorded request contract](https://urlscan.io/result/d76a1bdb-e4aa-49fe-97e4-4516147c90e5).
   The backend never fetches caller-supplied page URLs. See [Chrome network request rules](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests).
 
 Languages are derived without changing the profile. An explicit nonempty `languages` list takes
@@ -101,6 +110,13 @@ precedence; otherwise usable certificates enrich legacy language skills. The con
 `level`, `evidence`, `source` and ordered `proficiency_candidates`. Self-identification and study mode
 are private application facts and are excluded from CV rendering. Project metadata uses the same
 usable-status filter as other facts, including projects without bullets.
+Both A1 and A2 try **Elementary** first; Limited working starts at B1. Alternative labels include
+Basic, Conversational, Good, Near native and Mother tongue at their corresponding levels.
+
+The TikTok fixture uses `.ud-formily-item` labels with full `title` attributes, `.ud__select` controls,
+readonly combobox inputs and the `multiSelect` class, with persistent multi-select dropdowns.
+`tests/job-context.test.mjs` checks URL-derived requests and response parsing in-process; DOM
+interaction and panel acceptance still require the browser fixture tests.
 
 | Certificate | Derivation |
 |---|---|

@@ -59,6 +59,13 @@ export async function startServer() {
       if (!existsSync(file)) return res.writeHead(404).end();
       return res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(readFileSync(file));
     }
+    if (/^\/resume\/[^/]+\/apply\/?$/.test(url.pathname)) {
+      return res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(readFileSync(join(ROOT, "fixtures/tiktok.html")));
+    }
+    if (url.pathname.startsWith("/api/v1/job/posts/")) {
+      return json(res, 200, { data: { job_post_detail: { id: url.pathname.split("/").at(-1), title: "Engineer",
+        city_info: { en_name: "Ho Chi Minh City" } } } });
+    }
     if (url.pathname === "/frame") {
       return res.writeHead(200, { "Content-Type": "text/html" }).end('<form><label for="x">Email</label><input id="x" type="email"></form>');
     }
@@ -82,8 +89,10 @@ export async function startServer() {
         const answers = data.questions.map((q) => {
           const scope = JSON.stringify([data.url, data.job.posting_id || data.job.title, q.question, q.options.slice().sort()]);
           if (saved.has(scope)) return { ref: q.ref, answer: saved.get(scope), kind: "saved", reason: "confirmed" };
-          const answer = /right to work/i.test(q.question) ? ["Yes"] : /sponsorship/i.test(q.question) ? ["No"] : /areas interest/i.test(q.question) ? ["Research", "Engineering"] : [];
-          return { ref: q.ref, answer, kind: answer.length ? /areas interest/i.test(q.question) ? "guess" : "fact" : "none", reason: answer.length ? "fixture" : "evidence_missing" };
+          const answer = /right to work/i.test(q.question) && data.job.city === "Ho Chi Minh City" ? ["Yes"]
+            : /sponsorship/i.test(q.question) && data.job.city === "Ho Chi Minh City" ? ["No"]
+            : /areas interest/i.test(q.question) ? ["Research", "Engineering"] : /job post gave me/i.test(q.question) ? ["Agree"] : [];
+          return { ref: q.ref, answer, kind: answer.length ? /areas interest|job post gave me/i.test(q.question) ? "guess" : "fact" : "none", reason: answer.length ? "fixture" : "evidence_missing" };
         });
         json(res, 200, { answers });
       });

@@ -10,7 +10,7 @@ import pytest
 from app.career import answer_store, geography
 from app.career.answer_context import canonical_url, classify_scope, resolve_context
 from app.career.answers import AnswerRequest, ScreeningQuestion, answer_questions, context, rule
-from app.career.languages import certificate, derived_languages
+from app.career.languages import CANDIDATES, certificate, derived_languages
 from app.browser.entries import entries
 from app.career.profile import load_profile, save_profile
 from tests.test_browser_bridge import setup
@@ -334,3 +334,118 @@ def test_answer_rules_do_not_fill_another_persons_demographics_or_authorization(
         q = question(text, section="Reference details")
         assert classify_scope(q.question, q.section) == "application"
         assert rule(profile, dict(city="Ho Chi Minh City"), q)[0] == []
+
+
+@pytest.mark.parametrize("statement", [
+    "Not a citizen of Vietnam", "Not a permanent resident of Vietnam", "Unauthorized to work in Vietnam",
+    "I am not authorized to work in Vietnam", "I may be authorized to work in Vietnam",
+    "Possibly a citizen of Vietnam", "Uncertain right to work in Vietnam", "Citizen of Vietnam?",
+    "I am eligible to apply for permanent resident status in Vietnam",
+    "Authorized to work in France, but not in Vietnam", "My spouse is a citizen of Vietnam",
+])
+def test_answer_rules_negative_and_uncertain_authorization(geo, statement):
+    profile = make_profile(work_authorization=[dict(id="auth", text=statement)])
+    for text in ("Are you legally authorized to work?", "Do you require visa sponsorship?"):
+        assert rule(profile, dict(city="Ho Chi Minh City"), question(text))[0] == []
+
+
+@pytest.mark.parametrize("statement", ["Authorized to work in Vietnam", "I am a citizen of Vietnam",
+                                       "Permanent resident of Vietnam", "I have the right to work in Vietnam"])
+def test_answer_rules_affirmative_authorization(geo, statement):
+    profile = make_profile(work_authorization=[dict(id="auth", text=statement)])
+    assert rule(profile, dict(city="Ho Chi Minh City"), question())[0] == ["Yes"]
+    assert rule(profile, dict(city="Ho Chi Minh City"), question("Need sponsorship?"))[0] == ["No"]
+    assert rule(profile, dict(city="Seoul"), question())[0] == []
+
+
+def test_saved_answer_applicability_general_self_identification(tmp_path):
+    profile = make_profile(self_id=dict(gender="Man"))
+    q = ScreeningQuestion(ref="gender", question="What term best describes your gender identity?", options=["Man", "Woman"])
+    req = request(q)
+    assert classify_scope(q.question) == "profile"
+    assert rule(profile, {}, q)[0] == ["Man"]
+    for wording in ("Which of the following best describes your gender identity?", "How do you describe your gender identity?"):
+        assert classify_scope(wording) == "profile"
+        assert rule(profile, {}, q.model_copy(update=dict(question=wording)))[0] == ["Man"]
+    answer_store.save(tmp_path, q.question, q.options, False, context(req, q, profile), ["Man"])
+    assert run(tmp_path, profile, req)[0]["kind"] == "saved"
+    profile.self_id.gender = "Woman"
+    assert run(tmp_path, profile, req)[0]["kind"] == "fact"
+    assert run(tmp_path, profile, req)[0]["answer"] == ["Woman"]
+    for text in ("What term best describes your spouse's gender identity?", "What is your company's gender policy?"):
+        assert classify_scope(text) == "application"
+
+
+AGREEMENT = ["Strongly disagree", "Disagree", "Neither agree nor disagree", "Agree", "Strongly agree"]
+JOB_SURVEY = "The job post gave me enough information to understand what the team does and assess whether the role would be a good fit for me."
+
+
+def test_model_answers_subjective_agreement_and_missing_facts(tmp_path, geo):
+    survey = ScreeningQuestion(ref="survey", question=JOB_SURVEY, options=AGREEMENT)
+    factual = [ScreeningQuestion(ref=f"fact{i}", question=text, options=AGREEMENT) for i, text in enumerate([
+        "I am authorized to work in the job location.", "I have a disability.", "I have worked here before.",
+        "I have five years of engineering experience.", "I hold the required engineering license.",
+        "I meet the job description's clear licensing requirements.",
+        "The job post requires a license I hold and gave enough information about it.",
+    ])]
+    client = Client(json.dumps(dict(answers=[dict(ref=q.ref, answer=["Agree"]) for q in [survey, *factual]])))
+    result = run(tmp_path, make_profile(), request(questions=[q.model_dump() for q in [survey, *factual]]), client)
+    assert [r["kind"] for r in result] == ["guess", *["none"] * len(factual)]
+    assert len(client.calls) == 1
+    sent = json.loads(client.calls[0]["messages"][1]["content"])["questions"]
+    assert [q["ref"] for q in sent] == ["survey"]
+    # A statement with factual Yes/No choices is not an agreement survey.
+    q = ScreeningQuestion(ref="not-survey", question=JOB_SURVEY, options=["Yes", "No"])
+    assert rule(make_profile(), {}, q)[1] == "evidence_missing"
+
+
+@pytest.mark.parametrize("text", ["Were you referred?", JOB_SURVEY])
+def test_saved_answer_applicability_fallback_page_contract(tmp_path, text):
+    profile, q = make_profile(), question(text)
+    job = dict(title="Engineer application", text="Engineering team in the city office. Apply for this role.")
+    req = request(q, url="https://jobs.example/jobs/123/apply?utm_source=mail#top", job=job)
+    ctx = context(req, q, profile)
+    assert ctx["scope_value"]
+    answer_store.save(tmp_path, q.question, q.options, False, ctx, ["Yes"])
+    same = request(q, url="https://jobs.example/jobs/123/apply", job=job)
+    assert run(tmp_path, profile, same)[0]["kind"] == "saved"
+    for url, changed in [("https://jobs.example/jobs/456/apply", job),
+                         (same.url, dict(job, text="A different role and team"))]:
+        assert run(tmp_path, profile, request(q, url=url, job=changed))[0]["kind"] != "saved"
+    for url in ("https://jobs.example/", "https://jobs.example/apply", "https://jobs.example/jobs"):
+        assert not context(request(q, url=url, job=job), q, profile)["scope_value"]
+
+
+def test_answer_save_context_fallback_page_contract(tmp_path):
+    settings, client, auth = setup(tmp_path)
+    q = question("Were you referred?")
+    job = dict(title="Engineer application", text="Apply to the engineering team.")
+    for ident, choice in [("one", "Yes"), ("two", "No")]:
+        url = f"https://jobs.example/jobs/{ident}/apply"
+        body = dict(url=url, job=job, question=q.model_dump(), answer=[choice])
+        assert client.post("/browser/answers/save", headers=auth, json=body).json() == dict(saved=True, applicable=True)
+        req = dict(url=url + "?utm_source=mail#top", job=job, questions=[q.model_dump()])
+        result = client.post("/browser/answers", headers=auth, json=req).json()["answers"][0]
+        assert (result["kind"], result["answer"]) == ("saved", [choice])
+    req["url"] = "https://jobs.example/jobs/three/apply"
+    assert client.post("/browser/answers", headers=auth, json=req).json()["answers"][0]["kind"] == "none"
+    records = next(iter(json.loads(answer_store.path(settings.data_dir).read_text())["records"].values()))
+    assert len(records) == 2
+
+
+def test_language_derivation_complete_proficiency_candidates():
+    assert CANDIDATES == {
+        "A1": ["Elementary", "Beginner", "Basic", "A1"],
+        "A2": ["Elementary", "Basic", "A2"],
+        "B1": ["Limited working", "Intermediate", "Conversational", "B1"],
+        "B2": ["Professional working", "Upper intermediate", "Good", "B2"],
+        "C1": ["Full professional", "Advanced", "Fluent", "C1"],
+        "C2": ["Full professional", "Proficient", "Fluent", "Near native", "C2"],
+        "native": ["Native or bilingual", "Native", "Bilingual", "Mother tongue"],
+    }
+    tiktok = ["Elementary", "Limited working", "Professional working", "Full professional", "Native or bilingual"]
+    for level, expected in zip(CANDIDATES, [tiktok[0], tiktok[0], tiktok[1], tiktok[2], tiktok[3], tiktok[3], tiktok[4]]):
+        profile = make_profile(languages=[dict(name="English", level=level)])
+        candidates = derived_languages(profile)[0]["proficiency_candidates"]
+        assert candidates == CANDIDATES[level]
+        assert next(c for c in candidates if c in tiktok) == expected

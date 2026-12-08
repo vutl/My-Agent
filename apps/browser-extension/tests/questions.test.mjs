@@ -13,7 +13,7 @@ after(async () => { await browser?.close(); srv?.server.close(); });
 beforeEach(async () => {
   await page?.close();
   page = await browser.newPage();
-  await page.goto(`${srv.base}/fixtures/tiktok.html`);
+  await page.goto(`${srv.base}/resume/1234567890123456789/apply`);
   await page.addScriptTag({ path: join(ROOT, "dist/content.js") });
 });
 const call = (m) => page.evaluate((message) => window.__ayaForm.handle(message), m);
@@ -23,11 +23,16 @@ async function find(text) {
   assert.ok(q, JSON.stringify(scan));
   return call({ type: "read-options", ref: q.ref });
 }
-const popups = () => page.locator(".ud-select-dropdown, .atsx-select-dropdown, [role=listbox]").count();
+const popups = () => page.locator(".ud__select-dropdown, .atsx-select-dropdown, [role=listbox]").count();
 
 test("ud discovery excludes repeatable sections; reading options selects nothing and closes all menus", async () => {
   const questions = await call({ type: "scan-questions" });
-  assert.equal(questions.length, 9);
+  assert.equal(questions.length, 10);
+  assert.equal(await page.locator(".ud__select input[role=combobox][readonly]").count(), 10);
+  assert.equal(questions.filter((q) => q.multi).length, 1, "multiSelect class establishes cardinality");
+  const survey = questions.find((q) => q.question.startsWith("The job post gave me"));
+  assert.equal(survey.question, "The job post gave me enough information to understand what the team does and assess whether the role would be a good fit for me.");
+  assert.equal(questions.find((q) => q.question.includes("gender identity")).question, "What term best describes your gender identity?");
   assert.ok(questions.every((q) => !/Language|School|Proficiency/.test(q.question)));
   for (const q of questions) {
     const read = await call({ type: "read-options", ref: q.ref });
@@ -50,7 +55,7 @@ test("exact single and persistent multi choices read back the complete set; user
   multi = await find("areas interest");
   assert.deepEqual(multi.current.sort(), ["Engineering", "Research"]);
   assert.equal((await call({ type: "choose", question: multi, answer: ["Design"], context })).ok, true);
-  await page.click("#ud-survey .ud-select-selector");
+  await page.click("#ud-interests .ud__select-selector");
   await page.getByText("Research", { exact: true }).last().click();
   await page.keyboard.press("Escape");
   const edited = await find("areas interest");
@@ -93,8 +98,8 @@ test("unavailable options, replaced DOM, changed labels/context and stale user s
   await page.evaluate(() => { const el = document.getElementById("ud-authorization"); el.replaceWith(el.cloneNode(true)); });
   assert.equal((await call({ type: "choose", question: q, answer: ["Yes"], context })).reason, "stale");
   q = await find("sponsorship");
-  await page.click("#ud-sponsorship .ud-select-selector");
-  await page.locator(".ud-select-item-option").filter({ hasText: /^Yes$/ }).click();
+  await page.click("#ud-sponsorship .ud__select-selector");
+  await page.locator(".ud__select-item-option").filter({ hasText: /^Yes$/ }).click();
   assert.equal((await call({ type: "choose", question: q, answer: ["No"], context, confirmed: true })).reason, "stale");
   const fresh = await find("sponsorship");
   assert.equal((await call({ type: "choose", question: fresh, answer: ["No"], context: { ...context, url: context.url + "#changed" }, confirmed: true })).reason, "stale");
@@ -105,15 +110,15 @@ test("cancel during popup wait closes menus and prevents a delayed choice", asyn
   const q = await find("right to work");
   await page.evaluate(() => {
     document.addEventListener("click", (e) => {
-      if (!e.target.closest("#ud-authorization .ud-select-selector")) return;
+      if (!e.target.closest("#ud-authorization .ud__select-selector")) return;
       setTimeout(() => window.__ayaForm.handle({ type: "cancel" }), 0);
-      document.querySelectorAll(".ud-select-item-option").forEach((o) => o.remove());
+      document.querySelectorAll(".ud__select-item-option").forEach((o) => o.remove());
     });
   });
   const result = await call({ type: "choose", question: q, answer: ["Yes"], context });
   assert.equal(result.ok, false);
   assert.equal(await popups(), 0);
-  assert.equal(await page.locator("#ud-authorization .ud-select-selection-item").count(), 0);
+  assert.equal(await page.locator("#ud-authorization .ud__select-selection-item").count(), 0);
 });
 
 test("job context same-origin fetch uses credentials, removes contacts and control values", async () => {
@@ -128,9 +133,41 @@ test("job context same-origin fetch uses credentials, removes contacts and contr
   await assert.rejects(call({ type: "job-context", endpoint: "https://other.example/job" }), /same origin/);
 });
 
+test("resume application URL derives job endpoint and parses the live job_post_detail contract", async () => {
+  const requests = [];
+  await page.route("**/api/v1/job/posts/*", async (route) => {
+    requests.push(new URL(route.request().url()));
+    assert.equal((await route.request().allHeaders())["cookie"], "job-session=invented");
+    await route.fulfill({ json: { data: { job_post_detail: { title: "Research Engineer", city_info: { en_name: "Ho Chi Minh City" } } } } });
+  });
+  await page.context().addCookies([{ name: "job-session", value: "invented", url: srv.base }]);
+  assert.equal(await page.locator('[data-job-endpoint], script[type="application/ld+json"]').count(), 0);
+  const result = await call({ type: "job-context" });
+  assert.equal(result.job.posting_id, "1234567890123456789", "job IDs are not phone numbers");
+  assert.equal(result.job.title, "Research Engineer");
+  assert.equal(result.job.city, "Ho Chi Minh City");
+  assert.equal(result.job.country, "");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].pathname, "/api/v1/job/posts/1234567890123456789");
+  assert.equal(requests[0].origin, srv.base);
+  assert.equal(requests[0].searchParams.get("portal_type"), "6");
+  assert.equal(requests[0].searchParams.get("with_recommend"), "false");
+});
+
+test("endpoint failure falls back to title and stable text without widget choices or contact values", async () => {
+  await page.route("**/api/v1/job/posts/*", (route) => route.fulfill({ status: 503, body: "offline" }));
+  const before = await call({ type: "job-context" });
+  assert.equal(before.job.title, "Apply");
+  assert.equal(before.job.posting_id, "1234567890123456789");
+  assert.ok(before.job.text);
+  const q = await find("right to work");
+  assert.equal((await call({ type: "choose", question: q, answer: ["Yes"], context: before })).ok, true);
+  assert.deepEqual(await call({ type: "job-context" }), before);
+});
+
 test("a widget trigger implemented as a default submit button cannot submit the application", async () => {
   await page.evaluate(() => {
-    const field = document.createElement("div"); field.className = "ud-form-item";
+    const field = document.createElement("div"); field.className = "ud-formily-item";
     field.innerHTML = '<label id="button-label">Which shift do you prefer?</label><button role="combobox" aria-labelledby="button-label">Choose shift</button>';
     document.getElementById("form").append(field);
   });

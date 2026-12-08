@@ -106,7 +106,7 @@ test("page scripts cannot reach the content script or read the token", async () 
 
 test("TikTok-style form: Fill form adds and fills sections; a ticked replacement is applied and audited", async () => {
   const page = await context.newPage();
-  await page.goto(`${srv.base}/fixtures/tiktok.html`);
+  await page.goto(`${srv.base}/resume/1234567890123456789/apply`);
   const panel = await panelFor(page);
   await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
   await panel.click("#scan");
@@ -140,7 +140,7 @@ test("TikTok-style form: Fill form adds and fills sections; a ticked replacement
 
 test("screening pass orders sections before questions, applies facts/guesses, and saves verified overrides", async () => {
   const page = await context.newPage();
-  await page.goto(`${srv.base}/fixtures/tiktok.html`);
+  await page.goto(`${srv.base}/resume/1234567890123456789/apply`);
   const panel = await panelFor(page);
   await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
   const start = srv.requests.length;
@@ -149,9 +149,14 @@ test("screening pass orders sections before questions, applies facts/guesses, an
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
   assert.match(await panel.textContent("#questions"), /Aya’s guess — check/);
   assert.match(await panel.textContent("#questions"), /Applied and verified/);
-  assert.equal(await page.textContent("#ud-authorization .ud-select-selection-item"), "Yes");
-  assert.equal(await page.textContent("#ud-sponsorship .ud-select-selection-item"), "No");
-  assert.deepEqual((await page.locator("#ud-survey .ud-select-selection-item").allTextContents()).sort(), ["Engineering", "Research"]);
+  assert.equal(await page.textContent("#ud-authorization .ud__select-selection-item"), "Yes");
+  assert.equal(await page.textContent("#ud-sponsorship .ud__select-selection-item"), "No");
+  assert.deepEqual((await page.locator("#ud-interests .ud__select-selection-item").allTextContents()).sort(), ["Engineering", "Research"]);
+  assert.equal(await page.textContent("#ud-survey .ud__select-selection-item"), "Agree");
+  const survey = panel.locator("#questions .question", { hasText: "The job post gave me enough information" });
+  assert.match(await survey.textContent(), /Aya’s guess — check/);
+  assert.match(await survey.textContent(), /Applied and verified/);
+  assert.ok(srv.requests.includes("/api/v1/job/posts/1234567890123456789"), "job endpoint comes from the application URL");
   const paths = srv.requests.slice(start);
   assert.ok(paths.indexOf("/browser/profile-entries") < paths.indexOf("/browser/answers"));
   assert.ok(srv.audit.filter((e) => e.action === "answer").every((e) => Object.keys(e).every((k) => ["action", "ref", "outcome", "reason"].includes(k))));
@@ -159,19 +164,18 @@ test("screening pass orders sections before questions, applies facts/guesses, an
   await referral.locator("select").selectOption("Career website");
   await referral.getByText("Apply and save", { exact: true }).click();
   await panel.waitForFunction(() => /Saved for this context/.test(document.getElementById("status").textContent));
-  assert.equal(await page.textContent("#ud-referral .ud-select-selection-item"), "Career website");
+  assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Career website");
   assert.ok(srv.requests.includes("/browser/answers/save"));
   await panel.click("#fill-all");
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
   assert.match(await referral.textContent(), /saved/);
   await page.evaluate(() => {
-    const script = document.querySelector('script[type="application/ld+json"]');
-    const job = JSON.parse(script.textContent); job.identifier.value = "fixture-b"; script.textContent = JSON.stringify(job);
+    history.pushState({}, "", "/resume/9876543210987654321/apply");
   });
   await panel.click("#fill-all");
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
   assert.match(await referral.textContent(), /none/);
-  assert.equal(await page.textContent("#ud-referral .ud-select-selection-item"), "Career website", "user confirmation does not authorize later overwrite");
+  assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Career website", "user confirmation does not authorize later overwrite");
   assert.equal(await page.evaluate(() => window.__submitCount), 0);
   await panel.close(); await page.close();
 });
@@ -179,7 +183,7 @@ test("screening pass orders sections before questions, applies facts/guesses, an
 test("cancellation and navigation discard a delayed answers response", async () => {
   for (const navigate of [false, true]) {
     const page = await context.newPage();
-    await page.goto(`${srv.base}/fixtures/tiktok.html`);
+    await page.goto(`${srv.base}/resume/1234567890123456789/apply`);
     const panel = await panelFor(page);
     await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
     let release;
@@ -191,11 +195,11 @@ test("cancellation and navigation discard a delayed answers response", async () 
     });
     const arrived = panel.waitForRequest("**/browser/answers");
     await panel.click("#fill-all"); await arrived;
-    if (navigate) await page.goto(`${srv.base}/fixtures/tiktok.html?job=other`);
+    if (navigate) await page.goto(`${srv.base}/resume/1234567890123456789/apply?job=other`);
     else await panel.click("#cancel");
     release();
     await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
-    assert.equal(await page.locator("#ud-authorization .ud-select-selection-item").count(), 0);
+    assert.equal(await page.locator("#ud-authorization .ud__select-selection-item").count(), 0);
     assert.equal(await page.evaluate(() => window.__submitCount), 0);
     await panel.close(); await page.close();
   }

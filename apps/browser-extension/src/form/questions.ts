@@ -18,19 +18,20 @@ export interface JobContext {
 export interface PageContext { url: string; job: JobContext; }
 interface Target { root: HTMLElement; controls: HTMLElement[]; kind: "select" | "group" | "combo"; }
 export interface ChoiceResult { ok: boolean; reason: string; }
-const COMBOS = ".ud-select, .ant-select, .atsx-select, [role='combobox']";
-const OPTION_SELECTOR = "[role='option'], .ud-select-item-option, .ant-select-item-option, .atsx-select-dropdown-menu-item";
+const COMBOS = ".ud__select, .ud-select, .ant-select, .atsx-select, [role='combobox']";
+const OPTION_SELECTOR = "[role='option'], .ud__select-item-option, .ud__select-dropdown-menu-item, .ud-select-item-option, .ant-select-item-option, .atsx-select-dropdown-menu-item";
 const squeeze = (s: string) => s.replace(/\s+/g, " ").trim();
 const same = (a: string[], b: string[]) => encode([...a].sort()) === encode([...b].sort());
 
 function fullLabel(root: HTMLElement): string {
+  const labelText = (element: Element | null) => element?.getAttribute("title") || element?.querySelector("[title]")?.getAttribute("title") || textOf(element);
   const ids = root.getAttribute("aria-labelledby");
-  const explicit = (ids ? ids.split(/\s+/).map((id) => textOf(document.getElementById(id))).join(" ") : "")
-    || root.getAttribute("aria-label") || Array.from((root as HTMLInputElement).labels || []).map(textOf).join(" ");
+  const explicit = (ids ? ids.split(/\s+/).map((id) => labelText(document.getElementById(id))).join(" ") : "")
+    || root.getAttribute("aria-label") || Array.from((root as HTMLInputElement).labels || []).map(labelText).join(" ");
   if (explicit) return squeeze(explicit).slice(0, 4000);
-  const item = root.closest(".atsx-form-item, .ud-form-item, .ant-form-item, fieldset, [role='group'], [role='radiogroup']");
-  const label = item?.querySelector("legend, label, .ud-form-item-label, .ant-form-item-label, .atsx-form-item-label");
-  return squeeze(textOf(label || null) || root.getAttribute("title") || labelOf(root)).slice(0, 4000);
+  const item = root.closest(".atsx-form-item, .ud-formily-item, .ud-form-item, .ant-form-item, fieldset, [role='group'], [role='radiogroup']");
+  const label = item?.querySelector("legend, label, .ud-formily-item-label, .ud-form-item-label, .ant-form-item-label, .atsx-form-item-label");
+  return squeeze(labelText(label || null) || root.getAttribute("title") || labelOf(root)).slice(0, 4000);
 }
 function optionLabel(element: Element): string {
   return squeeze(element.getAttribute("title") || element.querySelector("[title]")?.getAttribute("title")
@@ -40,6 +41,7 @@ function popupOptions(root: Element): HTMLElement[] {
   const popup = listboxOf(root);
   return popup ? Array.from(popup.querySelectorAll<HTMLElement>(OPTION_SELECTOR)).filter((e) => shown(e)
     && e.getAttribute("aria-disabled") !== "true" && !e.classList.contains("ud-select-item-option-disabled")
+    && !e.classList.contains("ud__select-item-option-disabled") && !e.classList.contains("ud__select-dropdown-menu-item-disabled")
     && !e.querySelector(OPTION_SELECTOR)) : [];
 }
 function selections(target: Target): string[] {
@@ -47,7 +49,7 @@ function selections(target: Target): string[] {
     .filter((o) => o.value && !o.disabled && !/^select|^choose|^-+$|^please /i.test(o.text.trim())).map((o) => o.text.trim());
   if (target.kind === "group") return (target.controls as HTMLInputElement[]).filter((c) => c.checked).map((c) => fullLabel(c));
   const root = target.root;
-  const items = root.querySelectorAll(".ud-select-selection-item, .ant-select-selection-item, .atsx-select-selection-selected-value");
+  const items = root.querySelectorAll(".ud__select-selection-item, .ud__select-selection-selected-value, .ud-select-selection-item, .ant-select-selection-item, .atsx-select-selection-selected-value");
   if (items.length) return Array.from(items).map(optionLabel).filter(Boolean);
   const text = comboText(root);
   return text && !/^please (choose|select)|^select|^choose$/i.test(text) ? [text] : [];
@@ -59,7 +61,8 @@ function options(target: Target): string[] {
   return popupOptions(target.root).map(optionLabel);
 }
 function usable(element: HTMLElement): boolean {
-  return element.isConnected && !element.closest(".resumeEditForm-item, [hidden], [inert], [aria-disabled='true'], [aria-hidden='true']")
+  return element.isConnected && !element.closest(".resumeEditForm-item, .ud__select-disabled, .ud-select-disabled, .ant-select-disabled, [hidden], [inert], [aria-disabled='true'], [aria-hidden='true']")
+    && !element.querySelector("input[role='combobox']:disabled")
     && !(element as HTMLInputElement).disabled && visible(element);
 }
 
@@ -82,7 +85,8 @@ export class Questions {
     const multi = target.kind === "select" ? (root as HTMLSelectElement).multiple
       : target.kind === "group" ? (target.controls[0] as HTMLInputElement).type === "checkbox"
       : root.getAttribute("aria-multiselectable") === "true" || !!root.querySelector("[aria-multiselectable='true']")
-        || /(?:ud|ant|atsx)-select-(?:multiple|selection--multiple)/.test(root.className);
+        || /(?:ud__|ud-|ant-|atsx-)select-(?:multiple|selection--multiple)/.test(root.className)
+        || root.classList.contains("multiSelect") || !!root.querySelector(".multiSelect");
     const group = target.kind === "group" ? root.closest("fieldset, [role='radiogroup'], [role='group']") as HTMLElement | null : null;
     return { ref, question: fullLabel(group || root), section: sectionOf(root), multi, current: selections(target), options: options(target) };
   }
@@ -220,20 +224,27 @@ function privateText(value: string): string {
     .replace(/(?<!\w)\+?\d[\d ()-]{7,}\d/g, "[phone]");
 }
 export async function jobContext(endpoint = ""): Promise<PageContext> {
+  const pageUrl = location.href;
+  const posting = /^\/resume\/([^/]+)\/apply\/?$/.exec(location.pathname)?.[1] || "";
   let job: JobContext = {};
-  const supplied = endpoint || document.querySelector<HTMLElement>("[data-job-endpoint]")?.dataset.jobEndpoint || "";
+  const supplied = endpoint || document.querySelector<HTMLElement>("[data-job-endpoint]")?.dataset.jobEndpoint
+    || (posting ? `/api/v1/job/posts/${encodeURIComponent(posting)}?portal_type=6&with_recommend=false` : "");
   if (supplied) {
     const url = new URL(supplied, location.href);
     if (url.origin !== location.origin) throw new Error("job endpoint must be same origin");
-    const response = await fetch(url.href, { credentials: "same-origin" });
-    if (response.ok) {
-      const raw = await response.json();
-      const item = raw.data?.job_post || raw.data || raw;
-      const location_ = item.job_location || item.location || {};
-      job = { posting_id: String(item.id || item.posting_id || ""), title: String(item.title || ""),
-        company: String(item.company?.name || item.company || ""),
-        city: String(item.city || location_.city || ""), country: String(item.country || location_.country || "") };
-    }
+    try {
+      const response = await fetch(url.href, { credentials: "same-origin" });
+      if (response.ok) {
+        const raw = await response.json();
+        const item = raw.data?.job_post_detail || raw.data?.job_post || raw.data || raw;
+        const location_ = item.job_location || item.location || {};
+        job = { posting_id: String(item.id || item.posting_id || posting), title: String(item.title || ""),
+          company: String(item.company?.name || item.company || ""),
+          city: String(item.city_info?.en_name || item.city || location_.city || ""),
+          country: String(item.country_info?.en_name || item.country || location_.country || "") };
+      }
+    } catch { /* endpoint failures leave page/structured-data fallback available */ }
+    if (location.href !== pageUrl) throw new Error("job context changed");
   }
   if (!Object.keys(job).length) {
     for (const script of Array.from(document.querySelectorAll("script[type='application/ld+json']"))) {
@@ -251,6 +262,7 @@ export async function jobContext(endpoint = ""): Promise<PageContext> {
       } catch { /* invalid structured data stays unresolved */ }
     }
   }
+  job.posting_id ||= posting;
   job.title ||= document.title.slice(0, 500);
   // Remove widget display values as well as native controls, before gathering visible text.
   const excluded = Array.from(document.querySelectorAll(COMBOS));
@@ -259,11 +271,14 @@ export async function jobContext(endpoint = ""): Promise<PageContext> {
   let count = 0;
   for (let node = walker.nextNode(); node && count < 6000; node = walker.nextNode()) {
     const parent = node.parentElement;
-    if (!parent || parent.closest("input, select, textarea, button, script, style, .resumeEditForm-item, [role='option'], [role='listbox']")
+    if (!parent || parent.closest("input, select, textarea, button, script, style, .resumeEditForm-item, .ud__select-dropdown, .ud-select-dropdown, [role='option'], [role='listbox']")
         || excluded.some((e) => e.contains(parent)) || !rendered(parent)) continue;
     parts.push(node.textContent || ""); count += node.textContent?.length || 0;
   }
   job.text = privateText(squeeze(parts.join(" "))).slice(0, 2000);
-  for (const key of Object.keys(job) as (keyof JobContext)[]) job[key] = privateText(job[key] || "").slice(0, key === "text" ? 2000 : 500);
+  for (const key of Object.keys(job) as (keyof JobContext)[]) {
+    const value = job[key] || "";
+    job[key] = (key === "posting_id" ? value : privateText(value)).slice(0, key === "text" ? 2000 : 500);
+  }
   return { url: location.href, job };
 }

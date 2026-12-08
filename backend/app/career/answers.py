@@ -81,8 +81,24 @@ def _yesno(options, value):
     return _match(options, ["Yes", "Có", "예"] if value else ["No", "Không", "아니요"])
 
 
+def _affirmative_authorization(text: str, code: str) -> bool:
+    # Match a complete applicant assertion, never a keyword inside a negated, conditional,
+    # third-party or future statement. Unrecognized evidence stays confirmation-required.
+    if "?" in text:
+        return False
+    statement = normalize(text)
+    patterns = [
+        r"(?:i am |i m )?(?:a )?(?:citizen|permanent resident) of (.+)",
+        r"(?:i am |i m )?(?:legally )?authori[sz]ed to work in (.+)",
+        r"(?:i have (?:the )?)?(?:unrestricted )?(?:right|permission) to work in (.+)",
+        r"(?:i have )?unrestricted work authori[sz]ation in (.+)",
+    ]
+    return any(match and country(match[1]) == code
+               for pattern in patterns if (match := re.fullmatch(pattern, statement)))
+
+
 def rule(profile, job: dict, q: ScreeningQuestion):
-    kind = category(q.question)
+    kind = category(q.question, q.options)
     if kind in {"authorization", "sponsorship"}:
         if classify_scope(q.question, q.section) != "country":
             return [], "evidence_missing"
@@ -93,9 +109,8 @@ def rule(profile, job: dict, q: ScreeningQuestion):
         auth = [f.text for f in profile.work_authorization if f.usable]
         # A student visa never establishes unrestricted employment or absence of sponsorship.
         relevant = [text for text in auth if code in countries_in_text(text)]
-        negative = any(re.search(r"not authori|no (?:right|permission)|student|sponsor.*required|require.*sponsor", x, re.I) for x in relevant)
-        positive = any(re.search(r"authori[sz]ed|right to work|permanent resident|citizen|unrestricted", x, re.I) for x in relevant)
-        if negative or (citizenship != code and not positive):
+        affirmative = [_affirmative_authorization(text, code) for text in relevant]
+        if (relevant and not all(affirmative)) or (citizenship != code and not any(affirmative)):
             return [], "authorization_missing"
         return _yesno(q.options, kind == "authorization"), "citizenship" if citizenship == code else "authorization"
     if kind in {"gender", "ethnicity", "disability", "veteran"}:

@@ -221,3 +221,33 @@ test("date guard rechecks between endpoints and preserves a user's edit after th
   assert.notEqual(result.results[0].outcome, "done");
   assert.deepEqual((await entries("career")).at(-1).dates, ["2024-02", "2026-09"]);
 });
+
+test("each CEFR level selects the first supported TikTok proficiency without overstating A2", async () => {
+  const levels = [
+    [["Elementary", "Beginner", "Basic", "A1"], "Elementary"],
+    [["Elementary", "Basic", "A2"], "Elementary"],
+    [["Limited working", "Intermediate", "Conversational", "B1"], "Limited working"],
+    [["Professional working", "Upper intermediate", "Good", "B2"], "Professional working"],
+    [["Full professional", "Advanced", "Fluent", "C1"], "Full professional"],
+    [["Full professional", "Proficient", "Fluent", "Near native", "C2"], "Full professional"],
+    [["Native or bilingual", "Native", "Bilingual", "Mother tongue"], "Native or bilingual"],
+  ];
+  for (const [candidates, expected] of levels) {
+    await page.goto(`${srv.base}/fixtures/tiktok.html`);
+    await page.addScriptTag({ path: join(ROOT, "dist/content.js") });
+    const desired = { language: [{ id: "english", language: "English", proficiency_candidates: candidates }] };
+    const plan = await call({ type: "plan-sections", desired });
+    const item = plan.items.find((i) => i.id === "language:english");
+    if (expected === "Elementary") assert.equal(item.action, "ok");
+    else {
+      assert.equal(item.action, "update");
+      assert.equal(item.auto, false);
+      await call({ type: "apply-sections", desired, ids: [item.id], confirmed: [] });
+      assert.equal((await entries("language"))[0].combos[1], "Elementary");
+      await call({ type: "plan-sections", desired });
+      await call({ type: "apply-sections", desired, ids: [item.id], confirmed: [item.id] });
+    }
+    assert.equal((await entries("language"))[0].combos[1], expected);
+    assert.equal(await page.evaluate(() => window.__submitCount), 0);
+  }
+});

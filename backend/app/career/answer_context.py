@@ -13,7 +13,7 @@ def fingerprint(value) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def category(question: str) -> str:
+def category(question: str, options: list[str] | None = None) -> str:
     text = normalize(question)
     for kind, pattern in [
         ("authorization", r"right to work|authori[sz].*work|work authori[sz]|legally.*work|eligible to work (?:in|within)\b|work permit"),
@@ -26,6 +26,18 @@ def category(question: str) -> str:
     ]:
         if re.search(pattern, text):
             return kind
+    scale = {normalize(option) for option in options or []}
+    agreement = {"strongly disagree", "disagree", "somewhat disagree", "neither agree nor disagree",
+                 "neutral", "somewhat agree", "agree", "strongly agree"}
+    # An agreement scale alone says nothing about whether the statement is subjective.
+    # Limit this path to perceptions of the posting/recruitment experience, never applicant facts.
+    experience = r"(?:job (?:post|posting|description|advertisement)|recruitment (?:process|experience))"
+    perception = rf"^(?:(?:the |this )?{experience} (?:gave|gives|provided|provides|is|was|seems|felt)|i (?:found|find|feel|think) (?:that )?(?:the |this )?{experience})\b"
+    if (scale and scale <= agreement and scale & {"strongly disagree", "disagree", "somewhat disagree"}
+            and scale & {"strongly agree", "agree", "somewhat agree"}
+            and re.search(perception, text)
+            and re.search(r"\b(clear|clarity|enough information|informative|helpful|understand|good fit|satisfied)\b", text)):
+        return "survey"
     return "unknown"
 
 
@@ -40,6 +52,9 @@ def classify_scope(question: str, section: str = "") -> str:
         r"(?:(?:what is|what s|please select|please indicate|please specify|select|indicate) )?"
         r"(?:(?:your|the) )?(?:gender(?: identity| status)?|sex|ethnicity|race|racial background|disability(?: status)?|veteran(?: status)?)", text)
     intrinsic = intrinsic or re.fullmatch(r"(?:do you have a disability|are you (?:a |a protected )?veteran|do you identify as .{1,60})", text)
+    intrinsic = intrinsic or re.fullmatch(
+        r"(?:(?:what|which) (?:(?:term|option|answer|description)(?: of the following)?|of the following)(?: best)? describes|how do you describe) your "
+        r"(?:gender(?: identity)?|ethnicity|race|racial background|disability(?: status)?|veteran(?: status)?)", text)
     if kind in {"gender", "ethnicity", "disability", "veteran"} and intrinsic:
         return "profile"
     return "application"
@@ -55,6 +70,18 @@ def canonical_url(url: str) -> str:
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "/", urlencode(query), ""))
 
 
+def identifying_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    keys = {"job", "jobid", "job_id", "posting", "posting_id", "position", "position_id", "requisition_id", "gh_jid"}
+    if any(k.casefold() in keys and v.strip() for k, v in parse_qsl(parsed.query)):
+        return True
+    parts = [p.casefold() for p in parsed.path.split("/") if p]
+    resources = {"jobs", "job", "positions", "position", "postings", "vacancies", "resume", "applications"}
+    generic = resources | {"apply", "application", "new", "search", "detail", "details", "index"}
+    return any(part in resources and any(p not in generic for p in parts[i + 1:])
+               for i, part in enumerate(parts))
+
+
 def resolve_context(url: str, job: dict, question: str, section: str, profile) -> dict:
     scope = classify_scope(question, section)
     canonical = canonical_url(url)
@@ -63,6 +90,11 @@ def resolve_context(url: str, job: dict, question: str, section: str, profile) -
     identity = {key: normalize(str(job.get(key) or "")) for key in ("title", "company", "location", "country", "city")}
     posting = str(job.get("posting_id") or job.get("id") or "").strip()
     identifying = bool(identity["title"] and identity["company"])
+    if not posting and not identifying and identity["title"] and normalize(str(job.get("text") or "")) and identifying_url(canonical):
+        # Fallback pages supply title + visible text, with no company or structured posting ID.
+        # Keep that context in the fingerprint so a reused URL cannot silently change jobs.
+        identity["text"] = normalize(str(job["text"]))
+        identifying = True
     application = fingerprint([origin, posting]) if origin and posting else (
         fingerprint([canonical, identity]) if canonical and identifying else "")
     code = question_country(job, question) if scope == "country" else None

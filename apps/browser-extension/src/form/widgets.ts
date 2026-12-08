@@ -64,7 +64,7 @@ export async function fillText(control: HTMLInputElement | HTMLTextAreaElement, 
 /** Visible text of a combobox's current selection (placeholder and the search box excluded). */
 export function comboText(combo: Element): string {
   combo = comboRoot(combo);
-  const selected = combo.querySelectorAll(".atsx-select-selection-selected-value, .ant-select-selection-item, .ud-select-selection-item");
+  const selected = combo.querySelectorAll(".atsx-select-selection-selected-value, .ant-select-selection-item, .ud__select-selection-item, .ud__select-selection-selected-value, .ud-select-selection-item");
   if (selected.length) return Array.from(selected).map((e) => e.getAttribute("title") || e.textContent?.trim() || "").join(", ");
   const clone = combo.cloneNode(true) as Element;
   clone.querySelectorAll("[class*='placeholder'], input, [class*='mirror']").forEach((node) => node.remove());
@@ -75,11 +75,11 @@ export function comboText(combo: Element): string {
 }
 
 export function comboRoot(combo: Element): Element {
-  return combo.closest(".ud-select, .ant-select, .atsx-select") || combo;
+  return combo.closest(".ud__select, .ud-select, .ant-select, .atsx-select") || combo;
 }
 export function comboTrigger(combo: Element): Element {
   const root = comboRoot(combo);
-  return root.querySelector(".ud-select-selector, .ant-select-selector, [role='combobox']") || root;
+  return root.querySelector(".ud__select-selector, .ud__select-selection, .ud-select-selector, .ant-select-selector, [role='combobox']") || root;
 }
 export function listboxOf(combo: Element): Element | null {
   combo = comboRoot(combo);
@@ -87,7 +87,7 @@ export function listboxOf(combo: Element): Element | null {
     || combo.querySelector("[aria-controls]")?.getAttribute("aria-controls");
   const byId = id ? document.getElementById(id) : null;
   if (byId && shown(byId)) return byId;
-  const open = Array.from(document.querySelectorAll("[role='listbox'], .ud-select-dropdown, .ant-select-dropdown, .atsx-select-dropdown")).filter(shown);
+  const open = Array.from(document.querySelectorAll("[role='listbox'], .ud__select-dropdown, .ud-select-dropdown, .ant-select-dropdown, .atsx-select-dropdown")).filter(shown);
   return open[open.length - 1] || null;
 }
 
@@ -166,7 +166,7 @@ function parseMonth(value: string): { year: string; month: string } | "present" 
 const openDropdown = () =>
   Array.from(document.querySelectorAll(".atsx-date-picker-dropdown")).find(shown) || null;
 
-const POPUPS = ".atsx-date-picker-dropdown, .atsx-select-dropdown, .ant-select-dropdown, .ant-picker-dropdown, .ud-select-dropdown, [role='listbox']";
+const POPUPS = ".atsx-date-picker-dropdown, .atsx-select-dropdown, .ant-select-dropdown, .ant-picker-dropdown, .ud__select-dropdown, .ud-select-dropdown, [role='listbox']";
 const openPopups = () => Array.from(document.querySelectorAll(POPUPS)).filter(shown);
 
 /**

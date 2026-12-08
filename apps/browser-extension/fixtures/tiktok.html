@@ -149,7 +149,7 @@
       closeAll();
       return;
     }
-    const comboEl = e.target.closest("[role=combobox]");
+    const comboEl = e.target.closest(".atsx-select-selection[role=combobox]");
     if (comboEl) {
       if (openCombo !== comboEl) { closeAll(); openCombo = comboEl; comboEl.setAttribute("aria-expanded", "true"); renderMenu(comboEl, ""); }
       return;
@@ -219,7 +219,6 @@
   set(document, "#name", "Prefilled Name"); set(document, "#email", "old@example.com");
 })();
 </script>
-<script type="application/ld+json">{"@type":"JobPosting","identifier":{"value":"fixture-a"},"title":"Engineer","hiringOrganization":{"name":"Example"},"jobLocation":{"address":{"addressLocality":"Ho Chi Minh City","addressCountry":"Vietnam"}}}</script>
 <script>
 (() => {
   const form = document.getElementById("form");
@@ -227,8 +226,9 @@
     ["authorization", "Do you have the right to work in the job location?", ["Yes", "No"], false],
     ["sponsorship", "Will you require visa sponsorship?", ["Yes", "No"], false],
     ["referral", "How did you hear about this position?", ["Employee referral", "Career website", "Other"], false],
-    ["survey", "Which areas interest you?", ["Engineering", "Research", "Design"], true],
-    ["gender", "What is your gender?", ["Man", "Woman", "Non-binary", "Prefer not to say"], false],
+    ["interests", "Which areas interest you?", ["Engineering", "Research", "Design"], true],
+    ["survey", "The job post gave me enough information to understand what the team does and assess whether the role would be a good fit for me.", ["Strongly disagree", "Disagree", "Neither agree nor disagree", "Agree", "Strongly agree"], false],
+    ["gender", "What term best describes your gender identity?", ["Man", "Woman", "Non-binary", "Prefer not to say"], false],
     ["ethnicity", "What is your ethnicity?", ["Asian", "White", "Other", "Prefer not to say"], false],
     ["disability", "What is your disability status?", ["Yes, I have a disability", "No, I don't have a disability", "Prefer not to say"], false],
     ["veteran", "What is your veteran status?", ["I am a protected veteran", "I am not a protected veteran", "Prefer not to say"], false],
@@ -236,42 +236,48 @@
   ];
   const defs = new Map();
   for (const [id, label, options, multi] of questions) {
-    const item = document.createElement("div"); item.className = "ud-form-item";
-    const title = document.createElement("label"); title.id = `question-${id}`; title.textContent = label;
+    const item = document.createElement("div"); item.className = "ud-formily-item";
+    const title = document.createElement("div"); title.id = `question-${id}`; title.className = "ud-formily-item-label";
+    const labelNode = document.createElement("label"); labelNode.title = label; labelNode.textContent = label.length > 80 ? label.slice(0, 80) + "…" : label;
+    title.append(labelNode);
     const root = document.createElement("div"); root.id = `ud-${id}`;
-    root.className = `ud-select${multi ? " ud-select-multiple" : ""}`;
-    root.setAttribute("aria-labelledby", title.id);
-    root.setAttribute("aria-multiselectable", String(multi));
-    const trigger = document.createElement("div"); trigger.className = "ud-select-selector";
+    root.className = `ud__select${multi ? " multiSelect" : ""}`;
+    const trigger = document.createElement("div"); trigger.className = "ud__select-selector";
     trigger.style.cssText = "border:1px solid #ccc;min-height:28px;cursor:pointer";
-    const placeholder = document.createElement("span"); placeholder.className = "ud-select-selection-placeholder"; placeholder.textContent = "Please choose";
-    trigger.append(placeholder); root.append(trigger); item.append(title, root); form.append(item);
+    const search = document.createElement("input"); search.readOnly = true; search.setAttribute("role", "combobox");
+    search.setAttribute("aria-expanded", "false"); search.setAttribute("aria-controls", `options-${id}`);
+    const placeholder = document.createElement("span"); placeholder.className = "ud__select-selection-placeholder"; placeholder.textContent = "Please choose";
+    trigger.append(search, placeholder); root.append(trigger); item.append(title, root); form.append(item);
     defs.set(root, { options, multi, values: [] });
   }
   let active = null;
-  const close = () => { document.querySelectorAll(".ud-select-dropdown").forEach((n) => n.remove()); active = null; };
+  const close = () => {
+    document.querySelectorAll(".ud__select-dropdown").forEach((n) => n.remove());
+    document.querySelectorAll(".ud__select input").forEach((n) => n.setAttribute("aria-expanded", "false")); active = null;
+  };
   function open(root) {
     close(); active = root;
     const { options, values } = defs.get(root);
-    const popup = document.createElement("div"); popup.className = "ud-select-dropdown";
+    const popup = document.createElement("div"); popup.className = "ud__select-dropdown";
+    const input = root.querySelector("input"); input.setAttribute("aria-expanded", "true"); popup.id = input.getAttribute("aria-controls");
     popup.style.cssText = "background:white;border:1px solid #ccc;position:fixed;bottom:0;left:0;z-index:100";
     for (const text of options) {
-      const option = document.createElement("div"); option.className = "ud-select-item-option";
+      const option = document.createElement("div"); option.className = "ud__select-item-option";
       option.textContent = text; option.setAttribute("aria-selected", String(values.includes(text))); popup.append(option);
     }
     document.body.append(popup);
   }
   document.addEventListener("click", (e) => {
-    const option = e.target.closest(".ud-select-item-option");
+    const option = e.target.closest(".ud__select-item-option");
     if (option && active) {
       const root = active, def = defs.get(root), value = option.textContent;
       def.values = def.multi ? (def.values.includes(value) ? def.values.filter((v) => v !== value) : [...def.values, value]) : [value];
-      const trigger = root.querySelector(".ud-select-selector"); trigger.replaceChildren();
-      for (const value of def.values) { const span = document.createElement("span"); span.className = "ud-select-selection-item"; span.title = value; span.textContent = value; trigger.append(span); }
+      const trigger = root.querySelector(".ud__select-selector"); trigger.querySelectorAll("span").forEach((n) => n.remove());
+      for (const value of def.values) { const span = document.createElement("span"); span.className = "ud__select-selection-item"; span.title = value; span.textContent = value; trigger.append(span); }
       if (def.multi) open(root); else close();  // persistent multi-dropdown
       return;
     }
-    const root = e.target.closest(".ud-select");
+    const root = e.target.closest(".ud__select");
     if (root) { open(root); return; }
     close();
   });
