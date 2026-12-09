@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -95,7 +96,8 @@ def resolve(profile: Profile, plan: CVPlan) -> dict:
 
     def project_content(project, project_plan):
         bullets = project_plan.bullets if project_plan and project_plan.bullets is not None else _bullets(project.bullets)
-        return dict(name=project.name, summary=project.summary, bullets=bullets)
+        return dict(name=project.name, role=project.role, dates=_dates(project.start, project.end),
+                    summary=project.summary, bullets=bullets)
 
     experience = []
     for job_plan in (plan.experience if plan.experience is not None else [JobPlan(id=j) for j in jobs]):
@@ -111,6 +113,7 @@ def resolve(profile: Profile, plan: CVPlan) -> dict:
     project_plans = plan.projects if plan.projects is not None else [ProjectPlan(id=p) for p in standalone]
     skills = plan.skills if plan.skills is not None else {g.group: g.items for g in profile.skills}
     return dict(
+        emphasis={i: f.emphasis for i, f in profile.facts().items() if f.emphasis},
         name=profile.identity.name, headline=plan.headline or profile.identity.headline,
         contact=profile.contact, summary=summary,
         publications=pick(plan.publications, publications), education=pick(plan.education, schools),
@@ -125,45 +128,94 @@ def _dates(start: str, end: str) -> str:
     return " - ".join(x for x in (start, end) if x)
 
 
-PREAMBLE = """#set page(paper: "us-letter", margin: (x: 0.5in, top: 0.4in, bottom: 0.45in))
+PREAMBLE = """#set page(paper: "us-letter", margin: (x: 0.6in, y: 0.5in))
 #set text(font: (%s), size: 10pt, lang: "en")
-#set par(leading: 0.5em, spacing: 0.45em, justify: false)
-#let section(title) = block(width: 100%%, above: 0.85em, below: 0.5em, stroke: (bottom: 0.6pt), inset: (bottom: 2.5pt),
+#let leading = 0.62em
+#let paragraph-gap = 0.6em
+#let bullet-gap = 0.9em
+#let section-gap = 1.3em
+#let rule-gap = 0.45em
+#let entry-gap = 1.15em
+#set par(leading: leading, spacing: paragraph-gap, justify: false)
+#set list(marker: [•], indent: 0em, body-indent: 0.55em, spacing: bullet-gap)
+#set block(spacing: paragraph-gap)
+#let section(title) = block(width: 100%%, above: section-gap, below: rule-gap, sticky: true,
+  stroke: (bottom: 0.6pt), inset: (bottom: 2.5pt),
   text(size: 12pt, weight: "bold", upper(title)))
-#let entry(left, right) = block(above: 0.55em, below: 0.38em, grid(columns: (1fr, auto),
-  text(weight: "bold", size: 10.5pt, left), text(weight: "bold", size: 10.5pt, right)))
-#let role(body) = block(above: 0em, below: 0.38em, text(style: "italic", body))
-#let project(body) = block(above: 0.5em, below: 0.38em, text(style: "italic", body))
-#let item(body) = block(above: 0.4em, below: 0.4em, grid(columns: (0.75em, 1fr), [•], body))
+#let entry(left, right, above: entry-gap) = block(width: 100%%, above: above, below: 0.35em, sticky: true,
+  [#text(weight: "bold", size: 10.5pt, left)#h(1fr)#text(right)])
+#let role(body) = block(above: 0.35em, below: 0.4em, sticky: true, text(style: "italic", body))
+#let project(body) = block(above: entry-gap, below: 0.4em, sticky: true, text(weight: "bold", body))
+#let bullets(..items) = block(above: 0.4em, below: 0.4em, list(..items))
 """
 
+# A bounded fallback: keep the font, margins and every word; tighten only whitespace.
+COMPACT_SPACING = {
+    "leading = 0.62em": "leading = 0.56em",
+    "paragraph-gap = 0.6em": "paragraph-gap = 0.5em",
+    "bullet-gap = 0.9em": "bullet-gap = 0.75em",
+    "section-gap = 1.3em": "section-gap = 1.1em",
+    "rule-gap = 0.45em": "rule-gap = 0.4em",
+    "entry-gap = 1.15em": "entry-gap = 0.95em",
+}
 
-def typst_source(content: dict) -> str:
-    out = [PREAMBLE % ", ".join(s(f) for f in FONT)]
-    out.append(f'#align(center, stack(spacing: 0.45em, text(size: 24pt, {s(content["name"])}),')
+
+def rich(text: str, emphasis: list[str] | tuple[str, ...] = ()) -> str:
+    """Typst content for profile text with the given phrases in bold (first occurrence of each)."""
+    spans: list[tuple[int, int]] = []
+    for phrase in sorted({p for p in emphasis if p}, key=len, reverse=True):
+        start = text.find(phrase)
+        if start >= 0 and all(start >= e or start + len(phrase) <= b for b, e in spans):
+            spans.append((start, start + len(phrase)))
+    out, cursor = [], 0
+    for start, end in sorted(spans):
+        if start > cursor:
+            out.append(f"#{s(text[cursor:start])}")
+        out.append(f"#strong({s(text[start:end])})")
+        cursor = end
+    if cursor < len(text):
+        out.append(f"#{s(text[cursor:])}")
+    return "[" + "".join(out) + "]"
+
+
+def typst_source(content: dict, *, compact: bool = False) -> str:
+    preamble = PREAMBLE
+    if compact:
+        for normal, tighter in COMPACT_SPACING.items():
+            preamble = preamble.replace(normal, tighter)
+    out = [preamble % ", ".join(s(f) for f in FONT)]
+    out.append(f'#align(center, stack(spacing: 0.5em, text(size: 24pt, weight: "bold", {s(content["name"])}),')
     if content["headline"]:
-        out.append(f'text(size: 9.5pt, {s(content["headline"])}),')
+        out.append(f'text(size: 10.5pt, {s(content["headline"])}),')
     contact = content["contact"]
-    parts = [s(x) for x in (contact.location, contact.phone) if x]
+    grey = 'fill: luma(35%)'
+    if contact.location:
+        out.append(f"text(size: 9.5pt, {grey}, {s(contact.location)}),")
+    parts = [s(contact.phone)] if contact.phone else []
     if contact.email:
-        parts.append(f'link("mailto:" + {s(contact.email)}, underline({s(contact.email)}))')
-    parts += [f"link({s(l.url)}, underline({s(l.label)}))" for l in contact.links]
+        parts.append(f'link("mailto:" + {s(contact.email)}, {s(contact.email)})')
+    parts += [f"link({s(l.url)}, {s(l.label)})" for l in contact.links]
     if parts:
-        out.append("text(size: 9pt, (" + ", ".join(parts) + ').join(" | ")),')
+        out.append(f"text(size: 9.5pt, {grey}, (" + ", ".join(parts) + ').join(h(0.5em) + [|] + h(0.5em))),')
     out.append("))")
 
+    emphasis = content.get("emphasis", {})
+
     def bullets(items):
-        return "".join(f"#item({s(b.text)})\n" for b in items)
+        return ("#bullets(" + ", ".join(rich(b.text, [p for i in b.fact_ids for p in emphasis.get(i, [])])
+                                        for b in items) + ")\n") if items else ""
 
     for section in content["order"]:
         if section == "summary" and content["summary"]:
-            out.append(f'#section("{SECTION_TITLES[section]}")\n#text({s(content["summary"].text)})')
+            out.append(f'#section("{SECTION_TITLES[section]}")\n#{rich(content["summary"].text)}')
         elif section == "publications" and content["publications"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
             for p in content["publications"]:
-                head = " - ".join(x for x in (p.role, p.title, p.venue) if x)
-                out.append(f"#item[#text({s(head)})#text(style: \"italic\", {s(' ' + p.date if p.date else '')})"
-                           + (f" \\ #text(style: \"italic\", {s(p.summary)})" if p.summary else "") + "]")
+                head = [f"#strong({s(p.role)})"] if p.role else []
+                head += [f"#{s(p.title)}"] if p.title else []
+                head += [f"#strong({s(p.venue)})"] if p.venue else []
+                line = '#" - "'.join(head) + (f'#" "#emph({s(p.date)})' if p.date else "")
+                out.append(f"#bullets([{line}" + (f" \\ #{rich(p.summary)}" if p.summary else "") + "])")
         elif section == "education" and content["education"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
             for e in content["education"]:
@@ -178,19 +230,24 @@ def typst_source(content: dict) -> str:
                 if job["role"]:
                     out.append(f"#role({s(job['role'])})")
                 if job["summary"]:
-                    out.append(f"#block(above: 0em, below: 0.38em, text({s(job['summary'])}))")
+                    out.append(f"#block(above: 0.4em, below: 0.4em, {rich(job['summary'])})")
                 out.append(bullets(job["bullets"]))
                 for project in job["projects"]:
                     out.append(f"#project({s(project['name'])})")
+                    if project["role"] or project["dates"]:
+                        detail = " · ".join(filter(None, [project["role"], project["dates"]]))
+                        out.append(f"#role({s(detail)})")
                     if project["summary"]:
-                        out.append(f"#block(above: 0em, below: 0.38em, text({s(project['summary'])}))")
+                        out.append(f"#block(above: 0.4em, below: 0.4em, {rich(project['summary'])})")
                     out.append(bullets(project["bullets"]))
         elif section == "projects" and content["projects"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
             for project in content["projects"]:
-                out.append(f"#entry({s(project['name'])}, [])")
+                out.append(f"#entry({s(project['name'])}, {s(project['dates'])})")
+                if project["role"]:
+                    out.append(f"#role({s(project['role'])})")
                 if project["summary"]:
-                    out.append(f"#block(above: 0em, below: 0.38em, text({s(project['summary'])}))")
+                    out.append(f"#block(above: 0.4em, below: 0.4em, {rich(project['summary'])})")
                 out.append(bullets(project["bullets"]))
         elif section == "certifications" and content["certifications"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
@@ -198,7 +255,7 @@ def typst_source(content: dict) -> str:
         elif section == "skills" and content["skills"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
             for group, items in content["skills"].items():
-                out.append(f'#item[#text(weight: "bold", {s(group)}): #text({s(", ".join(items))})]')
+                out.append(f'#bullets([#strong({s(group)}): #{s(", ".join(items))}])')
     return "\n".join(out) + "\n"
 
 
@@ -235,26 +292,35 @@ def _trim_one(content: dict) -> str | None:
 
 
 def render(profile: Profile, plan: CVPlan, out_dir: Path, *, max_pages: int = 2, binary: str = "typst") -> Rendered:
-    """Compile; while the CV is longer than ``max_pages``, drop the least important bullet (the last
-    one of the longest list) and compile again. Checks that the PDF's text can be extracted."""
+    """Compile with the normal layout, then the compact spacing; only if the CV is still longer than
+    ``max_pages`` drop the least important bullet (the last one of the longest list) and compile again.
+    Every dropped bullet is reported in ``trimmed``. Checks that the PDF's text can be extracted."""
     content = resolve(profile, plan)
     trimmed: list[str] = []
-    for _ in range(40):
-        source = typst_source(content)
+    attempts = [False, True] + [True] * 40
+    for index, compact in enumerate(attempts):
+        if index >= 2 and (dropped := _trim_one(content)) is None:
+            break
+        if index >= 2:
+            trimmed.append(dropped)
+        source = typst_source(content, compact=compact)
         with tempfile.TemporaryDirectory() as staging:
             typ, pdf = compile_typst(source, Path(staging), binary=binary)
             document = pymupdf.open(pdf)
             pages = document.page_count
             text = "\n".join(page.get_text() for page in document)
             document.close()
-            if pages <= max_pages or (dropped := _trim_one(content)) is None:
+            if content["name"].split()[0] not in text:
+                raise RenderError("rendered PDF has no extractable text")
+            if pages <= max_pages:
                 out_dir.mkdir(parents=True, exist_ok=True)
                 final_pdf, final_typ = out_dir / "resume.pdf", out_dir / "resume.typ"
                 final_pdf.write_bytes(pdf.read_bytes())
                 final_typ.write_text(source, encoding="utf-8")
                 break
-        trimmed.append(dropped)
-    if content["name"].split()[0] not in text:
-        raise RenderError("rendered PDF has no extractable text")
+    else:
+        raise RenderError(f"CV needs {pages} pages (limit {max_pages})")
+    if pages > max_pages:
+        raise RenderError(f"CV needs {pages} pages (limit {max_pages}) and nothing more can be trimmed")
     return Rendered(pdf=final_pdf, source=final_typ, pages=pages, text=text,
                     sha256=hashlib.sha256(final_pdf.read_bytes()).hexdigest(), trimmed=trimmed)
