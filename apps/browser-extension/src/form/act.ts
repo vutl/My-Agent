@@ -7,18 +7,43 @@
  * is captured.
  */
 
-import { norm } from "./resolve";
 import { errorOf, Registry, selectIsEmpty } from "./scan";
 import { labelOf, visible } from "./dom";
 import type { ActionResult, FillAction } from "./types";
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
-const COUNTRY_ALIASES: Record<string, string[]> = {
-  "south korea": ["korea, republic of", "republic of korea", "korea (south)", "korea", "대한민국", "han quoc"],
-  vietnam: ["viet nam", "vietnam", "socialist republic of vietnam", "베트남"],
-  "united states": ["united states of america", "usa", "us"],
-};
+const COUNTRY_ALIASES = new Map([
+  ["south korea", ["korea, republic of", "republic of korea", "korea (south)", "korea", "대한민국", "han quoc"]],
+  ["vietnam", ["viet nam", "vietnam", "socialist republic of vietnam", "베트남"]],
+  ["united states", ["united states of america", "usa", "us"]],
+]);
+
+const PLACE_WORDS = "thanh pho|municipality|prefecture|province|region|state|city|tp|tinh|quan|huyen";
+const PLACE_PREFIX = new RegExp(`^(?:(?:${PLACE_WORDS})(?: |$)|(?:특별시|광역시|시|도) )`);
+const PLACE_SUFFIX = new RegExp(`(?:(?:^| )(?:${PLACE_WORDS})|특별시|광역시|시|도)$`);
+const YES = new Set(["yes", "y", "true", "co", "예", "네"]);
+const NO = new Set(["no", "n", "false", "khong", "아니요"]);
+
+function normalizeOption(label: string): string {
+  // Match career/geography.py's punctuation and accent folding for option labels.
+  return label.normalize("NFKD").toLowerCase().replace(/ß/g, "ss").replace(/ς/g, "σ")
+    .replace(/\p{M}/gu, "").normalize("NFC").replace(/[^\p{L}\p{N}_]+/gu, " ").trim();
+}
+
+function compact(label: string): string {
+  return label.replace(/đ/g, "d").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function place(label: string): string {
+  label = label.replace(/[ _]+/g, " ").trim();
+  while (label) {
+    const stripped = label.replace(PLACE_PREFIX, "").replace(PLACE_SUFFIX, "").trim();
+    if (stripped === label) break;
+    label = stripped;
+  }
+  return compact(label);
+}
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -36,15 +61,28 @@ function fire(control: Element, ...types: string[]): void {
 }
 
 export function matchOption(options: { value: string; label: string }[], wanted: string): number {
-  const target = norm(wanted);
-  const names = [target, ...(COUNTRY_ALIASES[target] || []).map(norm)];
-  for (const name of names) {
-    const index = options.findIndex((option) => norm(option.label) === name || norm(option.value) === name);
-    if (index >= 0) return index;
+  const target = normalizeOption(wanted);
+  if (!compact(target)) return -1;
+  const labels = options.map((option, index) => ({
+    index, label: normalizeOption(option.label), value: normalizeOption(option.value),
+  }));
+  const exact = labels.filter(({ label, value }) => label === target || value === target);
+  if (exact.length) return exact.length === 1 ? exact[0].index : -1;
+  const names = new Set((COUNTRY_ALIASES.get(target) || []).map(normalizeOption));
+  const aliases = labels.filter(({ label, value }) => names.has(label) || names.has(value));
+  if (aliases.length) return aliases.length === 1 ? aliases[0].index : -1;
+  for (const transform of [compact, place]) {
+    const key = transform(target);
+    if (!key) continue;
+    const matches = labels.filter(({ label }) => transform(label) === key);
+    if (matches.length) return matches.length === 1 ? matches[0].index : -1;
   }
-  const loose = options
-    .map((option, index) => ({ index, label: norm(option.label) }))
-    .filter(({ label }) => label.length >= 4 && (label.includes(target) || target.includes(label)));
+  const polarity = YES.has(target) ? YES : NO.has(target) ? NO : null;
+  if (polarity) {
+    const matches = labels.filter(({ label }) => polarity.has(label.split(/[ _]/, 1)[0]));
+    if (matches.length) return matches.length === 1 ? matches[0].index : -1;
+  }
+  const loose = labels.filter(({ label }) => [...label].length >= 4 && (label.includes(target) || target.includes(label)));
   return loose.length === 1 ? loose[0].index : -1;
 }
 

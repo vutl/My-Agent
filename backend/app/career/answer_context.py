@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.career.geography import normalize, question_country
@@ -42,6 +43,34 @@ def category(question: str, options: list[str] | None = None) -> str:
 
 
 THIRD_PARTY = r"\b(reference|referee|emergency contact|dependent|spouse|parent|guardian)\b"
+
+_EXCLUDED_CATEGORIES = {"authorization", "sponsorship", "availability", "gender", "ethnicity", "disability", "veteran"}
+_EXCLUDED_TEXT = re.compile(
+    r"\b(?:pay|pays|paying|paid|payment|payments|purchase\w*|purchasing|buy|buying|fees?|"
+    r"reimburs\w*|(?:own|personal|credit|debit) card|out of pocket|"
+    r"(?:background|credit) (?:check\w*|screening|investigation)|"
+    r"(?:i (?:hereby )?|do you )(?:certify|agree|confirm|consent|acknowledge|attest|declare)|"
+    r"(?:consent|agree|attest) to|signature\w*|(?:electronically |digitally )sign|sign (?:here|this|below)|"
+    r"relocat\w*|(?:willing|able|open) to mov\w*|"
+    r"salary|salaries|wages?|compensation|pay rate|hourly rate|daily rate|"
+    r"(?:expected|desired|minimum|your) rate|weekly (?:hours?|hrs?)|(?:hours?|hrs?) (?:(?:a|per|each) )?week(?:ly)?|"
+    r"(?:when|what date) (?:can|could|will|would) you (?:start|begin)|"
+    r"work (?:visa|eligibility)|employment eligibility)\b"
+    r"|\b(?:thanh toan|tra phi|tra tien|mua|hoan tien|the ca nhan|the tin dung|"
+    r"kiem tra ly lich|kiem tra tin dung|toi (?:xac nhan|dong y|cam ket)|chu ky|"
+    r"gio moi tuan|gio tuan|luong|muc thu lao|chuyen noi o|gioi tinh|chung toc|"
+    r"dan toc|khuyet tat|cuu chien binh|giay phep lao dong|bao lanh visa)\b"
+    r"|결제|구매|수수료|환급|개인 카드|신용 카드|신원 조회|신용 조회|"
+    r"동의합니다|확인합니다|서명|주당.*시간|근무 가능|이주|급여|연봉|시급|"
+    r"성별|인종|민족|장애|보훈|취업 비자|취업 허가|비자 지원"
+)
+
+
+def excluded(question: str, options: list[str]) -> bool:
+    return category(question, options) in _EXCLUDED_CATEGORIES or any(
+        category(text) in _EXCLUDED_CATEGORIES or _EXCLUDED_TEXT.search(unicodedata.normalize("NFC", normalize(text)))
+        for text in [question, *options]
+    )
 
 
 def question_eligible(question: str, options: list[str], section: str = "") -> bool:

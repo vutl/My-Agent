@@ -3,7 +3,7 @@
 import { BODY_LIMIT, type Snapshot } from "./form/snapshot";
 import type { Desired } from "./form/sections";
 import type { PageContext, Question } from "./form/questions";
-export interface Answer { ref: string; answer: string[]; kind: "fact" | "saved" | "guess" | "none"; reason: string; }
+export interface Answer { ref: string; answer: string[]; kind: "fact" | "saved" | "guess" | "none"; reason: string; source?: string; }
 const wireQuestion = (q: Question) => ({ ref: q.ref, question: q.question, section: q.section, options: q.options, multi: q.multi, kind: q.kind || "choice", ...(q.input ? { input: q.input } : {}) });
 
 export interface Settings {

@@ -7,9 +7,19 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
-from app.career.answer_context import applicable, fingerprint
+from app.career.answer_context import THIRD_PARTY, applicable, category, excluded, fingerprint
+from app.career.geography import normalize
+
+_STOPWORDS = set(normalize(
+    "a an the do does did is are am be been you your yours i my me we our it this that "
+    "have has had of to for in on at with by and or what which please "
+    "bạn của tôi mình chúng một những các là và với xin vui lòng nào gì "
+    "당신 귀하 본인 제 저 은 는 이 가 을 를 의 에 와 과 및 무엇 어느"
+).split())
+_ASIDE = re.compile(r"\([^()]*\)")
 
 
 def key(question: str, options: list[str]) -> str:
@@ -77,10 +87,57 @@ def valid_choice(answer, options, multi):
             and len(set(answer)) == len(answer) and (multi or len(answer) == 1))
 
 
-def save(data_dir, question: str, options: list[str], multi: bool, context: dict, answer: list[str]):
+def _tokens(question: str) -> set[str]:
+    while _ASIDE.search(question):
+        question = _ASIDE.sub(" ", question)
+    return set(normalize(question).replace("đ", "d").split()) - _STOPWORDS
+
+
+def _reusable_records(data_dir):
+    with _locked(data_dir) as target:
+        data = _read(target)
+    if data["version"] != 2:
+        return
+    for rows in data["records"].values():
+        for record in rows:
+            question, options = record.get("question"), record.get("options")
+            if (isinstance(question, str) and question.strip() and isinstance(options, list)
+                    and all(isinstance(option, str) for option in options)
+                    and record.get("cardinality") in {"single", "multi"}
+                    and valid_choice(record.get("answer"), options, record["cardinality"] == "multi")
+                    and not re.search(THIRD_PARTY, normalize(record.get("section", "")))
+                    # A referral confirmation describes the original application or employer.
+                    and category(question) != "referral"
+                    and not record.get("excluded") and not excluded(question, options)):
+                yield record
+
+
+def similar(data_dir, question: str, options: list[str], multi: bool, kind: str) -> list[dict]:
+    tokens = _tokens(question)
+    if not tokens or excluded(question, options):
+        return []
+    matches = []
+    for record in _reusable_records(data_dir):
+        if bool(record["options"]) != (kind == "choice") or record["cardinality"] != ("multi" if multi else "single"):
+            continue
+        other = _tokens(record["question"])
+        score = len(tokens & other) / len(tokens | other)
+        if score >= 0.6:
+            matches.append((score, record))
+    matches.sort(key=lambda match: (match[0], match[1].get("confirmed_at", "")), reverse=True)
+    return [record for _, record in matches[:3]]
+
+
+def evidence_pairs(data_dir) -> list[dict]:
+    records = sorted(_reusable_records(data_dir), key=lambda record: record.get("confirmed_at", ""), reverse=True)
+    return [dict(question=record["question"], answer=record["answer"]) for record in records[:30]]
+
+
+def save(data_dir, question: str, options: list[str], multi: bool, context: dict, answer: list[str], *, section: str = ""):
     if not valid_choice(answer, options, multi):
         raise ValueError("answer must contain exact available choices with the correct cardinality")
-    record = dict(answer=answer, cardinality="multi" if multi else "single", **context,
+    record = dict(question=question[:500], options=options, section=section, excluded=excluded(question, options), answer=answer,
+                  cardinality="multi" if multi else "single", **context,
                   confirmed_at=datetime.now(timezone.utc).isoformat())
     with _locked(data_dir) as target:
         data = _read(target)

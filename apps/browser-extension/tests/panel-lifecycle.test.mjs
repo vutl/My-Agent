@@ -73,3 +73,25 @@ test("a persistence failure retains verified write and reports the failure separ
   assert.equal(panel.order.join(","), "write,write,save");
   assert.match(panel.elements.get("status").textContent, /Applied and verified, but saving failed: storage unavailable/);
 });
+
+for (const [reason, prefix] of [
+  ["similar_saved", "Like your answer to"],
+  ["inferred_from_saved", "Like your answer to"],
+  ["inferred_from_profile", "From your profile"],
+]) test(`${reason} displays its source in Check these and saves after confirmation`, async () => {
+  const source = "Do you have an active personal account?";
+  const panel = await filledPanel({ answers: [
+    { ref: "q3", answer: ["yes"], kind: "guess", reason, source },
+  ] });
+  const questions = panel.elements.get("questions");
+  const check = questions.children.find((group) => group.dataset.group === "Check these");
+  assert.equal(check.children[0].textContent, "Check these (1)");
+  assert.ok(nodes(check).some((node) => node.textContent === `${prefix}: “${source}”`));
+  // The guess is applied to the page at once (never submitted); confirming only saves it for next time.
+  assert.ok(panel.messages.some((message) => message.type === "choose"));
+  assert.ok(nodes(check).some((node) => /Aya’s guess: yes · Applied and verified/.test(node.textContent)));
+  assert.ok(!panel.order.includes("save"));
+  await nodes(check).find((node) => node.visible && node.textContent === "Correct — save").click();
+  assert.equal(panel.order.at(-1), "save");
+  assert.equal(questions.children.find((group) => group.dataset.group === "Filled").children[0].textContent, "Filled (1)");
+});

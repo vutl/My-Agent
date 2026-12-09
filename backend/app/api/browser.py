@@ -112,7 +112,7 @@ def save_answer(batch: SaveRequest, settings: Paired):
     question = batch.question
     try:
         record = answer_store.save(settings.data_dir, question.question, question.options, question.multi,
-                                   context(batch, question, _profile(settings)), batch.answer)
+                                   context(batch, question, _profile(settings)), batch.answer, section=question.section)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return dict(saved=True, applicable=bool(record["scope_value"]))
