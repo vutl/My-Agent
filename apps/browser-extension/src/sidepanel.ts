@@ -26,6 +26,8 @@ let flatRows: { ref: string; node: HTMLElement; group: Group }[] = [];
 let questionRows: { node: HTMLElement; group: Group }[] = [];
 let questionFields = new Set<string>();
 let phaseRows: { node: HTMLElement; group: Group }[] = [];
+let fieldStatus = "";
+let sectionStatus = "";
 
 function renderGroups() {
   const container = $("questions");
@@ -192,6 +194,8 @@ function renderSections() {
   const box = $("sections");
   box.replaceChildren();
   if (!sectionPlan?.adapter) return;
+  const applicable = sectionPlan.items.some((item) => (item.auto && item.action !== "ok") || confirmedIds.has(item.id));
+  $("apply-sections").hidden = !applicable;
   const heading = document.createElement("h2");
   heading.textContent = "Sections";
   box.append(heading);
@@ -226,6 +230,7 @@ function renderSections() {
         box_.checked = confirmedIds.has(item.id);
         box_.addEventListener("change", () => (box_.checked ? confirmedIds.add(item.id) : confirmedIds.delete(item.id)));
         tick.append(box_, document.createTextNode(item.action === "extra" ? " remove from this form" : " replace with my profile"));
+        box_.addEventListener("change", () => renderSections());
         row.append(tick);
       }
       box.append(row);
@@ -272,9 +277,9 @@ async function runSections() {
   });
   confirmedIds.clear();
   const why = (field: { field: string; reason?: string }) => REASONS[field.reason || ""] || `${field.field} ${field.reason}`;
-  status(`Sections: ${results.filter((r) => r.outcome === "done").length} of ${results.length} done.` +
-    (failed.length ? ` Check: ${failed.map((r) => `${byId.get(r.id)?.label} (${r.fields.filter((f) => !f.ok).map(why).join(", ")})`).join("; ")}` : ""),
-    failed.length ? "info" : "ok");
+  sectionStatus = `Sections: ${results.filter((r) => r.outcome === "done").length} of ${results.length} done.` +
+    (failed.length ? ` Check: ${failed.map((r) => `${byId.get(r.id)?.label} (${r.fields.filter((f) => !f.ok).map(why).join(", ")})`).join("; ")}` : "");
+  status(sectionStatus, failed.length ? "info" : "ok");
   await doScan();
 }
 
@@ -313,7 +318,9 @@ async function run(fields: Field[]) {
   })));
   const filled = results.filter((result) => result.outcome === "filled").length;
   const skipped = results.filter((result) => result.outcome !== "filled");
-  status(`Filled ${filled} of ${results.length}.` + (skipped.length ? ` Skipped: ${skipped.map((r) => `${r.label || r.key} (${r.reason})`).join(", ")}` : ""),
+  fieldStatus = (results.length ? `Filled ${filled} of ${results.length} fields.` : "") +
+    (skipped.length ? ` Skipped: ${skipped.map((r) => `${r.label || r.key} (${r.reason || r.error || r.outcome})${REASONS[r.reason || ""] ? `: ${REASONS[r.reason || ""]}` : ""}`).join(", ")}` : "");
+  status(fieldStatus || "Fields checked.",
     skipped.length ? "info" : "ok");
   await doScan();
 }
@@ -344,18 +351,38 @@ async function runQuestions() {
     await bridge.audit([{ action: "answer", ref: question.ref, outcome: result.ok ? "filled" : "skipped", reason: result.reason }]);
   }
   renderQuestions(context, rows);
-  const prefix = $("status").textContent || "";
-  status(`${prefix} Questions: ${rows.filter((r) => r.outcome === "Applied and verified").length} of ${rows.length} applied. Review all choices.`);
+  const applied = rows.filter((r) => r.outcome === "Applied and verified").length;
+  const needYou = rows.length - applied;
+  const questionSentence = rows.length
+    ? `Questions: Filled ${applied} of ${rows.length} questions.` + (needYou ? ` ${needYou} need you.` : "")
+    : "Questions: No screening questions found.";
+  status([fieldStatus, sectionStatus, questionSentence].filter(Boolean).join(" "));
 }
 function renderQuestions(context: PageContext, rows: QuestionRow[]) {
   questionRows = [];
   for (const row of rows) {
     const box = document.createElement("div"); box.className = "field question";
     const label = document.createElement("div"); label.className = "label"; label.textContent = row.question.question;
-    const badge = document.createElement("div"); badge.className = `badge ${row.answer.kind}`;
-    badge.textContent = row.answer.kind === "guess" ? "Aya’s guess — check" : row.answer.kind;
     const detail = document.createElement("div"); detail.className = "detail";
-    detail.textContent = `Current: ${(row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ") || "(empty)"} · ${row.answer.reason} · ${row.outcome}`;
+    const currentAnswer = (row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ");
+    if (row.answer.kind === "guess") {
+      const guess = document.createElement("span"); guess.textContent = `Aya’s guess: ${row.answer.answer.join(", ")}`
+        + (row.outcome === "Applied and verified" ? " · Applied and verified " : ` · ${row.outcome} `); detail.append(guess);
+      const compatibility = document.createElement("span"); compatibility.className = "compatibility"; compatibility.textContent = "Aya’s guess — check";
+      detail.append(compatibility);
+    } else if (currentAnswer) {
+      const value = document.createElement("span"); value.textContent = currentAnswer; detail.append(value);
+      const source = document.createElement("span"); source.className = "source-tag";
+      source.textContent = row.answer.kind === "fact" ? "fact" : row.answer.kind === "saved" ? "saved" : "your value";
+      if (source.textContent) detail.append(source);
+      if (row.outcome === "Applied and verified") { const applied = document.createElement("span"); applied.textContent = " · Applied and verified"; detail.append(applied); }
+    } else {
+      const hints: Record<string, string> = {
+        evidence_missing: "Only you know this — Aya will remember your answer",
+        options_unavailable: "Couldn’t read the options — open the dropdown and Fill again",
+      };
+      detail.textContent = hints[row.answer.reason || ""] || REASONS[row.answer.reason || ""] || "";
+    }
     const editor = document.createElement("div"); editor.className = "answer-editor";
     const renderedRow = { node: box, group: (row.answer.kind === "guess" ? "Check these" : row.outcome === "Applied and verified" || row.question.current.length ? "Filled" : "Needs you") as Group };
     const applyAnswer = (answer: string[]) => exclusive(async () => {
@@ -375,14 +402,15 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       row.question = { ...fresh, current: answer };
       row.answer = { ...row.answer, answer };
       row.outcome = "Applied and verified";
-      detail.textContent = `Applied and verified: ${answer.join(", ")}`;
+      detail.textContent = `${answer.join(", ")} · Applied and verified`;
       try {
         const saved = await bridge.saveAnswer(context, fresh, answer);
         checkRun();
         if (!saved.saved) throw new Error("Aya did not confirm the save");
         row.answer.kind = "saved"; row.answer.reason = "confirmed";
-        detail.textContent = `Applied and verified · ${saved.applicable ? "Saved for this context" : "Saved; confirmation required next time"}`;
-        badge.textContent = "saved"; renderedRow.group = "Filled";
+        detail.textContent = `${answer.join(", ")} · Applied and verified · ${saved.applicable ? "Saved for this context" : "Saved; confirmation required next time"}`;
+        const savedTag = document.createElement("span"); savedTag.className = "source-tag"; savedTag.textContent = "saved"; detail.append(savedTag);
+        renderedRow.group = "Filled";
         status(detail.textContent, "ok"); renderGroups();
       } catch (error) { status(`Applied and verified, but saving failed: ${(error as Error).message}`, "error"); }
     });
@@ -395,6 +423,7 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       const chosen = new Set(row.answer.answer);
       for (const option of row.question.options) {
         const button = document.createElement("button"); button.textContent = option;
+        if (chosen.has(option)) { button.setAttribute("aria-pressed", "true"); button.classList.add("selected"); }
         if (row.question.multi) {
           button.setAttribute("aria-pressed", String(chosen.has(option)));
           button.addEventListener("click", () => {
@@ -409,12 +438,15 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
         button.addEventListener("click", () => applyAnswer([...chosen])); editor.append(button);
       }
     }
+    let changeControl: HTMLButtonElement | null = null;
     if (row.answer.kind === "guess") {
       editor.hidden = true;
       const change = document.createElement("button"); change.textContent = "Change";
-      change.addEventListener("click", () => { editor.hidden = !editor.hidden; }); box.append(change);
+      change.addEventListener("click", () => { editor.hidden = !editor.hidden; }); changeControl = change;
     }
-    box.append(label, badge, detail, editor); questionRows.push(renderedRow);
+    box.append(label, detail);
+    if (changeControl) box.append(changeControl);
+    box.append(editor); questionRows.push(renderedRow);
   }
   renderGroups();
 }
@@ -440,7 +472,13 @@ async function exclusive(task: () => Promise<unknown>): Promise<void> {
     await send({ type: "begin-run", run: activeRun.run });
     await task();
   } catch (error) {
-    status(String((error as Error).message || error), "error");
+    const message = String((error as Error).message || error);
+    if (activeRun?.stopped) {
+      flatRows = []; questionRows = []; phaseRows = []; questionFields.clear();
+      sectionStatus = ""; fieldStatus = "";
+      $("questions").replaceChildren(); $("sections").replaceChildren();
+    }
+    status(message, "error");
   } finally {
     activeRun = null;
     busy = false;
@@ -457,7 +495,7 @@ $("save").addEventListener("click", async () => {
   await connect();
 });
 $("fill-all").addEventListener("click", () => exclusive(async () => {
-  flatOutcomes.clear(); flatRows = []; questionRows = []; questionFields.clear(); phaseRows = [];
+  flatOutcomes.clear(); flatRows = []; questionRows = []; questionFields.clear(); phaseRows = []; fieldStatus = ""; sectionStatus = "";
   $("questions").replaceChildren();
   status("Filling fields…");
   const current = await doScan();

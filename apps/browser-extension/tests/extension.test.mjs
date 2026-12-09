@@ -169,7 +169,8 @@ test("screening pass orders sections before questions, applies facts/guesses, an
   });
   await panel.click("#fill-all");
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
-  assert.match(await referral.textContent(), /none/);
+  assert.match(await referral.textContent(), /your value/, "another job: the saved answer is not reused");
+  assert.doesNotMatch(await referral.textContent(), /saved/);
   assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Recruitment Website", "user confirmation does not authorize later overwrite");
   assert.equal(await page.evaluate(() => window.__submitCount), 0);
   await panel.close(); await page.close();
