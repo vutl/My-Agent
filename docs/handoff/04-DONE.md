@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-09 — S3d merged (City filled after State on live micro1); S3e sourced guesses applied immediately, confirm only saves.
 - 2026-12-09 — Career S3e adds ordered option matching, ranked reuse of confirmed answers, and model
   guesses with validated evidence indices. Saved or profile evidence is displayed before confirmation.
 - 2026-12-09 — Career S3c accepted and merged (0e98f99): generic question text (preceding label blocks, numbering stripped), ARIA + react-select comboboxes, text/number questions, one-click Fill (no Scan), ask-once answers saved per question, availability rule from study_mode, paired `POST /browser/snapshot` into data/career/form-corpus, cleaner panel. Real micro1 DOM fixture + real react-select with the page's own options; extension **85/85**, backend **3261 passed / 10 skipped**; Codex review approve; semi-live run with the real backend (:7777) on the micro1 DOM: 8/8 questions found, Q2 = Yes (availability), 7 personal facts under Needs you.

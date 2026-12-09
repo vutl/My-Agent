@@ -1,5 +1,15 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-09 — S3d + S3e merged, live micro1 verified
+
+- Merged S3d (dependent-field passes, already-set values) and S3e into main; 102/102 extension tests.
+- Live micro1 (test profile, never submitted): details step fills LinkedIn, resume, State Hà Nội and the
+  dependent City Hanoi from saved answers; question step leaves personal facts (Q3–Q8) and excluded
+  commitments (Q2 hours, Q7 own-card purchases) to the user.
+- S3e guesses with a source are applied at once under "Check these"; "Correct — save" only persists.
+- Earlier "live hang" was the scratch script: `worker.evaluate` on a sleeping MV3 service worker never
+  returns. Set pairing storage from an extension page instead.
+
 ## 2026-12-09 — Career S3e screening suggestions
 
 - The extension and backend use shared option matching cases for compact place names, yes/no labels, and ambiguity.
