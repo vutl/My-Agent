@@ -95,3 +95,22 @@ for (const [reason, prefix] of [
   assert.equal(panel.order.at(-1), "save");
   assert.equal(questions.children.find((group) => group.dataset.group === "Filled").children[0].textContent, "Filled (1)");
 });
+
+test("saved confirmation is one spaced source chip without a repeated saved tag", async () => {
+  const panel = await filledPanel();
+  await nodes(panel.elements.get("questions")).find((node) => node.textContent === "yes").click();
+  const detail = nodes(panel.elements.get("questions")).find((node) => node.className === "detail" && node.textContent.includes("Saved for this context"));
+  assert.ok(detail);
+  const chip = detail.children.find((node) => node.className === "source-tag");
+  assert.equal(chip.textContent, "Saved for this context");
+  assert.equal(detail.children.at(-2).textContent, " ");
+  assert.equal((detail.textContent.match(/saved/gi) || []).length, 1);
+  assert.equal((panel.elements.get("status").textContent.match(/saved/gi) || []).length, 1);
+});
+
+test("reused saved answers have a separate source chip with text spacing", async () => {
+  const panel = await filledPanel({ answers: [{ ref: "q1", answer: ["Plus"], kind: "saved" }] });
+  const detail = nodes(panel.elements.get("questions")).find((node) => node.className === "detail" && node.textContent.startsWith("Plus"));
+  assert.match(detail.textContent, /Plus saved/);
+  assert.equal(detail.children.find((node) => node.className === "source-tag").textContent, "saved");
+});

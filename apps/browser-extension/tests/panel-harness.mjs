@@ -15,10 +15,12 @@ const deferred = () => {
 export function panelHarness(options = {}) {
   class Element {
     children = []; parentElement = null; listeners = new Map(); hidden = false; disabled = false;
-    value = ""; textContent = ""; style = {}; dataset = {};
+    value = ""; style = {}; dataset = {}; ownText = "";
+    set textContent(value) { this.ownText = value; this.children = []; }
+    get textContent() { return this.ownText + this.children.map((node) => node.textContent).join(""); }
     setAttribute(name, value) { this[name] = value; } classList = { add() {}, remove() {} };
     append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
-    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); }
     addEventListener(type, fn) { this.listeners.set(type, fn); }
     get selectedOptions() { return this.children.filter((node) => node.value === this.value); }
     get visible() { return !this.hidden && (!this.parentElement || this.parentElement.visible); }
@@ -46,11 +48,13 @@ export function panelHarness(options = {}) {
   const snapshots = [], order = [], captureArrived = deferred();
   const questions = options.questions || [question];
   const current = new Map(questions.map((q) => [q.ref, q.current]));
+  const discovered = () => options.discover ? options.discover(current) : questions;
+  const answerRequests = [];
   const page = { url: "https://jobs.example/jobs/123/apply", job: { title: "Engineer", text: "Application" } };
   runInNewContext(script, {
     document: {
       getElementById: (id) => elements.get(id), body: new Element(),
-      createElement: () => new Element(), createTextNode: (textContent) => ({ textContent }),
+      createElement: () => new Element(), createTextNode: (textContent) => Object.assign(new Element(), { textContent }),
     },
     setTimeout, TextEncoder,
     location: { search: "?tab=7" }, URLSearchParams, crypto: { randomUUID: () => "test-run" },
@@ -63,15 +67,16 @@ export function panelHarness(options = {}) {
           assert.equal(tabId, 7); messages.push(message);
           switch (message.type) {
             case "ping": return { ok: true, documentId: "original-document" };
-            case "scan": return { title: "Apply", url: page.url, fields: [], frames: [] };
-            case "plan-sections": return { adapter: "test", items: [{ id: "test-section", auto: true, action: "fill", changes: [] }], sections: [] };
+            case "scan": return { title: "Apply", url: page.url, fields: options.fields?.(current) || [], frames: [] };
+            case "fill": return { results: options.fill?.(message.actions) || [] };
+            case "plan-sections": return { adapter: options.sections === false ? null : "test", items: [{ id: "test-section", auto: true, action: "fill", changes: [] }], sections: [] };
             case "apply-sections":
               onMessage({ type: "aya-progress", done: 1, total: 1 });
               return { results: [{ id: "test-section", outcome: "done", fields: [] }] };
             case "job-context": return structuredClone(page);
             case "capture-page": captureArrived.resolve(); return { url: page.url, title: "Application", html: "<html>Private</html>" };
-            case "scan-questions": return questions;
-            case "read-options": return { ...questions.find((q) => q.ref === message.ref), current: current.get(message.ref) };
+            case "scan-questions": return discovered();
+            case "read-options": return { ...discovered().find((q) => q.ref === message.ref), current: current.get(message.ref) };
             case "choose": order.push("write"); current.set(message.question.ref, message.answer); return { ok: true, reason: "verified" };
             default: return {};
           }
@@ -84,12 +89,17 @@ export function panelHarness(options = {}) {
         case "/browser/documents":
           return { ok: true, json: async () => { queueMicrotask(connected.resolve); return { documents: [] }; } };
         case "/browser/profile-entries": return { ok: true, json: async () => ({}) };
+        case "/browser/profile-values": return { ok: true, json: async () => ({ values: options.values || {} }) };
         case "/browser/audit":
           audits.push(...JSON.parse(init.body).events);
           return { ok: true };
-        case "/browser/answers":
-          arrived.resolve(); if (!options.immediateAnswers) await held.promise;
-          return { ok: true, json: async () => ({ answers: options.answers || [{ ref: "q1", answer: ["Yes"], kind: "fact" }] }) };
+        case "/browser/answers": {
+          const data = JSON.parse(init.body); answerRequests.push(data.questions);
+          if (!options.holdAnswersAt || answerRequests.length === options.holdAnswersAt) arrived.resolve();
+          if (!options.immediateAnswers && (!options.holdAnswersAt || answerRequests.length === options.holdAnswersAt)) await held.promise;
+          return { ok: true, json: async () => ({ answers: typeof options.answers === "function" ? options.answers(data.questions)
+            : options.answers || [{ ref: "q1", answer: ["Yes"], kind: "fact" }] }) };
+        }
         case "/browser/answers/save":
           order.push("save");
           return { ok: !options.saveError, json: async () => options.saveError ? { detail: "storage unavailable" } : { saved: true, applicable: true } };
@@ -100,7 +110,7 @@ export function panelHarness(options = {}) {
       }
     },
   });
-  return { elements, messages, audits, connected, arrived, held, snapshots, order, captureArrived, current, page,
+  return { elements, messages, audits, connected, arrived, held, snapshots, order, captureArrived, current, page, answerRequests,
     changeContext: (kind = "title") => { if (kind === "url") page.url += "?job=other"; else page.job[kind === "prose" ? "text" : kind === "posting" ? "posting_id" : "title"] = "Changed"; },
     navigate: () => onUpdated(7, { status: "loading", url: page.url + "?job=other" }) };
 }

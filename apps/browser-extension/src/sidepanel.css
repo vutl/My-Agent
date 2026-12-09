@@ -29,7 +29,7 @@ h2 { font-size: 14px; margin: 16px 0 8px; }
 .track { height: 6px; background: #e5e5ea; border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
 .bar { height: 100%; width: 0; background: #2f6fde; transition: width .2s; }
 #apply-sections { margin: 8px 0; font-size: 12px; }
-.source-tag { color: #6e6e73; font-size: 11px; margin-left: 6px; }
+.source-tag { display: inline-block; color: #6e6e73; background: #f2f2f7; border-radius: 4px; padding: 1px 5px; font-size: 11px; margin-left: 4px; }
 .compatibility { display: none; }
 .question .answer-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .answer-editor[hidden] { display: none; }

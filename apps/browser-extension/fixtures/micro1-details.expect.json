@@ -1,0 +1,12 @@
+{
+  "fields": [
+    { "id": "", "kind": "text", "key": "linkedin", "disabled": false },
+    { "id": "react-select-2-input", "kind": "text", "key": null, "disabled": false },
+    { "id": "react-select-3-input", "kind": "text", "key": null, "disabled": true },
+    { "id": "react-select-4-input", "kind": "text", "key": null, "disabled": true },
+    { "id": "file", "kind": "file", "key": "resume", "disabled": false }
+  ],
+  "questions": [
+    { "question": "State", "kind": "choice", "options": [] }
+  ]
+}

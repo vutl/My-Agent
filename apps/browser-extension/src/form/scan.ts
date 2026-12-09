@@ -3,6 +3,7 @@
 import { classContext, clean, groupLabel, labelOf, sectionOf, stripFileNames, textOf, titleNear, visible } from "./dom";
 import { resolveForm } from "./resolve";
 import type { Field, Frame, Kind, Option, Owner, Scan } from "./types";
+import { COMBOS, comboRoot, widgetAnnouncementNodes } from "./widgets";
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
@@ -153,8 +154,14 @@ export function errorOf(control: Element): string {
 
 function nearbyGroupText(control: Element): string {
   let box = control.parentElement;
-  for (let depth = 0; box && depth < 3; depth++, box = box.parentElement) {
-    const text = clean(textOf(box));
+  for (let depth = 0; box && depth < 8; depth++, box = box.parentElement) {
+    if (box.tagName === "FORM" || box === document.body) break;
+    // Upload blocks can also contain a disabled picker of existing files. Its placeholder is
+    // not a label. Stop before a neighboring editable field or another upload input.
+    if (Array.from(box.querySelectorAll<HTMLInputElement>("input, select, textarea"))
+      .some((other) => other !== control && !(other.disabled && other.getAttribute("role") === "combobox"))) break;
+    const widgets = Array.from(box.querySelectorAll<HTMLElement>(COMBOS)).map((combo) => comboRoot(combo));
+    const text = stripFileNames(textOf(box, [...widgetAnnouncementNodes(), ...widgets]));
     if (text && text.length <= 120) return text;
   }
   return "";

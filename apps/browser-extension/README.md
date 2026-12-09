@@ -66,8 +66,10 @@ and a hostile page (instructions in labels, honeypots, a password field, referen
 
 ## Screening questions and saved choices (S3b)
 
-Fill runs flat fields, repeatable sections, a fresh question/options scan, then one bounded
-answer request. Grouped results show `fact`, `saved`, `none`, or **Aya’s guess — check**, plus
+Fill runs flat fields, repeatable sections, a fresh question/options scan, then a bounded
+answer request. When a pass changes values, Fill scans again and processes only newly available
+field/question refs, up to three passes total; counts include all passes. Equal profile values count
+as already set without changing ownership or firing input events. Grouped results show `fact`, `saved`, `none`, or **Aya’s guess — check**, plus
 the actual application result. Review every choice. **Apply and save** applies an explicit override,
 verifies the whole selection, then persists it. A persistence failure is reported separately.
 No handler submits the form; submit suppression is scoped to Aya's widget clicks.
@@ -184,7 +186,8 @@ untrusted HTML and must never become repository fixtures or model input.
 
 React, React DOM and react-select are devDependencies only. `npm test` builds their harness into the
 ignored `.test-bundle/`, separate from the production `dist/`. Static corpus expectations live beside
-sanitized fixtures. `AYA_FORM_CORPUS=/absolute/private/corpus node --test tests/corpus.test.mjs`
+sanitized fixtures, as ordered question arrays or `{ fields, questions }` objects. The details-step
+fixture covers the upload block beside a disabled existing-file picker. `AYA_FORM_CORPUS=/absolute/private/corpus node --test tests/corpus.test.mjs`
 also scans sibling expectations recursively; private capture scripts and external traffic are blocked.
 
 Round 4 validation (2026-12-09): the head agent installed React dependencies and regenerated the
