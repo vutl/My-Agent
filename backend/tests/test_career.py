@@ -3,10 +3,11 @@ import json
 import shutil
 from types import SimpleNamespace
 
+import pymupdf
 import pytest
 
-from app.career.profile import Profile, load_profile, save_profile
-from app.career.render import CVPlan, render
+from app.career.profile import Fact, Profile, load_profile, save_profile
+from app.career.render import CVPlan, RenderError, render, resolve, typst_source
 from app.career.tailor import TailorError, diff_against_master, numbers, rewrites, tailor, validate_plan
 
 needs_typst = pytest.mark.skipif(shutil.which("typst") is None, reason="typst not installed")
@@ -67,13 +68,79 @@ def test_master_cv_renders_every_usable_fact_and_hides_suggested_ones(tmp_path):
     assert "Led nothing" not in text and "Side Project" not in text
 
 
+def make_long_profile(extra_bullets=0):
+    """Public, synthetic two-page CV; no personal profile data belongs in fixtures."""
+    data = make_profile().model_dump()
+    for n in range(3):
+        data["experience"].append(dict(
+            id=f"long-job-{n}", org=f"Example Engineering Lab {n}", role="Software Engineer",
+            start="Jan 2021", end="Dec 2022", bullets=[fact(
+                f"long-{n}-{b}",
+                f"Delivered component {n}-{b} with documented interfaces and repeatable checks; "
+                "validated retrieval evidence and preserved source ownership across follow-up questions.")
+                for b in range(5)]))
+    data["projects"] = [dict(
+        id="public-project", name="Public Research Assistant", role="Developer", start="2025", end="Present",
+        bullets=[fact(f"project-{b}",
+                      f"Built workflow {b} for document research with source citations, persistent task state "
+                      "and recovery checks exercised through isolated fixtures.") for b in range(5)])]
+    profile = Profile.model_validate(data)
+    profile.projects[0].bullets.extend(Fact(
+        id=f"extra-{n}", text=f"Added workflow {n} with repeatable checks for document research, persistent "
+        "task state, source citations and recovery on restart.") for n in range(1, extra_bullets + 1))
+    return profile
+
+
+def test_cv_preamble_has_readable_spacing_and_semantic_hanging_bullets():
+    source = typst_source(resolve(make_profile(), CVPlan()))
+    for expected in ('margin: (x: 0.6in, y: 0.5in)', 'size: 10pt', 'leading = 0.62em',
+                     'paragraph-gap = 0.6em', 'bullet-gap = 0.9em', 'section-gap = 1.3em', 'rule-gap = 0.45em',
+                     'entry-gap = 1.15em', 'marker: [•]', 'body-indent: 0.55em',
+                     'font: ("Times New Roman", "Libertinus Serif")', '#h(1fr)',
+                     'h(0.5em) + [|] + h(0.5em)', 'text(style: "italic", body)',
+                     'text(weight: "bold", body)'):
+        assert expected in source
+    assert 'grid(' not in source and 'table(' not in source
+
+
 @needs_typst
-def test_a_cv_longer_than_the_page_limit_drops_its_least_important_bullets(tmp_path):
+@pytest.mark.parametrize("extra_bullets", [0, 14])
+def test_long_master_cv_fits_two_pages_without_removing_content(tmp_path, extra_bullets):
+    profile = make_long_profile(extra_bullets)
+    rendered = render(profile, CVPlan(), tmp_path / "out")
+    assert rendered.pages == 2 and rendered.trimmed == []
+    text = " ".join(rendered.text.split())
+    for f in profile.facts().values():
+        assert f.text in text
+    assert "Public Research Assistant" in text and "2025 - Present" in text and "Developer" in text
+    with pymupdf.open(rendered.pdf) as document:
+        lines = [line for block in document[0].get_text("dict")["blocks"]
+                 for line in block.get("lines", [])]
+    def line_index(prefix):
+        return next(i for i, line in enumerate(lines)
+                    if "".join(s["text"] for s in line["spans"]).lstrip("• ").startswith(prefix))
+
+    def line_start(prefix):
+        return lines[line_index(prefix)]["bbox"][:2]
+    # Check actual PDF geometry: wrapped text hangs under text, and bullets have breathing room.
+    # Text starts after the marker; the wrapped line aligns with the text, not with the bullet.
+    bullet_line = lines[line_index("Delivered component 0-0")]
+    text_x = next(span["bbox"][0] for span in bullet_line["spans"] if "Delivered" in span["text"])
+    wrapped = lines[line_index("Delivered component 0-0") + 1]["bbox"][:2]
+    assert wrapped[0] == pytest.approx(text_x, abs=1.0)
+    # Bullets are separated by more than one line pitch.
+    first, second = line_start("Built a speech"), line_start("Curated a")
+    assert second[1] - first[1] >= 15
+
+
+@needs_typst
+def test_an_overlong_cv_tries_compact_spacing_then_trims_and_reports_bullets(tmp_path):
     long_bullets = [fact(f"a-{n}", f"Bullet number {n} " + "with a long explanation of the work " * 6) for n in range(40)]
     profile = make_profile(experience=[dict(id="job-a", org="Acme Lab", role="Engineer", bullets=long_bullets)])
     rendered = render(profile, CVPlan(), tmp_path / "out", max_pages=1)
     assert rendered.pages == 1 and rendered.trimmed
-    assert "Bullet number 0 " in rendered.text and "Bullet number 39 " not in rendered.text
+    assert all(item.startswith("Acme Lab: Bullet number") for item in rendered.trimmed)
+    assert "Bullet number 0 " in rendered.text  # the most important (first) bullets stay
 
 
 def test_plan_validation_keeps_only_what_the_profile_supports():
@@ -184,3 +251,18 @@ def test_old_profile_roundtrip_keeps_private_fields_out_of_cv_content(tmp_path):
     old = make_profile().model_dump(exclude={"languages", "self_id", "study_mode"})
     restored = Profile.model_validate(old)
     assert restored.version == 1 and restored.languages == [] and restored.study_mode == ""
+
+
+@needs_typst
+def test_emphasis_is_bold_in_the_cv_only(tmp_path):
+    profile = make_profile()
+    fact = profile.experience[0].bullets[0]
+    phrase = fact.text.split()[1]
+    fact.emphasis = [phrase, "not in the text"]
+    rendered = render(profile, CVPlan(), tmp_path / "out")
+    assert f'#strong("{phrase}")' in rendered.source.read_text()
+    assert "**" not in rendered.text and fact.text in " ".join(rendered.text.split())
+    with pymupdf.open(rendered.pdf) as document:
+        spans = [span for page in document for block in page.get_text("dict")["blocks"]
+                 for line in block.get("lines", []) for span in line["spans"]]
+    assert any(phrase in span["text"] and span["flags"] & 16 for span in spans)  # bold font flag

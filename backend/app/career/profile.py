@@ -34,6 +34,8 @@ class Fact(BaseModel):
     id: str
     text: str
     skills: list[str] = Field(default_factory=list)
+    # Phrases of ``text`` the printed CV shows in bold (key results). Text stays plain everywhere else.
+    emphasis: list[str] = Field(default_factory=list)
     source: str = ""
     status: Status = "from_cv"
 
