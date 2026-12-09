@@ -253,6 +253,9 @@ const REASONS: Record<string, string> = {
   no_present_option: "this form has no 'Present': pick the expected graduation date",
   page_value: "the page already has a value; tick the item to replace it",
   no_matching_option: "no matching option in the list; pick it yourself",
+  similar_saved: "Like your answer to",
+  inferred_from_saved: "Like your answer to",
+  inferred_from_profile: "From your profile",
 };
 
 async function runSections() {
@@ -344,7 +347,8 @@ async function runQuestions() {
   for (const question of [...questions, ...unread]) {
     const answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: unread.includes(question) ? "options_unavailable" : "evidence_missing" };
     let result: ChoiceResult = { ok: false, reason: "none" };
-    if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length) {
+    const needsConfirmation = answer.kind === "guess" && answer.source;
+    if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length && !needsConfirmation) {
       result = await send<ChoiceResult>({ type: "choose", question, answer: answer.answer, context });
     }
     rows.push({ question, answer, outcome: result.ok ? "Applied and verified" : result.reason === "none" ? "You choose" : `Kept current value (${result.reason})` });
@@ -367,9 +371,14 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
     const currentAnswer = (row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ");
     if (row.answer.kind === "guess") {
       const guess = document.createElement("span"); guess.textContent = `Aya’s guess: ${row.answer.answer.join(", ")}`
-        + (row.outcome === "Applied and verified" ? " · Applied and verified " : ` · ${row.outcome} `); detail.append(guess);
+        + (row.answer.source ? " " : ` · ${row.outcome} `); detail.append(guess);
       const compatibility = document.createElement("span"); compatibility.className = "compatibility"; compatibility.textContent = "Aya’s guess — check";
       detail.append(compatibility);
+      if (row.answer.source && REASONS[row.answer.reason]) {
+        const source = document.createElement("div");
+        source.textContent = `${REASONS[row.answer.reason]}: “${row.answer.source}”`;
+        detail.append(source);
+      }
     } else if (currentAnswer) {
       const value = document.createElement("span"); value.textContent = currentAnswer; detail.append(value);
       const source = document.createElement("span"); source.className = "source-tag";
@@ -385,6 +394,7 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
     }
     const editor = document.createElement("div"); editor.className = "answer-editor";
     const renderedRow = { node: box, group: (row.answer.kind === "guess" ? "Check these" : row.outcome === "Applied and verified" || row.question.current.length ? "Filled" : "Needs you") as Group };
+    let confirmControl: HTMLButtonElement | null = null;
     const applyAnswer = (answer: string[]) => exclusive(async () => {
       if (!bridge) return;
       if (!answer.length || answer.some((a) => !a.trim())) return status("Enter an answer first.");
@@ -411,6 +421,7 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
         detail.textContent = `${answer.join(", ")} · Applied and verified · ${saved.applicable ? "Saved for this context" : "Saved; confirmation required next time"}`;
         const savedTag = document.createElement("span"); savedTag.className = "source-tag"; savedTag.textContent = "saved"; detail.append(savedTag);
         renderedRow.group = "Filled";
+        if (confirmControl) confirmControl.hidden = true;
         status(detail.textContent, "ok"); renderGroups();
       } catch (error) { status(`Applied and verified, but saving failed: ${(error as Error).message}`, "error"); }
     });
@@ -452,6 +463,11 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       change.addEventListener("click", () => { editor.hidden = !editor.hidden; }); changeControl = change;
     }
     box.append(label, detail);
+    if (row.answer.kind === "guess" && row.answer.source) {
+      confirmControl = document.createElement("button"); confirmControl.textContent = "Apply and save";
+      confirmControl.addEventListener("click", () => applyAnswer(row.answer.answer));
+      box.append(confirmControl);
+    }
     if (changeControl) box.append(changeControl);
     box.append(editor); questionRows.push(renderedRow);
   }

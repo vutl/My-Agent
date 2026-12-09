@@ -1,5 +1,14 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-09 — Career S3e screening suggestions
+
+- The extension and backend use shared option matching cases for compact place names, yes/no labels, and ambiguity.
+  Similar confirmations and model suggestions with saved or profile evidence appear with their source under
+  **Check these**. **Apply and save** verifies the form change and saves the current question.
+- Focused backend tests **235 passed**. Full backend **3339 passed, 13 skipped** with the existing
+  desktop dependencies on `NODE_PATH`. Extension typecheck and build passed, and all **91 tests**
+  passed under a loopback-only outbound IP policy.
+
 ## 2026-12-09 — Career S3c merged
 
 2026-12-09 — Career S3c accepted and merged (0e98f99): generic question text (preceding label blocks, numbering stripped), ARIA + react-select comboboxes, text/number questions, one-click Fill (no Scan), ask-once answers saved per question, availability rule from study_mode, paired `POST /browser/snapshot` into data/career/form-corpus, cleaner panel. Real micro1 DOM fixture + real react-select with the page's own options; extension **85/85**, backend **3261 passed / 10 skipped**; Codex review approve; semi-live run with the real backend (:7777) on the micro1 DOM: 8/8 questions found, Q2 = Yes (availability), 7 personal facts under Needs you.

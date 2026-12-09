@@ -1,4 +1,5 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
+- [x] 2026-12-09 Career S3e browser suite passed all 91 tests under a loopback-only outbound IP policy.
 - 2026-12-09 Career S3c: try the reloaded extension on the logged-in micro1 form (not yet verified on the live site; the test page re-mounts react-select on the captured DOM). Use **Send page to Aya** for any form that fails, then add the capture + `.expect.json` to the corpus. Next widget families: Radix/Headless UI listboxes, cross-origin iframe forms, Workday.
 - 2026-12-08 Long-term plan (one runtime, several clients, strict mode, VS Code/terminal/web/iPhone clients): [docs/plans/LONG-TERM-PLAN.md](../plans/LONG-TERM-PLAN.md). Phase 0 first: no personal data or `.env` in coding worktrees; auth on `/career/*`.
 - 2026-12-07 Career: S3a rest (Native Messaging pairing, Workday adapter, generic repeatable sections, atsx flat comboboxes), then S3b (job intake, screening answers, mapping cache); extension gaps: react-select comboboxes, cross-origin iframe forms, harness H1 reliability fixes; revoke secrets in the archived job crawler.
