@@ -61,11 +61,12 @@ export async function fillText(control: HTMLInputElement | HTMLTextAreaElement, 
   return control.value === value ? { ok: true } : { ok: false, reason: "readback_mismatch" };
 }
 
-export const COMBOS = ".ud__select, .ud-select, .ant-select, .atsx-select, [role='combobox']";
+export const COMBOS = ".ud__select, .ud-select, .ant-select, .atsx-select, [role='combobox'], button[aria-haspopup='listbox']";
 const SELECTIONS = ".atsx-select-selection-selected-value, .ant-select-selection-item, .ud__select-selection-item, .ud__select-selection-selected-value, .ud-select-selection-item";
 const OPTION_SELECTOR = "[role='option'], .ud__select__list__item, .ud__select-item-option, .ud__select-dropdown-menu-item, .ud-select-item-option, .ant-select-item-option, .atsx-select-dropdown-menu-item";
 const multiple = new WeakMap<Element, boolean>();
 const openedFrom = new Map<Element, Set<Element>>();
+const inputCommitments = new WeakMap<HTMLInputElement, string>();
 const classTokens = (node: Element) => Array.from(node.classList);
 const reactControl = (node: Element) => classTokens(node).some((c) => c.endsWith("__control") || /^css-.+-control$/.test(c))
   && !!node.querySelector("input[role='combobox']");
@@ -79,7 +80,7 @@ export function comboFamily(combo: Element) {
   const react = reactControl(root);
   const prefix = classTokens(root).find((c) => c.endsWith("__control"))?.slice(0, -"__control".length);
   const part = (name: string) => prefix ? `.${CSS.escape(prefix + "__" + name)}` : `[class*='css-'][class$='-${name}']`;
-  const searches = Array.from(root.querySelectorAll<HTMLInputElement>("input"));
+  const searches = [...(root instanceof HTMLInputElement ? [root] : []), ...root.querySelectorAll<HTMLInputElement>("input:not([type='hidden'])")];
   const trigger = react ? root : root.querySelector("[role='combobox'], button[aria-haspopup], .ud__select__selector, .ud__select-selector, .ud__select-selection, .ud-select-selector, .ant-select-selector") || root;
   const displays = Array.from(root.querySelectorAll(react ? `${part("single-value")}, ${part("multi-value__label")}, [class$='-multiValue'] > :first-child` : SELECTIONS));
   // CSS-only react-select uses emotion's camelCase suffixes for value components.
@@ -90,13 +91,13 @@ export function comboFamily(combo: Element) {
   }
   const references = new Set<Element>();
   const announcements = new Set<Element>();
-  for (const node of [root, ...searches]) {
+  for (const node of new Set([root, trigger, ...searches])) {
     for (const attr of ["aria-controls", "aria-owns", "aria-describedby"]) {
       for (const id of (node.getAttribute(attr) || "").split(/\s+/).filter(Boolean)) {
         const found = document.getElementById(id);
         if (!found) continue;
         if (attr !== "aria-describedby") references.add(found);
-        else if (!found.matches("label, legend") && (found.matches("[aria-live], [role='log']") || /(?:live-region|aria-selection|placeholder)$/.test(id))) announcements.add(found);
+        else if (!found.matches("label, legend") && (found.matches("[aria-live], [role='log']") || /(?:live-region|aria-selection)$/.test(id))) announcements.add(found);
       }
     }
   }
@@ -115,10 +116,26 @@ export function comboFamily(combo: Element) {
 
 export function comboRoot(combo: Element): Element { return comboFamily(combo).root; }
 export function comboTrigger(combo: Element): Element { return comboFamily(combo).trigger; }
+/** Nonempty search text is not a selection, but still belongs to the user. */
+export function comboHasUncommittedInput(combo: Element): boolean {
+  const selected = comboSelections(combo);
+  return comboFamily(combo).searches.some((input) => !!input.value && !selected.includes(input.value));
+}
 export function comboSelections(combo: Element): string[] {
   const family = comboFamily(combo);
   if (family.displays.length) return family.displays.map((e) => e.getAttribute("title") || e.textContent?.trim() || "").filter(Boolean);
   if (family.react) return [];
+  if (family.root instanceof HTMLInputElement) {
+    const input = family.root, value = input.value;
+    if (input.getAttribute("aria-expanded") !== "true") {
+      inputCommitments.set(input, value);
+      return value ? [value] : [];
+    }
+    // Opening a populated control must not erase its committed readback. While searching,
+    // focus (aria-activedescendant) alone says nothing about which option was selected.
+    const selected = [...family.references].flatMap((popup) => Array.from(popup.querySelectorAll("[role='option'][aria-selected='true']")));
+    return value && (inputCommitments.get(input) === value || selected.some((option) => option.textContent?.trim() === value)) ? [value] : [];
+  }
   const clone = family.root.cloneNode(true) as Element;
   clone.querySelectorAll("[class*='placeholder'], input, [class*='mirror'], [aria-live], [role='log']").forEach((node) => node.remove());
   const text = (clone.textContent || "").replace(/\s+/g, " ").trim();
@@ -147,6 +164,7 @@ export function listboxOf(combo: Element): Element | null {
 }
 export function openCombo(combo: Element): void {
   const family = comboFamily(combo);
+  comboSelections(combo); // remember an input's collapsed value before it becomes a search box
   openedFrom.set(family.root, new Set(openPopups()));
   press(family.trigger);
 }
@@ -168,6 +186,11 @@ export function widgetContextExclusions(): Element[] {
   return [...excluded];
 }
 
+/** Label resolution shares the same bounded announcement ownership as context extraction. */
+export function widgetAnnouncementNodes(): Element[] {
+  return [...new Set(Array.from(document.querySelectorAll(COMBOS)).flatMap((combo) => [...comboFamily(combo).announcements]))];
+}
+
 function closeCombo(combo: Element): void {
   const family = comboFamily(combo);
   if (!family.react || family.searches.some((input) => input.getAttribute("aria-expanded") === "true")) {
@@ -181,6 +204,8 @@ function closeCombo(combo: Element): void {
  * that matches one of the candidates, check the selection shows it.
  */
 export async function chooseCombo(combo: Element, candidates: string[], search = "", guard: Guard = () => true): Promise<Outcome> {
+  if (!guard()) return { ok: false, reason: "stale" };
+  if (comboHasUncommittedInput(combo)) return { ok: false, reason: "user_value" };
   if (!guard() || !(await closePopups())) return { ok: false, reason: "stale" };
   combo = comboRoot(combo);
   try {
@@ -190,7 +215,7 @@ export async function chooseCombo(combo: Element, candidates: string[], search =
     if (!guard()) return { ok: false, reason: "stale" };
     openCombo(combo);
     let listbox = await waitFor(() => listboxOf(combo), 1500);
-    const input = combo.querySelector("input") as HTMLInputElement | null;
+    const input = comboFamily(combo).searches[0];
     if (search && input) {
       // Site search is often a plain substring match: "Chung Ang University" misses "Chung-Ang University".
       // Try the full name, then its first two words, then the first word.
@@ -268,10 +293,10 @@ export async function closePopups(): Promise<boolean> {
   // Escape only open families: a closed clearable react-select can erase its value on Escape.
   for (const combo of document.querySelectorAll(COMBOS)) {
     const family = comboFamily(combo);
-    if (family.react && (family.searches.some((input) => input.getAttribute("aria-expanded") === "true") || [...family.references].some(shown))) {
-      const input = family.searches[0];
-      input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
-      input?.blur();
+    if (family.root.getAttribute("aria-expanded") === "true" || family.searches.some((input) => input.getAttribute("aria-expanded") === "true") || listboxOf(combo)) {
+      const target = (family.searches[0] || family.trigger) as HTMLElement;
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+      target.blur();
     }
   }
   if (!openPopups().length) return closed();

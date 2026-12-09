@@ -2,7 +2,7 @@
 import { optionLabel, questionLabel, rendered, sectionOf, visible } from "./dom";
 import { Registry } from "./scan";
 import { encode, owned, remember } from "./ownership";
-import { closePopups, COMBOS, comboFamily, comboMultiple, comboOptions, comboRoot, comboSelections, fillText, openCombo, press, sleep, waitFor, widgetContextExclusions } from "./widgets";
+import { closePopups, COMBOS, comboFamily, comboHasUncommittedInput, comboMultiple, comboOptions, comboRoot, comboSelections, fillText, openCombo, press, sleep, waitFor, widgetContextExclusions } from "./widgets";
 
 export interface Question {
   ref: string;
@@ -29,7 +29,9 @@ function selections(target: Target): string[] {
   if (target.kind === "select") return Array.from((target.root as HTMLSelectElement).selectedOptions)
     .filter((o) => o.value && !o.disabled && !/^select|^choose|^-+$|^please /i.test(o.text.trim())).map((o) => o.text.trim());
   if (target.kind === "group") return (target.controls as HTMLInputElement[]).filter((c) => c.checked).map(optionLabel);
-  return comboSelections(target.root).filter((text) => !/^please (choose|select)|^select|^choose$/i.test(text));
+  const current = comboSelections(target.root);
+  if (target.root instanceof HTMLInputElement || comboFamily(target.root).displays.length) return current;
+  return current.filter((text) => !/^(?:please )?(?:choose|select)(?: an? (?:option|value))?[.\u2026\s]*$/i.test(text));
 }
 function options(target: Target): string[] {
   if (target.kind === "text") return [];
@@ -149,7 +151,7 @@ export class Questions {
     if (!guard() || !same(initial, expected.current)) return fail("stale");
     if (!answer.length || new Set(answer).size !== answer.length || (!expected.multi && answer.length !== 1)
         || (target.kind !== "text" && answer.some((a) => !expected.options.includes(a)))) return fail("no_matching_option");
-    if (initial.length && !owned(target.root, initial)) return fail("user_value");
+    if (initial.length && !owned(target.root, initial) || target.kind === "combo" && comboHasUncommittedInput(target.root)) return fail("user_value");
     if (target.kind === "text") {
       const control = target.root as HTMLInputElement | HTMLTextAreaElement;
       if (!answer[0].trim() || answer[0].length > 500 || (control.maxLength >= 0 && answer[0].length > control.maxLength)) return fail("invalid_value");

@@ -1,4 +1,5 @@
 /** DOM helpers: visible text, visibility, label resolution, section context. Page text is data only. */
+import { COMBOS, widgetAnnouncementNodes } from "./widgets";
 
 const SKIP_TEXT = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SELECT", "OPTION", "TEXTAREA", "INPUT", "BUTTON"]);
 const REQUIRED_MARK = /\s*(\*|✱|\(required\)|\(bắt buộc\)|\(필수\)|required)\s*$/i;
@@ -10,16 +11,17 @@ export function clean(text: string): string {
 }
 
 /** Text of a node without the text of nested controls (option lists, typed values, buttons). */
-export function textOf(node: Node | null): string {
+export function textOf(node: Node | null, announcements = widgetAnnouncementNodes()): string {
   if (!node) return "";
   if (node.nodeType === Node.TEXT_NODE) return node.textContent || "";
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;
+  if (announcements.some((announcement) => announcement.contains(element))) return "";
   if (SKIP_TEXT.has(element.tagName) || element.getAttribute("aria-hidden") === "true") return "";
   // Hidden hints inside a label ("No location found") are not part of what the user reads.
   if ((element as HTMLElement).hidden || (element.isConnected && getComputedStyle(element).display === "none")) return "";
   let out = "";
-  for (const child of Array.from(element.childNodes)) out += " " + textOf(child);
+  for (const child of Array.from(element.childNodes)) out += " " + textOf(child, announcements);
   return out;
 }
 
@@ -84,7 +86,7 @@ export function nearbyText(element: Element): string {
   let node: Element | null = element;
   for (let depth = 0; node && depth < 3; depth++, node = node.parentElement) {
     for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-      if (sibling.querySelector("input, select, textarea")) break;
+      if (sibling.matches(`input, select, textarea, ${COMBOS}`) || sibling.querySelector(`input, select, textarea, ${COMBOS}`)) break;
       const value = clean(textOf(sibling));
       if (value && value.length <= 120) return value;
       if (value) break;
@@ -109,7 +111,10 @@ export function optionLabel(element: Element): string {
 
 /** Resolve a whole question separately from its option labels, including unassociated labels. */
 export function questionLabel(controls: HTMLElement[], anchor = controls[0]): string {
-  const labelText = (node: Element | null) => node?.getAttribute("title") || node?.querySelector("[title]")?.getAttribute("title") || textOf(node);
+  const announcements = widgetAnnouncementNodes();
+  const announcement = (node: Element) => announcements.some((owned) => owned.contains(node));
+  const labelText = (node: Element | null): string => !node || announcement(node) ? "" : node.getAttribute("title")
+    || Array.from(node.querySelectorAll("[title]")).find((child) => !announcement(child))?.getAttribute("title") || textOf(node, announcements);
   const isGroup = controls.some((c) => /^(radio|checkbox)$/.test((c as HTMLInputElement).type));
   const ids = isGroup ? null : anchor.getAttribute("aria-labelledby");
   const explicit = (ids ? ids.split(/\s+/).map((id) => labelText(document.getElementById(id))).join(" ") : "") || (!isGroup && anchor.getAttribute("aria-label"));
@@ -123,7 +128,7 @@ export function questionLabel(controls: HTMLElement[], anchor = controls[0]): st
   for (let depth = 0; box && depth < 12; depth++, box = box.parentElement) {
     // Stop as soon as this ancestor includes a neighboring question's controls. Inputs inside the
     // anchor (a custom picker) are part of this question, including its hidden form value.
-    const other = Array.from(box.querySelectorAll("input, select, textarea, [role='combobox']"))
+    const other = Array.from(box.querySelectorAll(`input, select, textarea, ${COMBOS}`))
       .some((c) => !controls.some((own) => own === c || own.contains(c)) && !anchor.contains(c));
     if (other) break;
     const legend = box.tagName === "FIELDSET" ? box.querySelector(":scope > legend") : null;
@@ -131,7 +136,7 @@ export function questionLabel(controls: HTMLElement[], anchor = controls[0]): st
     const named = box.getAttribute("aria-label") || byIds(box.getAttribute("aria-labelledby"));
     if (named && /^(group|radiogroup)$/.test(box.getAttribute("role") || "")) return questionText(named);
     const labels = Array.from(box.querySelectorAll("legend, label, [class*='-label'], [class*='__label'], [role='heading'], p, h1, h2, h3, h4, h5, h6, [data-question]"))
-      .filter((label) => rendered(label) && !anchor.contains(label) && !label.querySelector("input, select, textarea, [role='combobox']")
+      .filter((label) => !announcement(label) && rendered(label) && !anchor.contains(label) && !label.querySelector(`input, select, textarea, ${COMBOS}`)
         && !(label instanceof HTMLLabelElement && label.control)
         && !!(label.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING));
     const label = labels.filter((candidate) => !labels.some((outer) => outer !== candidate && outer.contains(candidate))).at(-1);
@@ -141,7 +146,7 @@ export function questionLabel(controls: HTMLElement[], anchor = controls[0]): st
     while (branch.parentElement && branch.parentElement !== box && box.contains(branch)) branch = branch.parentElement;
     if (branch.parentElement === box) {
       for (let previous = branch.previousElementSibling; previous; previous = previous.previousElementSibling) {
-        if (previous.matches("input, select, textarea, [role='combobox']") || previous.querySelector("input, select, textarea, [role='combobox']")) break;
+        if (previous.matches(`input, select, textarea, ${COMBOS}`) || previous.querySelector(`input, select, textarea, ${COMBOS}`)) break;
         if (previous instanceof HTMLLabelElement && previous.control) continue;
         if (!rendered(previous)) continue;
         const nearby = questionText(labelText(previous));

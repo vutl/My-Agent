@@ -110,6 +110,29 @@ def _affirmative_authorization(text: str, code: str) -> bool:
                for pattern in patterns if (match := re.fullmatch(pattern, statement)))
 
 
+def _commitment_hours(question: str) -> float | None:
+    # Recognize only positive, unconditional capacity questions. Profile capacity cannot answer
+    # questions about inability, restrictions, or extra conditions such as weekends/relocation.
+    weekly = r"\b(\d+(?:\.\d+)?)\s+hours?\s*(?:(?:per|a|each)\s+week|/\s*week|weekly)"
+    amount = rf"(?:up to |at least |approximately )?{weekly}"
+    prompt = re.sub(r"\s+", " ", question).strip().casefold()
+    requirement = rf"^(?:this|the) (?:project|role|position|job|assignment) requires (?:a )?(?:commitment of )?{amount}\.\s*"
+    intro = re.match(requirement, prompt)
+    if intro:
+        prompt = prompt[intro.end():]
+    commitment = rf"(?:{amount}|that amount of time|this amount of time)" if intro else amount
+    action = r"(?:commit|dedicate|devote|allocate|work)"
+    modal = r"(?:can|could|will|would) you"
+    patterns = [
+        rf"{modal} (?:be (?:available|able|willing) to )?{action} (?:to )?{commitment}",
+        rf"(?:are you|{modal} be) available (?:for|to {action}) {commitment}",
+        rf"are you (?:able|willing) to {action} (?:to )?{commitment}",
+    ]
+    if not any(re.fullmatch(pattern + r"\??", prompt) for pattern in patterns):
+        return None
+    return max(float(n) for n in re.findall(weekly, question, re.I))
+
+
 def rule(profile, job: dict, q: ScreeningQuestion):
     kind = category(q.question, q.options)
     if kind in {"authorization", "sponsorship"}:
@@ -155,6 +178,9 @@ def rule(profile, job: dict, q: ScreeningQuestion):
         text = normalize(q.question)
         weekly = re.search(r"\b(\d+(?:\.\d+)?)\s+hours?\s*(?:(?:per|a|each)\s+week|/\s*week|weekly)", q.question, re.I)
         if weekly and re.search(r"availab|dedicate|commit", text):
+            required = _commitment_hours(q.question)
+            if required is None:
+                return [], "availability_missing"
             # Affirmative capacity only. A schedule, missing fact or insufficient capacity cannot
             # establish this commitment; conflicting/negated evidence always asks the applicant.
             blocked = re.search(r"\b(no|not|never|cannot|can t|unable|insufficient|unsure|uncertain|only|less than)\b", mode)
@@ -162,7 +188,7 @@ def rule(profile, job: dict, q: ScreeningQuestion):
             blocked = blocked or re.search(r"\d+\s*[-–]\s*\d+", profile.study_mode)
             affirmative = re.search(r"\b(?:available|availability|can commit|can dedicate|able to commit)\b", mode)
             flexible = re.search(r"\bflexible\b", mode) and re.search(r"\b(?:studies|study|studying)\b", mode)
-            if not blocked and affirmative and ((capacity and all(float(n) >= float(weekly[1]) for n in capacity)) or (not capacity and flexible)):
+            if not blocked and affirmative and ((capacity and all(float(n) >= required for n in capacity)) or (not capacity and flexible)):
                 return _yesno(q.options, True), "availability"
             return [], "availability_missing"
         if mode in {"part time", "online", "evening"} and re.search(r"study|studying|education", text):

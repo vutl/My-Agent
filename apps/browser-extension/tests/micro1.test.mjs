@@ -56,13 +56,18 @@ for (const settings of [{}, { prefix: "other-picker", portal: true }, { cssOnly:
     const context = await call({ type: "job-context" });
     const label = "Which ChatGPT plan are you currently on?";
     assert.ok(context.job.text.includes(label), "question labels are job context");
+    const before = (await call({ type: "scan-questions" }))[3];
+    assert.equal(before.question, label);
     const input = page.locator("input[role=combobox]").first();
     await input.click();
+    assert.equal((await call({ type: "scan-questions" }))[3].question, label);
     assert.deepEqual(await call({ type: "job-context" }), context);
     await input.fill("Pl");
     assert.deepEqual(await call({ type: "job-context" }), context);
     await page.keyboard.press("Escape"); await input.blur();
     const q = await read(3);
+    assert.equal(q.question, label, "opening the menu must preserve the question label");
+    assert.equal((await call({ type: "scan-questions" }))[3].question, label, "cleanup must preserve the question label");
     assert.deepEqual(q.options, ["Free", "Plus", "Pro"]);
     assert.equal(q.multi, !!settings.multi);
     assert.deepEqual(q.current, []);
@@ -97,6 +102,19 @@ test("real react-select edits are user-owned even with confirmed and open focuse
   assert.deepEqual(edited.current, ["Plus"]);
   assert.equal((await call({ type: "choose", question: edited, answer: ["Pro"], context, confirmed: true })).reason, "user_value");
   assert.deepEqual((await read(3)).current, ["Plus"]);
+});
+
+test("react-select search after an Aya selection remains user-owned input", async () => {
+  await mount();
+  const context = await call({ type: "job-context" }), q = await read(3);
+  assert.equal((await call({ type: "choose", question: q, answer: ["Plus"], context })).reason, "verified");
+  const input = page.locator("input[role=combobox]").first();
+  await input.fill("Pr");
+  const pending = (await call({ type: "scan-questions" }))[3];
+  assert.deepEqual(pending.current, ["Plus"]);
+  assert.equal((await call({ type: "choose", question: pending, answer: ["Pro"], context, confirmed: true })).reason, "user_value");
+  assert.equal(await input.inputValue(), "Pr");
+  assert.deepEqual(await call({ type: "job-context" }), context);
 });
 
 for (const change of ["prose", "title", "posting", "url"]) {

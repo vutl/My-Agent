@@ -556,6 +556,44 @@ def test_weekly_commitment_decimal_capacity_and_uncertain_ranges(tmp_path, mode,
     assert run(tmp_path, make_profile(study_mode=mode), request(q), Client("{}"))[0]["answer"] == expected
 
 
+@pytest.mark.parametrize("text", [
+    "Are you unable to commit 15 hours per week?",
+    "Are you unavailable for 15 hours per week?",
+    "Can you not commit 15 hours per week?",
+    "Can't you commit 15 hours per week?",
+    "Would committing 15 hours per week be impossible?",
+    "Can you commit 15 hours per week and work every weekend?",
+    "Can you commit 15 hours per week or relocate?",
+    "Can you commit 15 hours per week without taking leave?",
+    "Can you commit 15 hours per week, including nights?",
+    "Do you have any restrictions on your availability for 15 hours per week?",
+])
+def test_weekly_commitment_unsupported_question_polarity_and_conditions(tmp_path, text):
+    client = Client("{}")
+    result = run(tmp_path, make_profile(study_mode="Available for 20 hours per week"), request(question(text)), client)[0]
+    assert result["answer"] == []
+    assert result["kind"] == "none"
+    assert client.calls == []
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Are you available for 12 hours/week?", ["Yes"]),
+    ("Will you be able to dedicate up to 18 hours per week?", ["Yes"]),
+    ("Could you be available for 20 hours each week?", ["Yes"]),
+    ("Are you willing to commit to 20 hours weekly?", ["Yes"]),
+    ("Can you commit 20.5 hours/week?", []),
+    ("The role requires 15 hours per week. Can you commit 25 hours per week?", []),
+    ("The assignment requires 18 hours weekly. Are you available to dedicate that amount of time?", ["Yes"]),
+    ("The role requires 25 hours per week. Would you be available for this amount of time?", []),
+])
+def test_weekly_commitment_affirmative_question_and_full_capacity(tmp_path, text, expected):
+    client = Client("{}")
+    result = run(tmp_path, make_profile(study_mode="Available for 20 hours per week"), request(question(text)), client)[0]
+    assert result["answer"] == expected
+    assert result["kind"] == ("fact" if expected else "none")
+    assert client.calls == []
+
+
 
 def test_question_remembrance_preserves_third_party_section_scopes(tmp_path):
     from app.career.answers import SaveRequest

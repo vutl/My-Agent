@@ -4,9 +4,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import { build } from "esbuild";
 
 const { outputFiles } = await build({ entryPoints: ["src/form/widgets.ts"], bundle: true, format: "esm", write: false });
-const { comboTrigger, listboxOf, closePopups, openCombo } = await import(
+const { comboTrigger, comboSelections, comboHasUncommittedInput, listboxOf, closePopups, openCombo } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`);
-const original = Object.fromEntries(["document", "getComputedStyle", "KeyboardEvent", "MouseEvent", "PointerEvent", "window"].map((key) => [key, globalThis[key]]));
+const original = Object.fromEntries(["document", "getComputedStyle", "KeyboardEvent", "MouseEvent", "PointerEvent", "HTMLInputElement", "window"].map((key) => [key, globalThis[key]]));
 let root, trigger, input, popup, events;
 
 beforeEach(() => {
@@ -23,9 +23,11 @@ beforeEach(() => {
     || (s.trim() === "[role='combobox']" && element.role === "combobox"));
   root = { className: "ud__select", classList: ["ud__select"], parentElement: null, closest: () => root, getAttribute: () => null,
     querySelectorAll: () => [],
+    cloneNode: () => ({ textContent: "", querySelectorAll: () => [] }),
     querySelector: (selector) => [trigger, input].find((element) => matches(element, selector)) || null };
   trigger.dispatchEvent = () => {}; trigger.click = () => { popup.hidden = false; };
   globalThis.window = {};
+  globalThis.HTMLInputElement = class {};
   globalThis.MouseEvent = globalThis.PointerEvent = class {};
   globalThis.document = {
     addEventListener() {}, removeEventListener() {},
@@ -58,4 +60,27 @@ test("UD discovers only its newly visible dropdown without ARIA linking and clos
   assert.equal(await closePopups(), true);
   assert.deepEqual(events, ["Escape"]);
   assert.equal(listboxOf(root), null);
+});
+
+test("plain input readback separates committed values from search and active-option focus", () => {
+  const attrs = { "aria-expanded": "false", "aria-controls": "choices" };
+  const control = Object.assign(new HTMLInputElement(), {
+    classList: [], parentElement: null, value: "Existing choice",
+    closest: () => null, querySelector: () => null, querySelectorAll: () => [],
+    getAttribute: (name) => attrs[name] || null,
+  });
+  document.getElementById = (id) => id === "choices" ? popup : null;
+  assert.deepEqual(comboSelections(control), ["Existing choice"]);
+  attrs["aria-expanded"] = "true";
+  assert.deepEqual(comboSelections(control), ["Existing choice"], "opening preserves a populated input");
+  control.value = "Search";
+  attrs["aria-activedescendant"] = "focused-option";
+  assert.deepEqual(comboSelections(control), [], "active option alone is not a selection");
+  assert.equal(comboHasUncommittedInput(control), true, "search text remains protected user input");
+  popup.querySelectorAll = () => [{ textContent: "Search" }];
+  assert.deepEqual(comboSelections(control), ["Search"], "an explicitly selected option proves commitment");
+  assert.equal(comboHasUncommittedInput(control), false);
+  attrs["aria-expanded"] = "false";
+  control.value = "Choose";
+  assert.deepEqual(comboSelections(control), ["Choose"], "input values never become placeholders");
 });

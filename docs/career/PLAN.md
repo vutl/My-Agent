@@ -214,6 +214,20 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
 
 ### S3c — Generic screening forms and private captures (implementation, acceptance pending)
 
+- Review follow-up (2026-12-09): question-label candidates and sibling fallbacks now share bounded
+  widget-announcement exclusions. Plain ARIA inputs read committed values while retaining separate
+  protection for user search text; listbox buttons share discovery, ARIA ownership and Escape cleanup.
+  Availability facts require an affirmative, unconditional weekly commitment question and sufficient
+  profile capacity; negative/compound questions stay unanswered. Added real-widget label invariance
+  assertions, a plain-input/listbox-button fixture, user-input regressions and 18 backend cases.
+- Review validation: backend answer/bridge/career/snapshot gate **177 passed**. Extension typecheck
+  and production build pass in a temporary copy without changing checkout dependency directories;
+  direct extension tests **25 passed / 59 failed at sandbox listener/browser startup**. The plain-input
+  readback unit check passes. `npm test` stops at the missing react-select bundle; offline `npm ci`
+  fails. Registry access is unavailable, and automatic approval review rejected dependency resolution
+  and the outside-sandbox browser run (`approval request failed`). Lockfile regeneration and the real
+  browser/private-corpus gates remain undone; this is not acceptance. No private corpus was supplied.
+
 - 2026-12-09: complete numbered-question resolution, text/number questions, actual form-owned radio
   grouping and DOM ordering; shared react-select/UD/atsx/ant widget families with committed readback,
   unambiguous popup ownership and fresh widget-state exclusions from job context. User values remain

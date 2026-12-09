@@ -166,8 +166,12 @@ select, radio and custom questions in document order. React-select v5 uses the s
 for opening, committed-value readback, popup cleanup and job-context exclusions. Placeholder, search,
 selection, portal and sibling announcement changes do not become job context; actual prose, title,
 posting and URL changes remain stale. Explicit confirmation cannot overwrite a user's value.
-Weekly-hours answers require explicit affirmative availability; missing, negated, conflicting or
-insufficient evidence stays unanswered and never reaches the subjective model.
+Question labels also exclude widget-owned announcements. Plain ARIA inputs read their values,
+distinguish open search text from committed selections, and protect nonempty user input. Unclassed
+`button[aria-haspopup=listbox]` controls share discovery, popup ownership, readback and cleanup.
+Weekly-hours answers require both an affirmative, unconditional commitment question and explicit
+affirmative availability; negative/compound questions and missing, negated, conflicting or insufficient
+evidence stay unanswered and never reach the subjective model.
 
 Captures go only to the paired `/browser/snapshot` endpoint, never to a model. The extension clones
 the DOM, removes scripts/noscripts/iframes, clears style blocks over 200 kB and password/hidden/file
@@ -183,9 +187,12 @@ ignored `.test-bundle/`, separate from the production `dist/`. Static corpus exp
 sanitized fixtures. `AYA_FORM_CORPUS=/absolute/private/corpus node --test tests/corpus.test.mjs`
 also scans sibling expectations recursively; private capture scripts and external traffic are blocked.
 
-Validation in this worktree (2026-12-09): backend gate **159 passed**; extension typecheck and production
-build passed; **24 in-process extension checks passed**. The direct full suite reported **24 passed / 50 failed**,
-  with failures at sandbox listener/browser startup. Full acceptance remains blocked: react-select
+Review validation in this worktree (2026-12-09): backend answer/bridge/career/snapshot gate **177 passed**;
+extension typecheck and production build passed in an isolated temporary copy using installed test
+dependencies, leaving the checkout's dependency directories untouched. The direct full suite reported
+**25 passed / 59 failed**, with failures at sandbox listener/browser startup. The new plain-input
+readback unit test passed; real-widget assertions remain unverified. `npm test` stops while bundling
+the missing react-select dependency, and offline `npm ci` also fails. Full acceptance remains blocked: react-select
 is not installed/cached, registry access failed, and automatic approval review rejected dependency
 resolution and the outside-sandbox browser run (`approval request failed`). `package-lock.json` still
 requires regeneration with registry access; do not treat this slice as accepted until `npm ci`, the
