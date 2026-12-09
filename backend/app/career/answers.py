@@ -187,8 +187,7 @@ def rule(profile, job: dict, q: ScreeningQuestion):
             capacity = re.findall(r"\b(\d+(?:\.\d+)?)\s+hours?\s*(?:(?:per|a|each)\s+week|/\s*week|weekly)", profile.study_mode, re.I)
             blocked = blocked or re.search(r"\d+\s*[-–]\s*\d+", profile.study_mode)
             affirmative = re.search(r"\b(?:available|availability|can commit|can dedicate|able to commit)\b", mode)
-            flexible = re.search(r"\bflexible\b", mode) and re.search(r"\b(?:studies|study|studying)\b", mode)
-            if not blocked and affirmative and ((capacity and all(float(n) >= required for n in capacity)) or (not capacity and flexible)):
+            if not blocked and affirmative and capacity and all(float(n) >= required for n in capacity):
                 return _yesno(q.options, True), "availability"
             return [], "availability_missing"
         if mode in {"part time", "online", "evening"} and re.search(r"study|studying|education", text):

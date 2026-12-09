@@ -529,7 +529,10 @@ def test_question_choice_remembrance_checks_options_negation_and_cardinality(tmp
 
 @pytest.mark.parametrize("mode,expected", [
     ("Available to commit 20 hours per week alongside studies", ["Yes"]),
-    ("Flexible availability alongside my studies", ["Yes"]),
+    # A flexible schedule is not a weekly capacity: without explicit hours the user decides.
+    ("Flexible availability alongside my studies", []),
+    ("Master's with classes two days a week; flexible schedule, available to work alongside studies.", []),
+    ("Available for 20 hours per week", ["Yes"]),
     ("I am available for 15 hours per week", ["Yes"]),
     ("", []), ("online", []), ("Not available for 20 hours per week", []),
     ("Available for 10 hours per week", []), ("Only available for 10 hours per week", []),
