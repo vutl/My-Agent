@@ -16,18 +16,17 @@
   <div id="status" class="status">Connecting…</div>
   <label class="cv">CV to upload <select id="cv"></select></label>
   <div class="actions">
-    <button id="scan">Scan page</button>
-    <button id="fill-all" class="primary">Fill form</button>
+    <button id="fill-all" class="primary">Fill</button>
     <button id="cancel" hidden>Cancel</button>
   </div>
-  <p class="note">Aya fills empty fields only and never submits. Review everything before you press Submit.</p>
   <div id="progress" class="progress" hidden><div class="track"><div id="progress-bar" class="bar"></div></div>
     <span id="progress-label"></span></div>
+  <details class="capture-menu"><summary>Send page to Aya</summary><button id="capture-now">Capture now</button><button id="capture-delay">Capture in 3 seconds</button></details>
+  <p class="note">Aya fills empty fields only and never submits. Review everything before you press Submit.</p>
   <div id="sections"></div>
   <button id="apply-sections">Apply ticked section changes</button>
   <div id="questions"></div>
   <div id="summary" class="summary"></div>
-  <div id="fields"></div>
   <script src="sidepanel.js"></script>
 </body>
 </html>

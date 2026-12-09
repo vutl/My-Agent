@@ -70,6 +70,9 @@ def lookup(data_dir, question: str, options: list[str], multi: bool, context: di
 
 
 def valid_choice(answer, options, multi):
+    if not options:
+        return (isinstance(answer, list) and len(answer) == 1 and not multi
+                and isinstance(answer[0], str) and bool(answer[0].strip()) and len(answer[0]) <= 500)
     return (isinstance(answer, list) and bool(answer) and all(isinstance(x, str) and x in options for x in answer)
             and len(set(answer)) == len(answer) and (multi or len(answer) == 1))
 

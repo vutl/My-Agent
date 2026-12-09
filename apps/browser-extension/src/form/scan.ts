@@ -36,7 +36,7 @@ export class Registry {
       const type = control.tagName === "INPUT" ? (input.type || "text").toLowerCase() : control.tagName.toLowerCase();
       if (SKIP_TYPES.has(type) || !visible(control)) continue;
       if (type === "radio" || type === "checkbox") {
-        const key = `${type}:${control.closest("form")?.getAttribute("id") || ""}:${input.name || this.ref(control)}`;
+        const key = `${type}:${input.form ? this.ref(input.form) : "document"}:${input.name || this.ref(control)}`;
         const list = groups.get(key) || [];
         if (!list.length) fields.push(this.placeholderFor(key));
         list.push(input);

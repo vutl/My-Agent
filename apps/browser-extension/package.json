@@ -6,12 +6,15 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node build.mjs && node --test tests/*.test.mjs"
+    "test": "node build.mjs --test && node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
     "esbuild": "^0.28.2",
     "playwright-core": "^1.65.2",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-select": "^5.10.2"
   }
 }

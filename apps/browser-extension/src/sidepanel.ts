@@ -6,6 +6,7 @@
 import { Answer, Bridge, DocumentInfo, loadSettings, saveSettings } from "./bridge";
 import type { ActionResult, Field, Scan } from "./form/types";
 import type { ChoiceResult, PageContext, Question } from "./form/questions";
+import type { Snapshot } from "./form/snapshot";
 import type { Desired, ItemResult, Plan, PlanItem } from "./form/sections";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -15,9 +16,29 @@ let bridge: Bridge | null = null;
 let scan: Scan | null = null;
 let values: Record<string, string> = {};
 let documents: DocumentInfo[] = [];
+let userCV = "";
 let desired: Partial<Desired> | null = null;
 let sectionPlan: Plan | null = null;
 const confirmedIds = new Set<string>();
+const flatOutcomes = new Map<string, ActionResult>();
+type Group = "Needs you" | "Check these" | "Filled";
+let flatRows: { ref: string; node: HTMLElement; group: Group }[] = [];
+let questionRows: { node: HTMLElement; group: Group }[] = [];
+let questionFields = new Set<string>();
+let phaseRows: { node: HTMLElement; group: Group }[] = [];
+
+function renderGroups() {
+  const container = $("questions");
+  container.replaceChildren();
+  const rows = [...flatRows.filter((row) => !questionFields.has(row.ref)), ...phaseRows, ...questionRows];
+  for (const name of ["Needs you", "Check these", "Filled"] as Group[]) {
+    const groupRows = rows.filter((row) => row.group === name);
+    const group = document.createElement("details"); group.open = name !== "Filled";
+    group.className = "result-group"; group.dataset.group = name;
+    const title = document.createElement("summary"); title.textContent = `${name} (${groupRows.length})`;
+    group.append(title, ...groupRows.map((row) => row.node)); container.append(group);
+  }
+}
 
 function status(text: string, kind: "info" | "error" | "ok" = "info") {
   const node = $("status");
@@ -97,7 +118,7 @@ function renderDocuments(pageHint = "") {
     select.append(option);
     if (preferred === "master" && document_.company && hint.includes(slug(document_.company))) preferred = document_.id;
   }
-  select.value = preferred;
+  select.value = documents.some((item) => item.id === userCV) ? userCV : preferred;
 }
 
 function stateOf(field: Field): "todo" | "done" | "error" {
@@ -106,8 +127,7 @@ function stateOf(field: Field): "todo" | "done" | "error" {
 }
 
 function render() {
-  const list = $("fields");
-  list.replaceChildren();
+  flatRows = [];
   if (!scan) return;
   const resolved = scan.fields.filter((field) => field.key);
   const open = scan.fields.filter((field) => field.owner === "empty");
@@ -140,8 +160,11 @@ function render() {
       button.addEventListener("click", () => exclusive(() => run([field])));
       row.append(button);
     }
-    list.append(row);
+    const outcome = flatOutcomes.get(field.ref);
+    if (outcome && outcome.outcome !== "filled") detail.textContent += ` · ${REASONS[outcome.reason || ""] || outcome.reason || outcome.error || outcome.outcome}`;
+    flatRows.push({ ref: field.ref, node: row, group: field.owner === "empty" || !!field.error || outcome?.outcome === "failed" ? "Needs you" : "Filled" });
   }
+  renderGroups();
 }
 
 async function doScan(): Promise<Scan> {
@@ -219,6 +242,9 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 const REASONS: Record<string, string> = {
+  options_unavailable: "options could not be safely read; answer on the page",
+  invalid_value: "answer does not meet the field’s limits",
+  user_value: "your value is protected; edit it on the page",
   no_present_option: "this form has no 'Present': pick the expected graduation date",
   page_value: "the page already has a value; tick the item to replace it",
   no_matching_option: "no matching option in the list; pick it yourself",
@@ -239,6 +265,11 @@ async function runSections() {
              reason: result.fields.filter((field) => !field.ok).map((field) => `${field.field}:${field.reason}`).join(" ") };
   }));
   const failed = results.filter((result) => result.outcome === "failed" || result.outcome === "partial");
+  phaseRows = failed.map((result) => {
+    const node = document.createElement("div"); node.className = "field";
+    node.textContent = `${byId.get(result.id)?.label || "Section"}: ${result.fields.filter((f) => !f.ok).map((f) => REASONS[f.reason || ""] || `${f.field}: ${f.reason}`).join(", ")}`;
+    return { node, group: "Needs you" as Group };
+  });
   confirmedIds.clear();
   const why = (field: { field: string; reason?: string }) => REASONS[field.reason || ""] || `${field.field} ${field.reason}`;
   status(`Sections: ${results.filter((r) => r.outcome === "done").length} of ${results.length} done.` +
@@ -273,6 +304,7 @@ async function run(fields: Field[]) {
     });
     results.push(...reply.results);
   }
+  for (const result of results) flatOutcomes.set(result.ref, result);
   const url = scan?.url || "";
   await bridge.audit(results.map((result) => ({
     action: result.action, url, ref: result.ref, key: result.key, label: result.label, outcome: result.outcome,
@@ -292,15 +324,18 @@ async function runQuestions() {
   const context = await send<PageContext>({ type: "job-context" });
   const discovered = await send<Question[]>({ type: "scan-questions" });
   const questions: Question[] = [];
+  const unread: Question[] = [];
   for (const question of discovered) {
     const fresh = await send<Question | null>({ type: "read-options", ref: question.ref });
-    if (fresh) questions.push(fresh);
+    if (fresh) questions.push({ ...fresh, fieldRefs: question.fieldRefs });
+    else unread.push(question);
   }
   const answers = questions.length ? await bridge.answers(context, questions) : [];
   checkRun();
   const rows: QuestionRow[] = [];
-  for (const question of questions) {
-    const answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: "evidence_missing" };
+  questionFields = new Set([...questions, ...unread].flatMap((q) => q.fieldRefs || []));
+  for (const question of [...questions, ...unread]) {
+    const answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: unread.includes(question) ? "options_unavailable" : "evidence_missing" };
     let result: ChoiceResult = { ok: false, reason: "none" };
     if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length) {
       result = await send<ChoiceResult>({ type: "choose", question, answer: answer.answer, context });
@@ -313,52 +348,75 @@ async function runQuestions() {
   status(`${prefix} Questions: ${rows.filter((r) => r.outcome === "Applied and verified").length} of ${rows.length} applied. Review all choices.`);
 }
 function renderQuestions(context: PageContext, rows: QuestionRow[]) {
-  const container = $("questions");
-  container.replaceChildren();
-  if (!rows.length) return;
-  const heading = document.createElement("h2"); heading.textContent = "Questions"; container.append(heading);
+  questionRows = [];
   for (const row of rows) {
     const box = document.createElement("div"); box.className = "field question";
     const label = document.createElement("div"); label.className = "label"; label.textContent = row.question.question;
     const badge = document.createElement("div"); badge.className = `badge ${row.answer.kind}`;
     badge.textContent = row.answer.kind === "guess" ? "Aya’s guess — check" : row.answer.kind;
     const detail = document.createElement("div"); detail.className = "detail";
-    detail.textContent = `Current: ${(row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ") || "(empty)"} · Suggested: ${row.answer.answer.join(", ") || "No answer"} · ${row.answer.reason} · ${row.outcome}`;
-    const select = document.createElement("select"); select.multiple = row.question.multi;
-    if (!select.multiple) { const blank = document.createElement("option"); blank.value = ""; blank.textContent = "Choose an answer"; select.append(blank); }
-    for (const option of row.question.options) {
-      const node = document.createElement("option"); node.value = option; node.textContent = option;
-      node.selected = row.answer.answer.includes(option); select.append(node);
-    }
-    const button = document.createElement("button"); button.textContent = "Apply and save";
-    button.addEventListener("click", () => exclusive(async () => {
+    detail.textContent = `Current: ${(row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ") || "(empty)"} · ${row.answer.reason} · ${row.outcome}`;
+    const editor = document.createElement("div"); editor.className = "answer-editor";
+    const renderedRow = { node: box, group: (row.answer.kind === "guess" ? "Check these" : row.outcome === "Applied and verified" || row.question.current.length ? "Filled" : "Needs you") as Group };
+    const applyAnswer = (answer: string[]) => exclusive(async () => {
       if (!bridge) return;
-      const answer = Array.from(select.selectedOptions).map((o) => o.value).filter(Boolean);
-      if (!answer.length) return status("Choose an answer first.");
+      if (!answer.length || answer.some((a) => !a.trim())) return status("Enter an answer first.");
       const freshContext = await send<PageContext>({ type: "job-context" });
-      if (JSON.stringify(freshContext) !== JSON.stringify(context)) throw new Error("Application changed; Fill form again.");
+      if (JSON.stringify(freshContext) !== JSON.stringify(context)) throw new Error("Application changed; press Fill again.");
       const fresh = await send<Question | null>({ type: "read-options", ref: row.question.ref });
-      if (!fresh || fresh.question !== row.question.question || fresh.multi !== row.question.multi
-          || JSON.stringify(fresh.options.slice().sort()) !== JSON.stringify(row.question.options.slice().sort())) throw new Error("Question changed; Fill form again.");
-      // The current value displayed when the user clicked is the one this confirmation may replace.
+      if (!fresh || fresh.question !== row.question.question || fresh.section !== row.question.section || fresh.multi !== row.question.multi
+          || fresh.kind !== row.question.kind || fresh.input !== row.question.input
+          || JSON.stringify(fresh.options.slice().sort()) !== JSON.stringify(row.question.options.slice().sort())) throw new Error("Question changed; press Fill again.");
       const expectedCurrent = row.outcome === "Applied and verified" ? row.answer.answer : row.question.current;
-      if (JSON.stringify(fresh.current.slice().sort()) !== JSON.stringify(expectedCurrent.slice().sort())) throw new Error("Selection changed; Fill form again before replacing it.");
-      const result = await send<ChoiceResult>({ type: "choose", question: fresh, answer, context, confirmed: true });
+      if (JSON.stringify(fresh.current.slice().sort()) !== JSON.stringify(expectedCurrent.slice().sort())) throw new Error("Selection changed; press Fill again.");
+      const result = await send<ChoiceResult>({ type: "choose", question: fresh, answer, context });
       await bridge.audit([{ action: "answer", ref: fresh.ref, outcome: result.ok ? "filled" : "failed", reason: result.reason }]);
-      if (!result.ok) return status(`Choice was not applied: ${result.reason}`, "error");
+      if (!result.ok) return status(`Answer was not applied: ${REASONS[result.reason] || result.reason}`, "error");
       row.question = { ...fresh, current: answer };
-      row.answer = { ...row.answer, answer, kind: "saved", reason: "confirmed" };
+      row.answer = { ...row.answer, answer };
       row.outcome = "Applied and verified";
+      detail.textContent = `Applied and verified: ${answer.join(", ")}`;
       try {
         const saved = await bridge.saveAnswer(context, fresh, answer);
         checkRun();
-        detail.textContent = `Applied and verified · ${saved.applicable ? "Saved for this context" : "Saved; applicability unknown, confirmation required next time"}`;
-        badge.textContent = "saved";
-        status(detail.textContent, "ok");
+        if (!saved.saved) throw new Error("Aya did not confirm the save");
+        row.answer.kind = "saved"; row.answer.reason = "confirmed";
+        detail.textContent = `Applied and verified · ${saved.applicable ? "Saved for this context" : "Saved; confirmation required next time"}`;
+        badge.textContent = "saved"; renderedRow.group = "Filled";
+        status(detail.textContent, "ok"); renderGroups();
       } catch (error) { status(`Applied and verified, but saving failed: ${(error as Error).message}`, "error"); }
-    }));
-    box.append(label, badge, detail, select, button); container.append(box);
+    });
+    if (row.question.kind === "text") {
+      const input = document.createElement("input"); input.type = row.question.input || "text"; input.maxLength = 500;
+      input.setAttribute("aria-label", "Your answer"); input.value = row.answer.answer[0] || row.question.current[0] || "";
+      const button = document.createElement("button"); button.textContent = "Apply and save";
+      button.addEventListener("click", () => applyAnswer([input.value])); editor.append(input, button);
+    } else {
+      const chosen = new Set(row.answer.answer);
+      for (const option of row.question.options) {
+        const button = document.createElement("button"); button.textContent = option;
+        if (row.question.multi) {
+          button.setAttribute("aria-pressed", String(chosen.has(option)));
+          button.addEventListener("click", () => {
+            if (chosen.has(option)) chosen.delete(option); else chosen.add(option);
+            button.setAttribute("aria-pressed", String(chosen.has(option)));
+          });
+        } else button.addEventListener("click", () => applyAnswer([option]));
+        editor.append(button);
+      }
+      if (row.question.multi) {
+        const button = document.createElement("button"); button.textContent = "Apply and save";
+        button.addEventListener("click", () => applyAnswer([...chosen])); editor.append(button);
+      }
+    }
+    if (row.answer.kind === "guess") {
+      editor.hidden = true;
+      const change = document.createElement("button"); change.textContent = "Change";
+      change.addEventListener("click", () => { editor.hidden = !editor.hidden; }); box.append(change);
+    }
+    box.append(label, badge, detail, editor); questionRows.push(renderedRow);
   }
+  renderGroups();
 }
 
 /** One page action at a time: two runs clicking the same widgets fight each other and both stall. */
@@ -368,7 +426,9 @@ async function exclusive(task: () => Promise<unknown>): Promise<void> {
   busy = true;
   document.body.classList.add("busy");
   $("cancel").hidden = false;
-  for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = true;
+  $("progress").hidden = false;
+  $("progress-label").textContent = "Working…";
+  for (const id of ["fill-all", "apply-sections", "capture-now", "capture-delay"]) ($(id) as HTMLButtonElement).disabled = true;
   try {
     const tabId = await targetTab();
     let ping = await chrome.tabs.sendMessage(tabId, { type: "ping" }).catch(() => null);
@@ -386,20 +446,25 @@ async function exclusive(task: () => Promise<unknown>): Promise<void> {
     busy = false;
     document.body.classList.remove("busy");
     $("cancel").hidden = true;
-    for (const id of ["scan", "fill-all", "apply-sections"]) ($(id) as HTMLButtonElement).disabled = false;
+    for (const id of ["fill-all", "apply-sections", "capture-now", "capture-delay"]) ($(id) as HTMLButtonElement).disabled = false;
     $("progress").hidden = true;
   }
 }
 
+$("cv").addEventListener("change", () => { userCV = ($("cv") as HTMLSelectElement).value; });
 $("save").addEventListener("click", async () => {
   await saveSettings({ backend: ($("backend") as HTMLInputElement).value, token: ($("token") as HTMLInputElement).value });
   await connect();
 });
-$("scan").addEventListener("click", () => exclusive(doScan));
 $("fill-all").addEventListener("click", () => exclusive(async () => {
+  flatOutcomes.clear(); flatRows = []; questionRows = []; questionFields.clear(); phaseRows = [];
+  $("questions").replaceChildren();
+  status("Filling fields…");
   const current = await doScan();
   await run(current.fields);
   await runSections();
+  $("progress").hidden = false;
+  $("progress-label").textContent = "Answering questions…";
   await runQuestions();
 }));
 $("apply-sections").addEventListener("click", () => exclusive(runSections));
@@ -414,4 +479,20 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (activeRun?.tabId === tabId && (change.status === "loading" || change.url)) activeRun.stopped = true;
 });
 
+async function capture(delay: number) {
+  if (!bridge) return status("Pair with Aya first.", "error");
+  const before = await send<Snapshot>({ type: "capture-page" });
+  if (delay) {
+    status("Capturing in three seconds…");
+    for (let elapsed = 0; elapsed < delay; elapsed += 50) {
+      await new Promise((resolve) => setTimeout(resolve, 50)); checkRun();
+    }
+  }
+  const capture = await send<Snapshot>({ type: "capture-page" });
+  if (capture.url !== before.url) throw new Error("Page changed; capture cancelled.");
+  const result = await bridge.snapshot(capture); checkRun();
+  status(`Saved private page: ${result.path}`, "ok");
+}
+$("capture-now").addEventListener("click", () => exclusive(() => capture(0)));
+$("capture-delay").addEventListener("click", () => exclusive(() => capture(3000)));
 connect();

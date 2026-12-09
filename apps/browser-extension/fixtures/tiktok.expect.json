@@ -1,0 +1,52 @@
+[
+  {
+    "question": "Do you currently have the right to work in the country where the job you are applying for is located?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "Do you now, or will you in the future, require sponsorship for employment visa status to work in the country where the job you are applying for is located?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "Where did you hear about this opportunity? Choose the option(s) that influenced your decision to apply.",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "Which areas interest you?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "The job post gave me enough information to understand what the team does and assess whether the role would be a good fit for me.",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "Are you available to work full time?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "What term best describes your gender identity?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "What is your ethnicity?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "What is your disability status?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "What is your veteran status?",
+    "kind": "choice",
+    "options": []
+  }
+]

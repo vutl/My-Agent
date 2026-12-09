@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
-import { chromiumPath, PDF, ROOT, startServer, TOKEN } from "./helpers.mjs";
+import { blockExternal, chromiumPath, PDF, ROOT, startServer, TOKEN } from "./helpers.mjs";
 
 let context, srv, profileDir, extensionId;
 
@@ -19,6 +19,7 @@ before(async () => {
     executablePath: chromiumPath(), headless: true,
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
   });
+  await blockExternal(context, srv.base);
   let [worker] = context.serviceWorkers();
   worker ??= await context.waitForEvent("serviceworker");
   extensionId = new URL(worker.url()).host;
@@ -60,13 +61,10 @@ test("paired panel fills a Greenhouse-style form, uploads the matching tailored 
   await panel.fill("#token", TOKEN);
   await panel.click("#save");
   await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
-  await panel.click("#scan");
-  await panel.waitForFunction(() => document.querySelectorAll("#fields .field").length > 0);
-  // The page title names Gamma AI, so its tailored CV is preselected over the master CV.
-  assert.equal(await panel.inputValue("#cv"), "gamma-ai--ml-engineer/20261207-120000");
   await panel.click("#fill-all");
   await panel.waitForFunction(() => document.getElementById("status").textContent.includes("Questions:"));
   const status = await panel.textContent("#status");
+  assert.equal(await panel.inputValue("#cv"), "gamma-ai--ml-engineer/20261207-120000");
 
   assert.equal(await page.inputValue("#first_name"), "Alex");
   assert.equal(await page.inputValue("#email"), "alex@example.com");
@@ -96,8 +94,8 @@ test("page scripts cannot reach the content script or read the token", async () 
   await page.goto(`${srv.base}/fixtures/lever.html`);
   const panel = await panelFor(page);
   await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
-  await panel.click("#scan");
-  await panel.waitForFunction(() => document.querySelectorAll("#fields .field").length > 0);
+  await panel.click("#fill-all");
+  await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
   const seen = await page.evaluate(() => ({ api: typeof window.__ayaForm, html: document.documentElement.outerHTML.includes("test-token") }));
   assert.deepEqual(seen, { api: "undefined", html: false });
   await panel.close();
@@ -109,9 +107,6 @@ test("TikTok-style form: Fill form adds and fills sections; a ticked replacement
   await page.goto(`${srv.base}/resume/1234567890123456789/apply`);
   const panel = await panelFor(page);
   await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
-  await panel.click("#scan");
-  await panel.waitForFunction(() => document.querySelectorAll("#sections .field").length > 0);
-  assert.match(await panel.textContent("#sections"), /Khoa Hanoi University/);
   await panel.click("#fill-all");
   await panel.waitForFunction(() => document.getElementById("status").textContent.includes("Questions:"), null, { timeout: 60000 });
   // Education has no "Present" and the profile has no expected graduation: the panel says what to do.
@@ -161,7 +156,7 @@ test("screening pass orders sections before questions, applies facts/guesses, an
   assert.ok(paths.indexOf("/browser/profile-entries") < paths.indexOf("/browser/answers"));
   assert.ok(srv.audit.filter((e) => e.action === "answer").every((e) => Object.keys(e).every((k) => ["action", "ref", "outcome", "reason"].includes(k))));
   const referral = panel.locator("#questions .question", { hasText: "Where did you hear" });
-  await referral.locator("select").selectOption("Recruitment Website");
+  await referral.getByRole("button", { name: "Recruitment Website", exact: true }).click();
   await referral.getByText("Apply and save", { exact: true }).click();
   await panel.waitForFunction(() => /Saved for this context/.test(document.getElementById("status").textContent));
   assert.equal(await page.textContent("#ud-referral .ud__select-selection-item"), "Recruitment Website");
@@ -209,4 +204,44 @@ test("cancellation and navigation discard a delayed answers response", async () 
     assert.equal(await page.evaluate(() => window.__submitCount), 0);
     await panel.close(); await page.close();
   }
+});
+
+
+test("fresh micro1 Fill applies facts/saved/guesses; Q3 inline readback precedes save after dropdown selection", async () => {
+  const page = await context.newPage();
+  await page.goto(`${srv.base}/fixtures/micro1.html`);
+  await page.addScriptTag({ path: join(ROOT, ".test-bundle/react-select.js") });
+  await page.evaluate(() => window.mountReactSelect());
+  const panel = await panelFor(page);
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+  let answerContext, saved = false;
+  await panel.route("**/browser/answers", async (route) => {
+    const data = route.request().postDataJSON();
+    answerContext = { url: data.url, job: data.job };
+    assert.equal(data.questions.length, 8);
+    assert.equal(data.questions[0].kind, "text"); assert.equal(data.questions[0].input, "number");
+    await route.fulfill({ json: { answers: data.questions.map((q, index) => ({ ref: q.ref,
+      answer: index === 1 || index === 4 ? ["yes"] : index === 3 ? ["Plus"] : [],
+      kind: index === 1 ? "fact" : index === 3 ? "guess" : index === 4 ? "saved" : "none", reason: "fixture" })) } });
+  });
+  await panel.route("**/browser/answers/save", async (route) => {
+    const data = route.request().postDataJSON();
+    assert.deepEqual({ url: data.url, job: data.job }, answerContext);
+    assert.equal(data.remember, "question");
+    const index = await page.locator('input[type="radio"][id$="_yes"]').nth(1).isChecked();
+    assert.equal(index, true, "committed page readback must already be true before saving");
+    saved = true; await route.continue();
+  });
+  assert.equal(await panel.locator("#scan").count(), 0);
+  await panel.getByRole("button", { name: "Fill", exact: true }).first().click();
+  await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
+  assert.equal(await page.locator('input[type="radio"][id$="_yes"]').first().isChecked(), true, "mocked availability fact applied");
+  assert.equal(await page.locator('.react-select__single-value').first().textContent(), "Plus");
+  assert.match(await panel.locator('[data-group="Check these"]').textContent(), /Aya’s guess/);
+  assert.match(await panel.locator('[data-group="Needs you"]').textContent(), /active personal ChatGPT account/);
+  const row = panel.locator(".question", { hasText: "Do you have an active personal ChatGPT account" });
+  await row.getByRole("button", { name: "yes", exact: true }).click();
+  await panel.waitForFunction(() => /Saved for this context/.test(document.getElementById("status").textContent));
+  assert.equal(saved, true);
+  await panel.close(); await page.close();
 });

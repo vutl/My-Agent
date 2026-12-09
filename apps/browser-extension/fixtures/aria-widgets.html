@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Application widget examples</title>
+<h1>Application questions</h1>
+<p>Join our engineering team.</p>
+<form>
+  <div><label for="aria-input">Which work arrangement do you prefer?</label>
+    <input id="aria-input" role="combobox" aria-autocomplete="list" aria-controls="input-options" aria-expanded="false"></div>
+  <div><label id="button-label">Which project area interests you?</label>
+    <button id="aria-button" aria-labelledby="button-label" aria-haspopup="listbox" aria-controls="button-options" aria-expanded="false"><span class="placeholder">Choose</span></button></div>
+</form>
+<div id="input-options" role="listbox" hidden>
+  <div id="input-alpha" role="option" aria-selected="false">Alpha</div>
+  <div id="input-beta" role="option" aria-selected="false">Beta</div>
+</div>
+<div id="button-options" role="listbox" hidden>
+  <div role="option" aria-selected="false">Research</div>
+  <div role="option" aria-selected="false">Design</div>
+</div>
+<div aria-live="polite">Applications close in October.</div>
+<script>
+window.__submitCount = 0;
+document.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); window.__submitCount++; });
+for (const trigger of document.querySelectorAll("[aria-controls]")) {
+  const popup = document.getElementById(trigger.getAttribute("aria-controls"));
+  const close = () => { popup.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
+  trigger.addEventListener("click", () => { popup.hidden = false; trigger.setAttribute("aria-expanded", "true"); });
+  trigger.addEventListener("keydown", (event) => { if (event.key === "Escape") close(); });
+  if (trigger.tagName === "INPUT") trigger.addEventListener("input", () => {
+    popup.hidden = false; trigger.setAttribute("aria-expanded", "true");
+    trigger.setAttribute("aria-activedescendant", "input-alpha");
+  });
+  for (const option of popup.children) option.addEventListener("click", () => {
+    for (const sibling of popup.children) sibling.setAttribute("aria-selected", String(sibling === option));
+    if (trigger.tagName === "INPUT") trigger.value = option.textContent;
+    else trigger.textContent = option.textContent;
+    close();
+  });
+}
+</script>
+</html>

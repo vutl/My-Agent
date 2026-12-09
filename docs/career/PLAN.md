@@ -212,6 +212,47 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
 - An `applications` table with the state machine `DISCOVERED → PREPARING → FILLING → READY →
   SUBMITTED` (receipt only), plus `WAITING_USER`, `BLOCKED`, `FAILED`, `OUTREACH_REQUIRED`.
 
+### S3c — Generic screening forms and private captures (implementation, acceptance pending)
+
+- Round 4 (2026-12-09): nested Basic Information labels resolve through S2; screening questions
+  exclude S3a section containers/entries. React-select retains observed values while search hides
+  them, protects search text even when it equals the selection, and invalidates cleared commitments.
+  Corrected the Fill test's real-library CSS selector. Dependencies installed by the head agent;
+  lockfile regenerated. Typecheck, test build and 19 in-process checks pass; browser rerun pending.
+- Review follow-up (2026-12-09): question-label candidates and sibling fallbacks now share bounded
+  widget-announcement exclusions. Plain ARIA inputs read committed values while retaining separate
+  protection for user search text; listbox buttons share discovery, ARIA ownership and Escape cleanup.
+  Availability facts require an affirmative, unconditional weekly commitment question and sufficient
+  profile capacity; negative/compound questions stay unanswered. Added real-widget label invariance
+  assertions, a plain-input/listbox-button fixture, user-input regressions and 18 backend cases.
+- Review validation: backend answer/bridge/career/snapshot gate **177 passed**. Extension typecheck
+  and production build pass in a temporary copy without changing checkout dependency directories;
+  direct extension tests **25 passed / 59 failed at sandbox listener/browser startup**. The plain-input
+  readback unit check passes. `npm test` stops at the missing react-select bundle; offline `npm ci`
+  fails. Registry access is unavailable, and automatic approval review rejected dependency resolution
+  and the outside-sandbox browser run (`approval request failed`). Lockfile regeneration and the real
+  browser/private-corpus gates remain undone; this is not acceptance. No private corpus was supplied.
+
+- 2026-12-09: complete numbered-question resolution, text/number questions, actual form-owned radio
+  grouping and DOM ordering; shared react-select/UD/atsx/ant widget families with committed readback,
+  unambiguous popup ownership and fresh widget-state exclusions from job context. User values remain
+  protected even for confirmed inline actions; real context changes retain stale rejection.
+- One Fill pipeline with counted Needs you, Check these and collapsed Filled groups; inline option,
+  multi-choice and bounded text answers verify the page write before remembrance. New unclassified
+  confirmations reuse exact question/options across forms; classified and legacy scopes stay intact.
+  Affirmative weekly availability is deterministic; missing facts never become model guesses.
+- Paired private snapshot route: immediate/three-second capture with cancellation/navigation guards,
+  DOM cloning and credential-field scrubbing, HTML UTF-8 and streamed JSON limits, mode-600 exclusive
+  UTC-named storage, no-follow directory traversal and privacy-filtered audit. React harnesses and
+  private captures are ignored, and React stays outside production bundles.
+- Validation: backend gate **159 passed**; extension typecheck/production build pass; **24 in-process
+  checks passed**. The direct full extension suite reported **24 passed / 50 failed at sandbox
+  listener/browser startup**. Full browser acceptance and private corpus gate remain unverified. Sandbox fixture
+  listeners return EPERM; automatic approval review rejected the outside-sandbox run. Registry access
+  failed and dependency-resolution escalation was rejected, so react-select is unavailable and the
+  lockfile must still be regenerated. No production storage, private corpus, model configuration,
+  sticky focus or fixture HTML was changed. No commit.
+
 ### S4 — Career workspace
 Desktop view: jobs, applications, CV versions with diff, profile questions, HR-outreach drafts.
 Notifications use the existing channels.

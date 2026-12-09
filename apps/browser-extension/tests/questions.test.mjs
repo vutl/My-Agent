@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { chromium } from "playwright-core";
-import { chromiumPath, ROOT, startServer } from "./helpers.mjs";
+import { blockExternal, chromiumPath, ROOT, startServer } from "./helpers.mjs";
 
 let browser, srv, page;
 before(async () => {
@@ -13,6 +13,7 @@ after(async () => { await browser?.close(); srv?.server.close(); });
 beforeEach(async () => {
   await page?.close();
   page = await browser.newPage();
+  await blockExternal(page, srv.base);
   await page.goto(`${srv.base}/resume/1234567890123456789/apply`);
   await page.addScriptTag({ path: join(ROOT, "dist/content.js") });
 });
@@ -26,6 +27,8 @@ async function find(text) {
 const popups = () => page.locator(".ud__select__dropdown, .atsx-select-dropdown, [role=listbox]").count();
 
 test("ud discovery excludes repeatable sections; reading options selects nothing and closes all menus", async () => {
+  const fields = await call({ type: "scan" });
+  assert.equal(fields.fields.find((field) => field.id === "name").key, "full_name", "nested Basic Information labels belong to S2");
   const questions = await call({ type: "scan-questions" });
   assert.equal(questions.length, 10);
   assert.equal(await page.locator(".ud__select input.ud__select__selector__search__input[role=combobox][readonly]").count(), 8);
@@ -77,7 +80,7 @@ test("exact single and persistent multi choices read back the complete set; user
   await page.keyboard.press("Escape");
   const edited = await find("areas interest");
   assert.equal((await call({ type: "choose", question: edited, answer: ["Engineering"], context })).reason, "user_value");
-  assert.equal((await call({ type: "choose", question: edited, answer: ["Engineering"], context, confirmed: true })).ok, true);
+  assert.equal((await call({ type: "choose", question: edited, answer: ["Engineering"], context, confirmed: true })).reason, "user_value");
   assert.equal(await page.evaluate(() => window.__submitCount), 0);
 });
 

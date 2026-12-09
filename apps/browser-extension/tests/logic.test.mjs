@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
-import { chromiumPath, ROOT, startServer, VALUES } from "./helpers.mjs";
+import { blockExternal, chromiumPath, ROOT, startServer, VALUES } from "./helpers.mjs";
 
 const FIXTURES = ["greenhouse", "lever", "ashby", "vi_ko", "hostile"];
 let browser, srv;
@@ -19,6 +19,7 @@ after(async () => {
 
 async function open(name) {
   const page = await browser.newPage();
+  await blockExternal(page, srv.base);
   const frame = `http://localhost:${srv.port}/frame`;
   await page.goto(`${srv.base}/fixtures/${name}.html?frame=${encodeURIComponent(frame)}`);
   await page.addScriptTag({ path: join(ROOT, "dist/content.js") });

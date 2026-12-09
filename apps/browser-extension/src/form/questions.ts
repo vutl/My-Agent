@@ -1,11 +1,14 @@
 /** Independent question handles. Page strings are data; choices always use exact option labels. */
-import { labelOf, rendered, sectionOf, textOf, visible } from "./dom";
+import { optionLabel, questionLabel, rendered, sectionOf, visible } from "./dom";
 import { Registry } from "./scan";
 import { encode, owned, remember } from "./ownership";
-import { closePopups, comboRoot, comboText, comboTrigger, listboxOf, press, shown, sleep, waitFor } from "./widgets";
+import { closePopups, COMBOS, comboFamily, comboHasUncommittedInput, comboMultiple, comboOptions, comboRoot, comboSelections, fillText, openCombo, press, sleep, waitFor, widgetContextExclusions } from "./widgets";
 
 export interface Question {
   ref: string;
+  kind: "choice" | "text";
+  input?: "text" | "number";
+  fieldRefs?: string[];
   question: string;
   section: string;
   options: string[];
@@ -16,53 +19,29 @@ export interface JobContext {
   posting_id?: string; title?: string; company?: string; country?: string; city?: string; location?: string; text?: string;
 }
 export interface PageContext { url: string; job: JobContext; }
-interface Target { root: HTMLElement; controls: HTMLElement[]; kind: "select" | "group" | "combo"; }
+interface Target { root: HTMLElement; controls: HTMLElement[]; kind: "select" | "group" | "combo" | "text"; }
 export interface ChoiceResult { ok: boolean; reason: string; }
-const COMBOS = ".ud__select, .ud-select, .ant-select, .atsx-select, [role='combobox']";
-const OPTION_SELECTOR = "[role='option'], .ud__select__list__item, .ud__select-item-option, .ud__select-dropdown-menu-item, .ud-select-item-option, .ant-select-item-option, .atsx-select-dropdown-menu-item";
 const squeeze = (s: string) => s.replace(/\s+/g, " ").trim();
 const same = (a: string[], b: string[]) => encode([...a].sort()) === encode([...b].sort());
-
-function fullLabel(root: HTMLElement): string {
-  const labelText = (element: Element | null) => element?.getAttribute("title") || element?.querySelector("[title]")?.getAttribute("title") || textOf(element);
-  const ids = root.getAttribute("aria-labelledby");
-  const explicit = (ids ? ids.split(/\s+/).map((id) => labelText(document.getElementById(id))).join(" ") : "")
-    || root.getAttribute("aria-label") || Array.from((root as HTMLInputElement).labels || []).map(labelText).join(" ");
-  if (explicit) return squeeze(explicit).slice(0, 4000);
-  const item = root.closest(".atsx-form-item, .ud-formily-item, .ud-form-item, .ant-form-item, fieldset, [role='group'], [role='radiogroup']");
-  const label = item?.querySelector("legend, label, .ud-formily-item-label, .ud-form-item-label, .ant-form-item-label, .atsx-form-item-label");
-  return squeeze(labelText(label || null) || root.getAttribute("title") || labelOf(root)).slice(0, 4000);
-}
-function optionLabel(element: Element): string {
-  return squeeze(element.getAttribute("title") || element.querySelector("[title]")?.getAttribute("title")
-    || element.querySelector(".ud__select__list__item__content")?.textContent || element.textContent || "");
-}
-function popupOptions(root: Element): HTMLElement[] {
-  const popup = listboxOf(root);
-  return popup ? Array.from(popup.querySelectorAll<HTMLElement>(OPTION_SELECTOR)).filter((e) => shown(e)
-    && e.getAttribute("aria-disabled") !== "true" && !e.classList.contains("ud-select-item-option-disabled")
-    && !e.classList.contains("ud__select__list__item--disabled")
-    && !e.classList.contains("ud__select-item-option-disabled") && !e.classList.contains("ud__select-dropdown-menu-item-disabled")
-    && !e.querySelector(OPTION_SELECTOR)) : [];
-}
+const popupOptions = comboOptions;
 function selections(target: Target): string[] {
+  if (target.kind === "text") { const value = (target.root as HTMLInputElement).value; return value ? [value] : []; }
   if (target.kind === "select") return Array.from((target.root as HTMLSelectElement).selectedOptions)
     .filter((o) => o.value && !o.disabled && !/^select|^choose|^-+$|^please /i.test(o.text.trim())).map((o) => o.text.trim());
-  if (target.kind === "group") return (target.controls as HTMLInputElement[]).filter((c) => c.checked).map((c) => fullLabel(c));
-  const root = target.root;
-  const items = root.querySelectorAll(".ud__select-selection-item, .ud__select-selection-selected-value, .ud-select-selection-item, .ant-select-selection-item, .atsx-select-selection-selected-value");
-  if (items.length) return Array.from(items).map(optionLabel).filter(Boolean);
-  const text = comboText(root);
-  return text && !/^please (choose|select)|^select|^choose$/i.test(text) ? [text] : [];
+  if (target.kind === "group") return (target.controls as HTMLInputElement[]).filter((c) => c.checked).map(optionLabel);
+  const current = comboSelections(target.root);
+  if (target.root instanceof HTMLInputElement || comboFamily(target.root).displays.length) return current;
+  return current.filter((text) => !/^(?:please )?(?:choose|select)(?: an? (?:option|value))?[.\u2026\s]*$/i.test(text));
 }
 function options(target: Target): string[] {
+  if (target.kind === "text") return [];
   if (target.kind === "select") return Array.from((target.root as HTMLSelectElement).options)
     .filter((o) => o.value && !o.disabled).map((o) => o.text.trim());
-  if (target.kind === "group") return target.controls.map((c) => fullLabel(c));
+  if (target.kind === "group") return target.controls.map(optionLabel);
   return popupOptions(target.root).map(optionLabel);
 }
 function usable(element: HTMLElement): boolean {
-  return element.isConnected && !element.closest(".resumeEditForm-item, .ud__select-disabled, .ud-select-disabled, .ant-select-disabled, [hidden], [inert], [aria-disabled='true'], [aria-hidden='true']")
+  return element.isConnected && !element.closest(".createFormSection-mutiple, .resumeEditForm-item, .ud__select-disabled, .ud-select-disabled, .ant-select-disabled, [hidden], [inert], [aria-disabled='true'], [aria-hidden='true']")
     && !element.querySelector("input[role='combobox']:disabled")
     && !(element as HTMLInputElement).disabled && visible(element);
 }
@@ -83,14 +62,14 @@ export class Questions {
   }
   private describe(ref: string, target: Target): Question {
     const root = target.root;
-    const multi = target.kind === "select" ? (root as HTMLSelectElement).multiple
+    const multi = target.kind === "text" ? false : target.kind === "select" ? (root as HTMLSelectElement).multiple
       : target.kind === "group" ? (target.controls[0] as HTMLInputElement).type === "checkbox"
-      : root.getAttribute("aria-multiselectable") === "true" || !!root.querySelector("[aria-multiselectable='true']")
-        || /(?:ud__|ud-|ant-|atsx-)select-(?:multiple|selection--multiple)/.test(root.className)
-        || root.classList.contains("multiSelect") || !!root.querySelector(".multiSelect");
-    const group = target.kind === "group" ? root.closest("fieldset, [role='radiogroup'], [role='group']") as HTMLElement | null : null;
-    return { ref, question: fullLabel(group || root), section: sectionOf(root), multi, current: selections(target), options: options(target) };
+      : comboMultiple(root);
+    return { ref, kind: target.kind === "text" ? "text" : "choice",
+      ...(target.kind === "text" ? { input: (root as HTMLInputElement).type === "number" ? "number" as const : "text" as const } : {}),
+      question: questionLabel(target.controls, root), section: sectionOf(root), multi, current: selections(target), options: options(target) };
   }
+
   scan(): Question[] {
     const scan = this.registry.scan();
     const resolved = new Set<Element>();
@@ -102,15 +81,16 @@ export class Questions {
     const groups = new Map<string, HTMLInputElement[]>();
     for (const input of Array.from(document.querySelectorAll<HTMLInputElement>("input[type='radio'], input[type='checkbox']"))) {
       if (!usable(input) || resolved.has(input)) continue;
-      const form = input.closest("fieldset, [role='group'], [role='radiogroup'], form") || document.body;
-      const groupKey = `${this.ref(form)}:${input.name || input.id}`;
+      const form = input.form || document.body;
+      const groupKey = `${this.ref(form)}:${input.type}:${input.name || this.ref(input)}`;
       groups.set(groupKey, [...(groups.get(groupKey) || []), input]);
     }
     const add = (target: Target) => {
       if (!usable(target.root) || resolved.has(target.root) || target.controls.some((c) => resolved.has(c))) return;
       const ref = this.ref(target.root);
       const question = this.describe(ref, target);
-      if (!question.question || (target.kind !== "combo" && !question.options.length)) return;
+      if (!question.question || (!["combo", "text"].includes(target.kind) && !question.options.length)) return;
+      question.fieldRefs = [...this.registry.targets].filter(([, controls]) => controls.some((c) => target.controls.includes(c) || target.root.contains(c))).map(([id]) => id);
       this.targets.set(ref, target); result.push(question);
     };
     for (const root of Array.from(document.querySelectorAll<HTMLElement>(`select, ${COMBOS}`))) {
@@ -122,17 +102,24 @@ export class Questions {
       add({ root: normal, controls: [normal], kind: normal.tagName === "SELECT" ? "select" : "combo" });
     }
     for (const controls of groups.values()) add({ root: controls[0], controls, kind: "group" });
-    return result.slice(0, 60);
+    for (const input of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type]), input[type='text'], input[type='number'], textarea")) {
+      if (input.readOnly || input.closest(COMBOS) || comboFamily(input).root !== input
+          || input.autocomplete && /password|cc-|one-time-code/.test(input.autocomplete)) continue;
+      add({ root: input, controls: [input], kind: "text" });
+    }
+    return result.sort((a, b) => this.targets.get(a.ref)!.root.compareDocumentPosition(this.targets.get(b.ref)!.root)
+      & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1).slice(0, 60);
   }
   async readOptions(ref: string): Promise<Question | null> {
     const target = this.targets.get(ref);
     if (!target || !usable(target.root) || this.blocked) return null;
+    if (target.kind === "text") return this.describe(ref, target);
     const epoch = this.epoch, url = location.href, before = selections(target);
     try {
       if (target.kind === "combo") {
         if (!(await closePopups())) { this.blocked = true; return null; }
         if (epoch !== this.epoch || url !== location.href) return null;
-        press(comboTrigger(target.root));
+        openCombo(target.root);
         await waitFor(() => popupOptions(target.root).length, 1500);
       }
       if (epoch !== this.epoch || url !== location.href || !usable(target.root) || !same(before, selections(target))) return null;
@@ -143,7 +130,7 @@ export class Questions {
       if (!(await closePopups())) this.blocked = true;
     }
   }
-  async choose(expected: Question, answer: string[], page: PageContext, confirmed = false): Promise<ChoiceResult> {
+  async choose(expected: Question, answer: string[], page: PageContext, _confirmed = false): Promise<ChoiceResult> {
     const target = this.targets.get(expected.ref);
     const fail = (reason: string): ChoiceResult => ({ ok: false, reason });
     if (!target || this.blocked) return fail("stale");
@@ -154,19 +141,39 @@ export class Questions {
     let expectedCurrent = initial;
     const guard = () => epoch === this.epoch && location.href === page.url && usable(target.root)
       && target.controls.every((c) => c.isConnected && usable(c))
+      && (target.kind !== "text" || !(target.root as HTMLInputElement).readOnly)
       && this.describe(expected.ref, target).question === expected.question
       && this.describe(expected.ref, target).section === expected.section
       && this.describe(expected.ref, target).multi === expected.multi
+      && this.describe(expected.ref, target).kind === (expected.kind || "choice")
+      && this.describe(expected.ref, target).input === expected.input
       && same(selections(target), expectedCurrent);
     if (!guard() || !same(initial, expected.current)) return fail("stale");
     if (!answer.length || new Set(answer).size !== answer.length || (!expected.multi && answer.length !== 1)
-        || answer.some((a) => !expected.options.includes(a))) return fail("no_matching_option");
-    if (initial.length && !owned(target.root, initial) && !confirmed) return fail("user_value");
+        || (target.kind !== "text" && answer.some((a) => !expected.options.includes(a)))) return fail("no_matching_option");
+    if (initial.length && !owned(target.root, initial) || target.kind === "combo" && comboHasUncommittedInput(target.root)) return fail("user_value");
+    if (target.kind === "text") {
+      const control = target.root as HTMLInputElement | HTMLTextAreaElement;
+      if (!answer[0].trim() || answer[0].length > 500 || (control.maxLength >= 0 && answer[0].length > control.maxLength)) return fail("invalid_value");
+      if (control instanceof HTMLInputElement && control.type === "number") {
+        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(answer[0]) || !Number.isFinite(Number(answer[0]))) return fail("invalid_value");
+        const probe = control.cloneNode() as HTMLInputElement;
+        probe.value = answer[0];
+        if (!probe.checkValidity()) return fail("invalid_value");
+      }
+      if (!same(initial, answer)) {
+        const result = await fillText(control, answer[0], guard);
+        if (!result.ok) return fail(result.reason);
+      }
+      if (epoch !== this.epoch || location.href !== page.url || !usable(control) || !same(selections(target), answer)) return fail("stale");
+      remember(target.root, answer);
+      return { ok: true, reason: "verified" };
+    }
     if (same(initial, answer)) return { ok: true, reason: "verified" };
     try {
       if (!(await closePopups()) || !guard()) return fail("stale");
       if (target.kind === "combo") {
-        press(comboTrigger(target.root));
+        openCombo(target.root);
         await waitFor(() => popupOptions(target.root).length, 1500);
       }
       if (!guard() || !same(options(target), expected.options)) return fail("stale");
@@ -178,11 +185,11 @@ export class Questions {
       } else if (target.kind === "group") {
         for (const control of target.controls as HTMLInputElement[]) {
           if (!guard()) return fail("stale");
-          const chosen = answer.includes(fullLabel(control));
+          const chosen = answer.includes(optionLabel(control));
           if (control.checked !== chosen) {
-            const label = fullLabel(control);
+            const label = optionLabel(control);
             const next = expected.multi ? (chosen ? [...expectedCurrent, label] : expectedCurrent.filter((a) => a !== label)) : [label];
-            control.click();
+            press(control);
             if (!same(selections(target), next)) return fail("readback_mismatch");
             expectedCurrent = next;
             remember(target.root, next);
@@ -193,7 +200,7 @@ export class Questions {
         for (const label of clicks) {
           if (!guard()) return fail("stale");
           if (!popupOptions(target.root).length) {
-            press(comboTrigger(target.root));
+            openCombo(target.root);
             await waitFor(() => popupOptions(target.root).length, 1500);
           }
           if (!guard() || !same(options(target), expected.options)) return fail("stale");
@@ -266,7 +273,7 @@ export async function jobContext(endpoint = ""): Promise<PageContext> {
   job.posting_id ||= posting;
   job.title ||= document.title.slice(0, 500);
   // Remove widget display values as well as native controls, before gathering visible text.
-  const excluded = Array.from(document.querySelectorAll(COMBOS));
+  const excluded = widgetContextExclusions();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const parts: string[] = [];
   let count = 0;

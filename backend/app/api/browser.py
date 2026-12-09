@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.browser import audit, pairing
+from app.browser import audit, pairing, snapshots
 from app.browser.entries import entries
 from app.browser.values import KEYS, values_for
 from app.career import service, answer_store
@@ -116,3 +116,11 @@ def save_answer(batch: SaveRequest, settings: Paired):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return dict(saved=True, applicable=bool(record["scope_value"]))
+
+
+@router.post("/snapshot")
+async def snapshot(request: Request, settings: Paired):
+    capture = await snapshots.read_snapshot(request)
+    relative = snapshots.save(settings.data_dir, capture)
+    audit.record(settings.data_dir, [dict(action="snapshot", outcome="saved")])
+    return dict(path=relative)

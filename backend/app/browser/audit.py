@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 ALLOWED = ("action", "url", "ref", "key", "label", "outcome", "reason", "document", "sha256", "count")
-ACTIONS = {"answer", "fill", "select", "check", "upload", "scan", "fill_form", "add_entry", "fill_entry", "update_entry", "remove_entry"}
+ACTIONS = {"snapshot", "answer", "fill", "select", "check", "upload", "scan", "fill_form", "add_entry", "fill_entry", "update_entry", "remove_entry"}
 
 
 def audit_path(data_dir: Path) -> Path:
@@ -28,6 +28,10 @@ def record(data_dir: Path, events: list[dict[str, Any]]) -> int:
     lines = []
     for event in events:
         if event.get("action") not in ACTIONS:
+            continue
+        if event.get("action") == "snapshot":
+            clean = dict(action="snapshot", outcome="saved" if event.get("outcome") == "saved" else "failed")
+            lines.append(json.dumps(dict(at=now, **clean)))
             continue
         if event.get("action") == "answer":
             # No question text, URL queries, choices or model prose in answer audit.
