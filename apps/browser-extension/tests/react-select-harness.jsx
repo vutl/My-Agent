@@ -6,7 +6,12 @@ import Select from "react-select";
 
 function Picker({ index, prefix, portal, multi, cssOnly }) {
   const [value, setValue] = useState(multi ? [] : null);
-  const labels = index === 0 ? ["Free", "Plus", "Pro"] : ["yes", "no"];
+  // Exact options of the captured micro1 Q4, Q5 and Q8 (from the page's own question data).
+  const labels = [
+    ["I don’t have one", "Free", "Plus", "Go", "Pro"],
+    ["Yes", "No, but I can create one before Monday", "No"],
+    ["Yes, I have access already", "No, but I'm willing to get access before starting", "No"],
+  ][index] ?? ["Yes", "No"];
   return <Select options={labels.map((label) => ({ label, value: label }))} value={value} onChange={setValue}
     classNamePrefix={cssOnly ? undefined : prefix} isMulti={multi} isClearable hideSelectedOptions={false}
     menuPortalTarget={portal ? document.body : undefined} placeholder="Select an option..." />;

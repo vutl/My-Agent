@@ -68,7 +68,7 @@ for (const settings of [{}, { prefix: "other-picker", portal: true }, { cssOnly:
     const q = await read(3);
     assert.equal(q.question, label, "opening the menu must preserve the question label");
     assert.equal((await call({ type: "scan-questions" }))[3].question, label, "cleanup must preserve the question label");
-    assert.deepEqual(q.options, ["Free", "Plus", "Pro"]);
+    assert.deepEqual(q.options, ["I don’t have one", "Free", "Plus", "Go", "Pro"]);
     assert.equal(q.multi, !!settings.multi);
     assert.deepEqual(q.current, []);
     assert.deepEqual(await call({ type: "job-context" }), context);
@@ -79,7 +79,8 @@ for (const settings of [{}, { prefix: "other-picker", portal: true }, { cssOnly:
     await page.waitForTimeout(100); // upstream live-region update after focus/selection
     assert.deepEqual(await call({ type: "job-context" }), context);
     const second = await read(4);
-    assert.equal((await call({ type: "choose", question: second, answer: ["yes"], context })).reason, "verified");
+    assert.deepEqual(second.options, ["Yes", "No, but I can create one before Monday", "No"]);
+    assert.equal((await call({ type: "choose", question: second, answer: ["No, but I can create one before Monday"], context })).reason, "verified");
     const sixth = await read(5);
     assert.deepEqual(sixth.options, ["yes", "no"]);
     assert.equal((await call({ type: "choose", question: sixth, answer: ["no"], context })).reason, "verified");

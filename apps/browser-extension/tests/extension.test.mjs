@@ -221,7 +221,7 @@ test("fresh micro1 Fill applies facts/saved/guesses; Q3 inline readback precedes
     assert.equal(data.questions.length, 8);
     assert.equal(data.questions[0].kind, "text"); assert.equal(data.questions[0].input, "number");
     await route.fulfill({ json: { answers: data.questions.map((q, index) => ({ ref: q.ref,
-      answer: index === 1 || index === 4 ? ["yes"] : index === 3 ? ["Plus"] : [],
+      answer: index === 1 ? ["yes"] : index === 4 ? ["Yes"] : index === 3 ? ["Plus"] : [],
       kind: index === 1 ? "fact" : index === 3 ? "guess" : index === 4 ? "saved" : "none", reason: "fixture" })) } });
   });
   await panel.route("**/browser/answers/save", async (route) => {
@@ -237,6 +237,7 @@ test("fresh micro1 Fill applies facts/saved/guesses; Q3 inline readback precedes
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
   assert.equal(await page.locator('input[type="radio"][id$="_yes"]').first().isChecked(), true, "mocked availability fact applied");
   assert.equal(await page.locator('.react-select__single-value').first().textContent(), "Plus");
+  assert.equal(await page.locator('.react-select__single-value').nth(1).textContent(), "Yes", "saved answer applied on the real Q5 options");
   assert.match(await panel.locator('[data-group="Check these"]').textContent(), /Aya’s guess/);
   assert.match(await panel.locator('[data-group="Needs you"]').textContent(), /active personal ChatGPT account/);
   const row = panel.locator(".question", { hasText: "Do you have an active personal ChatGPT account" });
