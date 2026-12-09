@@ -212,6 +212,28 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
 - An `applications` table with the state machine `DISCOVERED → PREPARING → FILLING → READY →
   SUBMITTED` (receipt only), plus `WAITING_USER`, `BLOCKED`, `FAILED`, `OUTREACH_REQUIRED`.
 
+### S3c — Generic screening forms and private captures (implementation, acceptance pending)
+
+- 2026-12-09: complete numbered-question resolution, text/number questions, actual form-owned radio
+  grouping and DOM ordering; shared react-select/UD/atsx/ant widget families with committed readback,
+  unambiguous popup ownership and fresh widget-state exclusions from job context. User values remain
+  protected even for confirmed inline actions; real context changes retain stale rejection.
+- One Fill pipeline with counted Needs you, Check these and collapsed Filled groups; inline option,
+  multi-choice and bounded text answers verify the page write before remembrance. New unclassified
+  confirmations reuse exact question/options across forms; classified and legacy scopes stay intact.
+  Affirmative weekly availability is deterministic; missing facts never become model guesses.
+- Paired private snapshot route: immediate/three-second capture with cancellation/navigation guards,
+  DOM cloning and credential-field scrubbing, HTML UTF-8 and streamed JSON limits, mode-600 exclusive
+  UTC-named storage, no-follow directory traversal and privacy-filtered audit. React harnesses and
+  private captures are ignored, and React stays outside production bundles.
+- Validation: backend gate **159 passed**; extension typecheck/production build pass; **24 in-process
+  checks passed**. The direct full extension suite reported **24 passed / 50 failed at sandbox
+  listener/browser startup**. Full browser acceptance and private corpus gate remain unverified. Sandbox fixture
+  listeners return EPERM; automatic approval review rejected the outside-sandbox run. Registry access
+  failed and dependency-resolution escalation was rejected, so react-select is unavailable and the
+  lockfile must still be regenerated. No production storage, private corpus, model configuration,
+  sticky focus or fixture HTML was changed. No commit.
+
 ### S4 — Career workspace
 Desktop view: jobs, applications, CV versions with diff, profile questions, HR-outreach drafts.
 Notifications use the existing channels.

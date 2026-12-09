@@ -116,3 +116,7 @@ _personal/
 
 # agent harness runs and worktrees
 /.agent-harness/state/
+
+# Private form captures and browser test bundles
+career/form-corpus/
+.test-bundle/

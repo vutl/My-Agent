@@ -28,12 +28,15 @@ Click the Aya toolbar button → the side panel opens → **Connection** → pas
 
 Open an application form, then in the side panel:
 
-- **Scan page**: lists the fields. Each field shows the profile key it maps to, or "you fill this" with
-  the reason (a screening question, someone else's details, an unknown field). In the page, orange
-  means still empty, green means filled and red means the page reports an error.
-- **Fill form**: fills every matched empty field and uploads the selected CV. The tailored CV for the
-  company in the page title is preselected; otherwise the master CV.
-- **Fill** / **Upload CV** on a row: that field only.
+- **Fill**: injects the content script, scans, fills matched empty fields and repeatable sections,
+  discovers screening questions, and applies facts, confirmed answers and clearly marked guesses.
+  The tailored CV matching the page is preselected; your explicit CV selection is retained.
+- **Needs you** contains unanswered questions and failed fields. Answer with option buttons or a
+  bounded text/number input; multiple choices have toggles and an explicit apply action.
+- **Check these** contains Aya's guesses with **Change**. **Filled** starts collapsed. Inline answers
+  are written through the normal ownership guards and saved only after committed-value readback.
+- **Send page to Aya** captures immediately or after three seconds. Cancel remains available, and
+  navigation cancels the capture. Delayed capture leaves open page menus untouched.
 
 Every action is recorded in `data/browser/audit.jsonl` (field, outcome, CV sha256; never the values).
 
@@ -45,7 +48,7 @@ Every action is recorded in `data/browser/audit.jsonl` (field, outcome, CV sha25
   Vietnamese and Korean. No model call.
 - `src/form/act.ts`: fill, select, check, upload with preconditions (field still there, visible, not
   the user's) and postconditions (value read back after the page's handlers, validation message).
-- The content script is injected only when you press Scan or Fill, and answers only Aya's own pages.
+- The content script is injected only when you press Fill or Send page to Aya, and answers only Aya's own pages.
   The pairing token stays in the extension; pages never see it.
 - Screening choices now use the S3b pass described below, including supported custom dropdowns.
 - Not yet: forms inside a cross-origin iframe (open it directly), arbitrary custom widgets, cover
@@ -63,8 +66,8 @@ and a hostile page (instructions in labels, honeypots, a password field, referen
 
 ## Screening questions and saved choices (S3b)
 
-Fill form runs flat fields, repeatable sections, a fresh question/options scan, then one bounded
-answer request. The Questions panel shows `fact`, `saved`, `none`, or **Aya’s guess — check**, plus
+Fill runs flat fields, repeatable sections, a fresh question/options scan, then one bounded
+answer request. Grouped results show `fact`, `saved`, `none`, or **Aya’s guess — check**, plus
 the actual application result. Review every choice. **Apply and save** applies an explicit override,
 verifies the whole selection, then persists it. A persistence failure is reported separately.
 No handler submits the form; submit suppression is scoped to Aya's widget clicks.
@@ -80,7 +83,7 @@ Cancel stays available throughout the panel action, including while Aya is waiti
   Offline datasets: `countryinfo==0.1.2` (country aliases and
   demonyms), `geonamescache==3.0.0` (exact city/alternate-name lookup, substring search disabled).
   Missing datasets leave authorization unresolved.
-- Referral, availability, surveys and unclassified questions are scoped to the application origin
+- Referral, availability and surveys are scoped to the application origin
   and posting ID, or a conservative canonical URL plus job fingerprint. Tracking parameters and
   fragments are dropped; job parameters remain. Without structured job data, a distinct job URL plus
   page title and stable visible text identifies the application; generic application pages remain
@@ -88,7 +91,10 @@ Cancel stays available throughout the panel action, including while Aya is waiti
   describes your gender identity?”) may use profile-wide confirmations. Changed relevant facts
   invalidate saved reuse. Agreement surveys about the job information can receive a guess when
   their meaning and agreement scale establish a subjective question; factual statements stay blocked.
-- Unknown context and legacy/unscoped records require confirmation. The versioned
+- New inline confirmations of unclassified questions are remembered by the exact normalized question
+  and sorted options across forms (including text answers with empty options). Negation, changed
+  wording/options and cardinality changes prevent reuse. Older unclassified records keep their
+  application scope. Unknown context and legacy/unscoped records require confirmation. The versioned
   `<data_dir>/career/answers.json` contains scoped records under full-question/sorted-option keys;
   confirmations use a process lock and atomic mode-600 replacement.
 - The paired `/browser/answers` and `/browser/answers/save` routes derive scope themselves. The model
@@ -152,3 +158,35 @@ PYTHONPATH=.. .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_brows
 cd ../apps/browser-extension
 npm run typecheck && npm test
 ```
+
+## S3c — Generic questions and private captures
+
+Question discovery preserves complete wording, strips anchored numbering, and returns text/number,
+select, radio and custom questions in document order. React-select v5 uses the same family ownership
+for opening, committed-value readback, popup cleanup and job-context exclusions. Placeholder, search,
+selection, portal and sibling announcement changes do not become job context; actual prose, title,
+posting and URL changes remain stale. Explicit confirmation cannot overwrite a user's value.
+Weekly-hours answers require explicit affirmative availability; missing, negated, conflicting or
+insufficient evidence stays unanswered and never reaches the subjective model.
+
+Captures go only to the paired `/browser/snapshot` endpoint, never to a model. The extension clones
+the DOM, removes scripts/noscripts/iframes, clears style blocks over 200 kB and password/hidden/file
+values, and bounds HTML to 4,800,000 UTF-8 bytes. The serialized request and streamed backend body
+are limited to 5,000,000 bytes, regardless of Content-Length. The server never fetches the URL.
+Mode-600 files live under `<data_dir>/career/form-corpus/<sanitized-host>/<UTC timestamp>.html`;
+the response is a relative path. Existing timestamps return 409; directory traversal and symlink
+components are rejected. Audit contains only the capture action/outcome/time. Captures are private,
+untrusted HTML and must never become repository fixtures or model input.
+
+React, React DOM and react-select are devDependencies only. `npm test` builds their harness into the
+ignored `.test-bundle/`, separate from the production `dist/`. Static corpus expectations live beside
+sanitized fixtures. `AYA_FORM_CORPUS=/absolute/private/corpus node --test tests/corpus.test.mjs`
+also scans sibling expectations recursively; private capture scripts and external traffic are blocked.
+
+Validation in this worktree (2026-12-09): backend gate **159 passed**; extension typecheck and production
+build passed; **24 in-process extension checks passed**. The direct full suite reported **24 passed / 50 failed**,
+  with failures at sandbox listener/browser startup. Full acceptance remains blocked: react-select
+is not installed/cached, registry access failed, and automatic approval review rejected dependency
+resolution and the outside-sandbox browser run (`approval request failed`). `package-lock.json` still
+requires regeneration with registry access; do not treat this slice as accepted until `npm ci`, the
+real-widget/browser suites and the private corpus gate have run. No private corpus was supplied.

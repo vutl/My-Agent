@@ -1,0 +1,54 @@
+[
+  {
+    "question": "What is your expected hourly rate in USD?",
+    "kind": "text",
+    "options": []
+  },
+  {
+    "question": "This project requires a commitment of up to 15 hours per week. Would you be available to dedicate that amount of time?",
+    "kind": "choice",
+    "options": [
+      "yes",
+      "no"
+    ]
+  },
+  {
+    "question": "Do you have an active personal ChatGPT account (not provided by an employer or school)?",
+    "kind": "choice",
+    "options": [
+      "yes",
+      "no"
+    ]
+  },
+  {
+    "question": "Which ChatGPT plan are you currently on?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "Do you have an active personal Muse (Meta) account that you’ve used on your phone?",
+    "kind": "choice",
+    "options": []
+  },
+  {
+    "question": "Can you screen record on your phone?",
+    "kind": "choice",
+    "options": [
+      "yes",
+      "no"
+    ]
+  },
+  {
+    "question": "This role involves making real purchases during testing — for example, buying groceries or booking a service. You would pay with your own card and be reimbursed afterward. Are you comfortable with that?",
+    "kind": "choice",
+    "options": [
+      "yes",
+      "no"
+    ]
+  },
+  {
+    "question": "Do you have access to Dots?",
+    "kind": "choice",
+    "options": []
+  }
+]

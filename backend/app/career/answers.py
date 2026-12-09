@@ -7,12 +7,12 @@ from __future__ import annotations
 import json
 import re
 from urllib.parse import urlsplit
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
 from app.career import answer_store
-from app.career.answer_context import category, classify_scope, resolve_context
+from app.career.answer_context import category, classify_scope, resolve_context, question_context, question_eligible
 from app.career.geography import countries_in_text, country, normalize, question_country
 
 Short = Annotated[str, StringConstraints(max_length=500)]
@@ -36,11 +36,17 @@ class ScreeningQuestion(BaseModel):
     ref: Annotated[str, StringConstraints(min_length=1, max_length=100)]
     question: Label
     section: Short = ""
-    options: list[Option] = Field(min_length=1, max_length=100)
+    kind: Literal["choice", "text"] = "choice"
+    input: Literal["text", "number"] | None = None
+    options: list[Option] = Field(max_length=100)
     multi: StrictBool = False
 
     @model_validator(mode="after")
     def unique(self):
+        if self.kind == "choice" and (not self.options or self.input is not None):
+            raise ValueError("choices require options and no text input type")
+        if self.kind == "text" and (self.options or self.multi or self.input is None):
+            raise ValueError("text requires empty options, a supported input and single cardinality")
         if len(set(self.options)) != len(self.options):
             raise ValueError("option labels must be unique")
         return self
@@ -67,9 +73,15 @@ class SaveRequest(BaseModel):
     job: JobContext = Field(default_factory=JobContext)
     question: ScreeningQuestion
     answer: list[Option] = Field(min_length=1, max_length=100)
+    remember: Literal["question"] | None = None
 
 
 def context(request, question, profile):
+    if getattr(request, "remember", None) == "question":
+        if not question_eligible(question.question, question.options, question.section):
+            # Classified facts retain their existing scopes, even for newer inline clients.
+            return resolve_context(request.url, request.job.model_dump(), question.question, question.section, profile)
+        return question_context(answer_store.key(question.question, question.options))
     return resolve_context(request.url, request.job.model_dump(), question.question, question.section, profile)
 
 
@@ -141,6 +153,18 @@ def rule(profile, job: dict, q: ScreeningQuestion):
     if kind == "availability":
         mode = normalize(profile.study_mode)
         text = normalize(q.question)
+        weekly = re.search(r"\b(\d+(?:\.\d+)?)\s+hours?\s*(?:(?:per|a|each)\s+week|/\s*week|weekly)", q.question, re.I)
+        if weekly and re.search(r"availab|dedicate|commit", text):
+            # Affirmative capacity only. A schedule, missing fact or insufficient capacity cannot
+            # establish this commitment; conflicting/negated evidence always asks the applicant.
+            blocked = re.search(r"\b(no|not|never|cannot|can t|unable|insufficient|unsure|uncertain|only|less than)\b", mode)
+            capacity = re.findall(r"\b(\d+(?:\.\d+)?)\s+hours?\s*(?:(?:per|a|each)\s+week|/\s*week|weekly)", profile.study_mode, re.I)
+            blocked = blocked or re.search(r"\d+\s*[-–]\s*\d+", profile.study_mode)
+            affirmative = re.search(r"\b(?:available|availability|can commit|can dedicate|able to commit)\b", mode)
+            flexible = re.search(r"\bflexible\b", mode) and re.search(r"\b(?:studies|study|studying)\b", mode)
+            if not blocked and affirmative and ((capacity and all(float(n) >= float(weekly[1]) for n in capacity)) or (not capacity and flexible)):
+                return _yesno(q.options, True), "availability"
+            return [], "availability_missing"
         if mode in {"part time", "online", "evening"} and re.search(r"study|studying|education", text):
             return _match(q.options, [profile.study_mode]), "study_mode"
         return [], "availability_missing"
@@ -171,7 +195,12 @@ def _redact(value, profile):
 async def answer_questions(settings, profile, request: AnswerRequest, client=None):
     results, pending = [], []
     for q in request.questions:
-        saved, reason = answer_store.lookup(settings.data_dir, q.question, q.options, q.multi, context(request, q, profile))
+        saved, reason = None, "miss"
+        if question_eligible(q.question, q.options, q.section):
+            saved, reason = answer_store.lookup(settings.data_dir, q.question, q.options, q.multi,
+                                               question_context(answer_store.key(q.question, q.options)))
+        if not saved:
+            saved, reason = answer_store.lookup(settings.data_dir, q.question, q.options, q.multi, context(request, q, profile))
         if saved:
             results.append(dict(ref=q.ref, answer=saved, kind="saved", reason="confirmed"))
             continue
@@ -180,7 +209,7 @@ async def answer_questions(settings, profile, request: AnswerRequest, client=Non
             continue
         answer, reason = rule(profile, request.job.model_dump(), q)
         results.append(dict(ref=q.ref, answer=answer, kind="fact" if answer else "none", reason=reason))
-        if reason == "subjective":
+        if reason == "subjective" and q.kind == "choice":
             pending.append(q)
     if pending:
         try:

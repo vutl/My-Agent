@@ -4,6 +4,7 @@
  * values and CV bytes arrive in the messages, so the pairing token never enters a page.
  */
 
+import { capturePage } from "./form/snapshot";
 import { Actor } from "./form/act";
 import { Registry } from "./form/scan";
 import { apply, cancel, Desired, plan } from "./form/sections";
@@ -11,6 +12,7 @@ import { jobContext, PageContext, Question, Questions } from "./form/questions";
 import type { FillAction } from "./form/types";
 
 type Message =
+  | { type: "capture-page" }
   | { type: "scan-questions" }
   | { type: "read-options"; ref: string }
   | { type: "choose"; question: Question; answer: string[]; context: PageContext; confirmed?: boolean }
@@ -54,6 +56,7 @@ function install() {
         runUrl = location.href;
         questions.begin();
         return { ok: true };
+      case "capture-page": return capturePage();
       case "scan-questions": return questions.scan();
       case "read-options": return questions.readOptions(message.ref);
       case "choose": return questions.choose(message.question, message.answer, message.context, message.confirmed);

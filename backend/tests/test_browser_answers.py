@@ -449,3 +449,125 @@ def test_language_derivation_complete_proficiency_candidates():
         candidates = derived_languages(profile)[0]["proficiency_candidates"]
         assert candidates == CANDIDATES[level]
         assert next(c for c in candidates if c in tiktok) == expected
+
+
+@pytest.mark.parametrize("extra", [
+    dict(kind="text", input="text", options=[]), dict(kind="text", input="number", options=[]),
+])
+def test_text_question_contract_and_no_model_for_missing_facts(tmp_path, extra):
+    q = ScreeningQuestion(ref="q1", question="What hourly compensation do you expect?", **extra)
+    client = Client('{"answers":[{"ref":"q1","answer":["Invented"]}]}')
+    assert run(tmp_path, make_profile(), request(q), client)[0]["kind"] == "none"
+    assert client.calls == []
+    subjective = q.model_copy(update={"question": "What motivates you?"})
+    assert run(tmp_path, make_profile(), request(subjective), client)[0]["kind"] == "none"
+    assert client.calls == []
+
+
+@pytest.mark.parametrize("extra", [
+    dict(kind="text", options=[]), dict(kind="text", input="text", options=["Yes"]),
+    dict(kind="text", input="text", options=[], multi=True), dict(kind="choice", options=[]),
+    dict(kind="text", input="password", options=[]), dict(kind="choice", input="text", options=["Yes"]),
+])
+def test_invalid_question_contract(extra):
+    with pytest.raises(ValueError):
+        ScreeningQuestion(ref="q1", question="A question", **extra)
+
+
+@pytest.mark.parametrize("answer,valid", [([" "], False), ([""], False), (["x" * 500], True),
+    (["x" * 501], False), (["a", "b"], False), ([123], False), ("answer", False), (["  25  "], True)])
+def test_text_answer_limits(answer, valid):
+    assert answer_store.valid_choice(answer, [], False) is valid
+    assert not answer_store.valid_choice(answer, [], True)
+
+
+def test_new_question_confirmations_reuse_exact_keys_across_forms(tmp_path):
+    settings, client, auth = setup(tmp_path)
+    question_data = dict(ref="q1", kind="text", input="number", question="What hourly rate do you expect?", options=[], multi=False)
+    original = dict(url="https://one.example/jobs/first", job=dict(title="First"), question=question_data,
+                    answer=["25"], remember="question")
+    assert client.post("/browser/answers/save", headers=auth, json=original).json() == dict(saved=True, applicable=True)
+    batch = dict(url="https://two.example/jobs/second", job=dict(title="Second"), questions=[question_data])
+    response = client.post("/browser/answers", headers=auth, json=batch).json()["answers"][0]
+    assert response["kind"] == "saved" and response["answer"] == ["25"]
+    for changed in [dict(question="What hourly rate do you not expect?"), dict(options=["25"], kind="choice", input=None)]:
+        batch["questions"] = [{**question_data, **changed}]
+        assert client.post("/browser/answers", headers=auth, json=batch).json()["answers"][0]["kind"] != "saved"
+    stored = json.loads(answer_store.path(settings.data_dir).read_text())
+    assert stored["version"] == 2
+    assert next(iter(stored["records"].values()))[0]["scope_type"] == "question"
+    assert answer_store.path(settings.data_dir).stat().st_mode & 0o077 == 0
+
+
+def test_question_remembrance_does_not_broaden_classified_or_legacy_saves(tmp_path):
+    settings, client, auth = setup(tmp_path)
+    q = dict(ref="q1", question="Were you referred?", options=["Yes", "No"])
+    original = dict(url="https://jobs.example/jobs/one", job=dict(posting_id="one"), question=q, answer=["Yes"], remember="question")
+    assert client.post("/browser/answers/save", headers=auth, json=original).status_code == 200
+    batch = dict(url="https://other.example/jobs/two", job=dict(posting_id="two"), questions=[q])
+    assert client.post("/browser/answers", headers=auth, json=batch).json()["answers"][0]["kind"] != "saved"
+    q["question"] = "Do you own a personal account?"
+    original.pop("remember")
+    original["question"] = q
+    assert client.post("/browser/answers/save", headers=auth, json=original).status_code == 200
+    batch["questions"] = [q]
+    assert client.post("/browser/answers", headers=auth, json=batch).json()["answers"][0]["kind"] != "saved"
+    assert all(r["scope_type"] == "application" for rows in json.loads(answer_store.path(settings.data_dir).read_text())["records"].values() for r in rows)
+
+
+def test_question_choice_remembrance_checks_options_negation_and_cardinality(tmp_path):
+    from app.career.answers import SaveRequest
+    p = make_profile()
+    q = question("Do you own a personal account?")
+    req = SaveRequest(url="https://one.example/apply", question=q, answer=["Yes"], remember="question")
+    answer_store.save(tmp_path, q.question, q.options, False, context(req, q, p), ["Yes"])
+    assert run(tmp_path, p, request(q, url="https://other.example/apply", job={}))[0]["kind"] == "saved"
+    for altered in [q.model_copy(update={"multi": True}), q.model_copy(update={"options": ["Yes", "Maybe"]}),
+                    q.model_copy(update={"question": "Do you not own a personal account?"})]:
+        assert run(tmp_path, p, request(altered))[0]["kind"] != "saved"
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("Available to commit 20 hours per week alongside studies", ["Yes"]),
+    ("Flexible availability alongside my studies", ["Yes"]),
+    ("I am available for 15 hours per week", ["Yes"]),
+    ("", []), ("online", []), ("Not available for 20 hours per week", []),
+    ("Available for 10 hours per week", []), ("Only available for 10 hours per week", []),
+    ("Flexible availability alongside studies but cannot commit", []),
+    ("Available for 20 hours per week but 5 hours per week during exams", []),
+])
+def test_weekly_commitment_requires_explicit_sufficient_availability(tmp_path, mode, expected):
+    q = question("This project requires a commitment of up to 15 hours per week. Would you be available to dedicate that amount of time?")
+    client = Client("{}")
+    result = run(tmp_path, make_profile(study_mode=mode), request(q), client)[0]
+    assert result["answer"] == expected
+    assert result["kind"] == ("fact" if expected else "none")
+    if expected:
+        assert result["reason"] == "availability"
+    assert client.calls == []
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("Available for 15.5 hours per week", ["Yes"]), ("Available for 15.4 hours per week", []),
+    ("Available for 10-20 hours per week", []), ("Available for 20 hours/week", ["Yes"]),
+])
+def test_weekly_commitment_decimal_capacity_and_uncertain_ranges(tmp_path, mode, expected):
+    q = question("Can you commit 15.5 hours/week?")
+    assert run(tmp_path, make_profile(study_mode=mode), request(q), Client("{}"))[0]["answer"] == expected
+
+
+
+def test_question_remembrance_preserves_third_party_section_scopes(tmp_path):
+    from app.career.answers import SaveRequest
+    p = make_profile()
+    q = question("Do you own a personal account?", section="Emergency contact")
+    req = SaveRequest(url="https://one.example/jobs/one", job=dict(posting_id="one"), question=q,
+                      answer=["Yes"], remember="question")
+    ctx = context(req, q, p)
+    assert ctx["scope_type"] == "application"
+    answer_store.save(tmp_path, q.question, q.options, False, ctx, ["Yes"])
+    assert run(tmp_path, p, request(q, url="https://two.example/jobs/two"))[0]["kind"] != "saved"
+    own = q.model_copy(update={"section": "Applicant"})
+    own_req = SaveRequest(url=req.url, job=req.job, question=own, answer=["No"], remember="question")
+    answer_store.save(tmp_path, own.question, own.options, False, context(own_req, own, p), ["No"])
+    assert run(tmp_path, p, request(q, url="https://two.example/jobs/two"))[0]["kind"] != "saved"

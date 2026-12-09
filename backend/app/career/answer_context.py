@@ -21,7 +21,7 @@ def category(question: str, options: list[str] | None = None) -> str:
         ("gender", r"\bgender\b|\bsex\b"), ("ethnicity", r"ethnic|\brace\b|racial"),
         ("disability", r"disab"), ("veteran", r"veteran|military status"),
         ("referral", r"referr|hear about|heard about|previously.*appl|worked.*before"),
-        ("availability", r"availab|start date|full time|part time|working hours"),
+        ("availability", r"availab|start date|full time|part time|working hours|hours? (?:per|a|each) week|hours? week|hours? weekly"),
         ("survey", r"prefer|interest|motivat|satisf|rate your|how likely"),
     ]:
         if re.search(pattern, text):
@@ -41,8 +41,15 @@ def category(question: str, options: list[str] | None = None) -> str:
     return "unknown"
 
 
+THIRD_PARTY = r"\b(reference|referee|emergency contact|dependent|spouse|parent|guardian)\b"
+
+
+def question_eligible(question: str, options: list[str], section: str = "") -> bool:
+    return category(question, options) == "unknown" and not re.search(THIRD_PARTY, normalize(section))
+
+
 def classify_scope(question: str, section: str = "") -> str:
-    if re.search(r"\b(reference|referee|emergency contact|dependent|spouse|parent|guardian)\b", normalize(section)):
+    if re.search(THIRD_PARTY, normalize(section)):
         return "application"
     kind = category(question)
     if kind in {"authorization", "sponsorship"}:
@@ -109,6 +116,12 @@ def resolve_context(url: str, job: dict, question: str, section: str, profile) -
         facts = fingerprint(profile.study_mode)
     return dict(scope_type=scope, scope_value=value, facts=facts,
                 context_fingerprint=fingerprint([scope, value, facts, identity if scope == "application" else {}]) if value else "")
+
+
+def question_context(signature: str) -> dict:
+    """Exact unclassified question confirmation; existing application records keep their scope."""
+    return dict(scope_type="question", scope_value=signature, facts="",
+                context_fingerprint=fingerprint(["question", signature]))
 
 
 def applicable(record: dict, context: dict, multi: bool) -> bool:

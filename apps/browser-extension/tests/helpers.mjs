@@ -51,6 +51,7 @@ export async function startServer() {
   const requests = [];
   const audit = [];
   const saved = new Map();
+  const bodies = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     requests.push(url.pathname);
@@ -81,6 +82,7 @@ export async function startServer() {
       req.on("data", (chunk) => { body += chunk; });
       req.on("end", () => {
         const data = JSON.parse(body);
+        bodies.push({ path: url.pathname, data });
         if (url.pathname.endsWith("/save")) {
           const scope = JSON.stringify([data.url, data.job.posting_id || data.job.title, data.question.question, data.question.options.slice().sort()]);
           saved.set(scope, data.answer);
@@ -128,9 +130,19 @@ export async function startServer() {
     server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
   });
   const port = server.address().port;
-  return { server, port, base: `http://127.0.0.1:${port}`, requests, audit };
+  return { server, port, base: `http://127.0.0.1:${port}`, requests, audit, bodies };
 }
 
 function json(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+}
+
+/** Tests may access fixture/backend loopback origins only; block all external page traffic. */
+export async function blockExternal(target, base = "") {
+  await target.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const local = ["127.0.0.1", "localhost"].includes(url.hostname)
+      && (!base || url.port === new URL(base).port);
+    return local || ["chrome-extension:", "data:", "about:"].includes(url.protocol) ? route.continue() : route.abort();
+  });
 }

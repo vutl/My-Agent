@@ -93,31 +93,68 @@ export function nearbyText(element: Element): string {
   return "";
 }
 
-/** Label of a radio or checkbox group: legend, labelled group, or the text before its first option. */
-export function groupLabel(inputs: HTMLInputElement[]): string {
-  const first = inputs[0];
-  const fieldset = first.closest("fieldset");
-  if (fieldset && inputs.every((input) => fieldset.contains(input))) {
-    const legend = fieldset.querySelector("legend");
-    if (legend) return clean(textOf(legend));
+/** Keep the complete question; only an anchored question number is presentation. */
+export function questionText(value: string): string {
+  return value.replace(/\s+/g, " ").trim().replace(/^(?:Q(?:uestion)?\s*)?\d+[.)：:]\s*/i, "").trim().slice(0, 4000);
+}
+
+export function optionLabel(element: Element): string {
+  const input = element as HTMLInputElement;
+  const labels = Array.from(input.labels || []);
+  return (byIds(element.getAttribute("aria-labelledby")) || element.getAttribute("aria-label") || (labels.length ? labels.map((label) => textOf(label)).join(" ")
+    : element.getAttribute("title") || element.querySelector("[title]")?.getAttribute("title")
+      || element.querySelector(".ud__select__list__item__content")?.textContent || element.textContent || ""))
+    .replace(/\s+/g, " ").trim();
+}
+
+/** Resolve a whole question separately from its option labels, including unassociated labels. */
+export function questionLabel(controls: HTMLElement[], anchor = controls[0]): string {
+  const labelText = (node: Element | null) => node?.getAttribute("title") || node?.querySelector("[title]")?.getAttribute("title") || textOf(node);
+  const isGroup = controls.some((c) => /^(radio|checkbox)$/.test((c as HTMLInputElement).type));
+  const ids = isGroup ? null : anchor.getAttribute("aria-labelledby");
+  const explicit = (ids ? ids.split(/\s+/).map((id) => labelText(document.getElementById(id))).join(" ") : "") || (!isGroup && anchor.getAttribute("aria-label"));
+  if (explicit) return questionText(explicit);
+  if (!isGroup) {
+    const associated = Array.from((anchor as HTMLInputElement).labels || []).map(labelText).join(" ");
+    if (associated) return questionText(associated);
   }
-  const group = first.closest("[role='radiogroup'], [role='group']");
-  if (group && inputs.every((input) => group.contains(input))) {
-    const value = clean(byIds(group.getAttribute("aria-labelledby")) || group.getAttribute("aria-label") || "");
+  let box: Element | null = anchor;
+  while (box && !controls.every((c) => box!.contains(c))) box = box.parentElement;
+  for (let depth = 0; box && depth < 12; depth++, box = box.parentElement) {
+    // Stop as soon as this ancestor includes a neighboring question's controls. Inputs inside the
+    // anchor (a custom picker) are part of this question, including its hidden form value.
+    const other = Array.from(box.querySelectorAll("input, select, textarea, [role='combobox']"))
+      .some((c) => !controls.some((own) => own === c || own.contains(c)) && !anchor.contains(c));
+    if (other) break;
+    const legend = box.tagName === "FIELDSET" ? box.querySelector(":scope > legend") : null;
+    if (legend) return questionText(labelText(legend));
+    const named = box.getAttribute("aria-label") || byIds(box.getAttribute("aria-labelledby"));
+    if (named && /^(group|radiogroup)$/.test(box.getAttribute("role") || "")) return questionText(named);
+    const labels = Array.from(box.querySelectorAll("legend, label, [class*='-label'], [class*='__label'], [role='heading'], p, h1, h2, h3, h4, h5, h6, [data-question]"))
+      .filter((label) => rendered(label) && !anchor.contains(label) && !label.querySelector("input, select, textarea, [role='combobox']")
+        && !(label instanceof HTMLLabelElement && label.control)
+        && !!(label.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const label = labels.filter((candidate) => !labels.some((outer) => outer !== candidate && outer.contains(candidate))).at(-1);
+    const value = questionText(labelText(label || null));
     if (value) return value;
+    let branch: Element = anchor;
+    while (branch.parentElement && branch.parentElement !== box && box.contains(branch)) branch = branch.parentElement;
+    if (branch.parentElement === box) {
+      for (let previous = branch.previousElementSibling; previous; previous = previous.previousElementSibling) {
+        if (previous.matches("input, select, textarea, [role='combobox']") || previous.querySelector("input, select, textarea, [role='combobox']")) break;
+        if (previous instanceof HTMLLabelElement && previous.control) continue;
+        if (!rendered(previous)) continue;
+        const nearby = questionText(labelText(previous));
+        if (nearby) return nearby;
+      }
+    }
+    if (box.tagName === "FORM" || box === document.body) break;
   }
-  let box: Element | null = first.parentElement;
-  while (box && !inputs.every((input) => box!.contains(input))) box = box.parentElement;
-  if (!box) return "";
-  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  let text = "";
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (first.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) break;
-    const parent = node.parentElement;
-    if (!parent || parent.closest("label")?.querySelector("input") || SKIP_TEXT.has(parent.tagName)) continue;
-    text += " " + node.textContent;
-  }
-  return clean(text) || nearbyText(box);
+  return isGroup ? controls.length === 1 ? questionText(optionLabel(anchor)) : "" : questionText(anchor.getAttribute("title") || labelOf(anchor));
+}
+
+export function groupLabel(inputs: HTMLInputElement[]): string {
+  return questionLabel(inputs);
 }
 
 const TITLE_LIKE = "h1, h2, h3, h4, h5, h6, legend, [role='heading'], [class*='title' i], [class*='heading' i], [class*='section-text' i]";

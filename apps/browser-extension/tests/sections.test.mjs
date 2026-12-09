@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
-import { chromiumPath, ROOT, startServer } from "./helpers.mjs";
+import { blockExternal, chromiumPath, ROOT, startServer } from "./helpers.mjs";
 
 const DESIRED = {
   education: [
@@ -31,6 +31,7 @@ before(async () => {
   srv = await startServer();
   browser = await chromium.launch({ executablePath: chromiumPath(), headless: true });
   page = await browser.newPage();
+  await blockExternal(page, srv.base);
   await page.goto(`${srv.base}/fixtures/tiktok.html`);
   await page.addScriptTag({ path: join(ROOT, "dist/content.js") });
 });

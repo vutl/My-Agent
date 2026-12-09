@@ -1,9 +1,10 @@
 /** Calls to the local Aya backend, from extension pages only (the token never reaches a web page). */
 
+import { BODY_LIMIT, type Snapshot } from "./form/snapshot";
 import type { Desired } from "./form/sections";
 import type { PageContext, Question } from "./form/questions";
 export interface Answer { ref: string; answer: string[]; kind: "fact" | "saved" | "guess" | "none"; reason: string; }
-const wireQuestion = (q: Question) => ({ ref: q.ref, question: q.question, section: q.section, options: q.options, multi: q.multi });
+const wireQuestion = (q: Question) => ({ ref: q.ref, question: q.question, section: q.section, options: q.options, multi: q.multi, kind: q.kind || "choice", ...(q.input ? { input: q.input } : {}) });
 
 export interface Settings {
   backend: string;
@@ -71,7 +72,13 @@ export class Bridge {
 
   async saveAnswer(context: PageContext, question: Question, answer: string[]): Promise<{ saved: boolean; applicable: boolean }> {
     return (await this.call("/browser/answers/save", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...context, question: wireQuestion(question), answer }) })).json();
+      body: JSON.stringify({ ...context, question: wireQuestion(question), answer, remember: "question" }) })).json();
+  }
+
+  async snapshot(capture: Snapshot): Promise<{ path: string }> {
+    const body = JSON.stringify(capture);
+    if (new TextEncoder().encode(body).length > BODY_LIMIT) throw new Error("Page exceeds capture request budget.");
+    return (await this.call("/browser/snapshot", { method: "POST", headers: { "Content-Type": "application/json" }, body })).json();
   }
 
   async documents(): Promise<DocumentInfo[]> {

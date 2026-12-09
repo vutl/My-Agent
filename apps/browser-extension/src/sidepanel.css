@@ -1,18 +1,18 @@
-body { font: 13px/1.4 system-ui, sans-serif; margin: 0; padding: 12px; color: #1d1d1f; }
+body { font: 13px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; color: #1d1d1f; }
 header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .avatar { width: 32px; height: 32px; }
 h1 { font-size: 18px; margin: 0; }
 .sub { color: #6e6e73; }
-label { display: block; margin: 6px 0; }
-input, select { width: 100%; box-sizing: border-box; padding: 4px 6px; }
-button { padding: 5px 10px; border: 1px solid #c7c7cc; border-radius: 6px; background: #fff; cursor: pointer; }
+label { display: block; margin: 8px 0; }
+input, select { width: 100%; box-sizing: border-box; padding: 8px; }
+button { padding: 8px 16px; border: 1px solid #c7c7cc; border-radius: 6px; background: #fff; cursor: pointer; }
 button.primary { background: #2f6fde; border-color: #2f6fde; color: #fff; }
 .actions { display: flex; gap: 8px; margin: 8px 0; }
-.status { padding: 6px 8px; border-radius: 6px; background: #f2f2f7; margin: 8px 0; }
+.status { padding: 8px; border-radius: 6px; background: #f2f2f7; margin: 8px 0; }
 .status.ok { background: #e3f4ea; }
 .status.error { background: #fbe4e4; }
 .note, .summary { color: #6e6e73; font-size: 12px; }
-.field { border-left: 3px solid #c7c7cc; padding: 4px 8px; margin: 6px 0; }
+.field { border-left: 3px solid #c7c7cc; padding: 8px; margin: 8px 0; }
 .field.todo { border-color: #e8a33d; }
 .field.done { border-color: #3aa76d; }
 .field.error { border-color: #d64545; }
@@ -20,8 +20,8 @@ button.primary { background: #2f6fde; border-color: #2f6fde; color: #fff; }
 .field .detail { color: #3a3a3c; word-break: break-all; }
 .field .error { color: #d64545; }
 .field button { margin-top: 4px; font-size: 12px; }
-h2 { font-size: 14px; margin: 14px 0 4px; }
-.section-title { font-weight: 600; margin-top: 10px; color: #3a3a3c; }
+h2 { font-size: 14px; margin: 16px 0 8px; }
+.section-title { font-weight: 600; margin-top: 8px; color: #3a3a3c; }
 .change { font-size: 12px; color: #6e6e73; word-break: break-word; }
 .confirm { font-size: 12px; margin: 2px 0; }
 .confirm input { width: auto; }
@@ -34,3 +34,10 @@ h2 { font-size: 14px; margin: 14px 0 4px; }
 .badge.guess { background: #fff0cc; }
 .question select { display: block; width: 100%; margin: 8px 0; }
 .busy .question button { pointer-events: none; opacity: .5; }
+
+.result-group { margin: 16px 0; border-top: 1px solid #e5e5ea; padding-top: 8px; }
+.result-group > summary { font-weight: 600; cursor: pointer; }
+.answer-editor { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.answer-editor[hidden] { display: none; }
+.answer-editor button[aria-pressed="true"] { border-color: #2f6fde; color: #2f6fde; }
+.capture-menu button { margin: 8px 8px 0 0; }
