@@ -115,6 +115,15 @@ test("react-select search after an Aya selection remains user-owned input", asyn
   assert.equal((await call({ type: "choose", question: pending, answer: ["Pro"], context, confirmed: true })).reason, "user_value");
   assert.equal(await input.inputValue(), "Pr");
   assert.deepEqual(await call({ type: "job-context" }), context);
+  await input.fill("Plus");
+  const matching = (await call({ type: "scan-questions" }))[3];
+  assert.deepEqual(matching.current, ["Plus"]);
+  // Typed search filters the menu to "Plus", so either refusal is correct; what matters is no write.
+  assert.ok(["user_value", "no_matching_option"].includes((await call({ type: "choose", question: matching, answer: ["Pro"], context, confirmed: true })).reason));
+  assert.equal(await input.inputValue(), "Plus", "even search text matching the old selection belongs to the user");
+  await input.fill("");
+  await page.locator(".react-select__clear-indicator").first().click();
+  assert.deepEqual((await call({ type: "scan-questions" }))[3].current, [], "clearing invalidates the cached commitment");
 });
 
 for (const change of ["prose", "title", "posting", "url"]) {

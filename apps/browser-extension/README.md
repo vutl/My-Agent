@@ -187,13 +187,11 @@ ignored `.test-bundle/`, separate from the production `dist/`. Static corpus exp
 sanitized fixtures. `AYA_FORM_CORPUS=/absolute/private/corpus node --test tests/corpus.test.mjs`
 also scans sibling expectations recursively; private capture scripts and external traffic are blocked.
 
-Review validation in this worktree (2026-12-09): backend answer/bridge/career/snapshot gate **177 passed**;
-extension typecheck and production build passed in an isolated temporary copy using installed test
-dependencies, leaving the checkout's dependency directories untouched. The direct full suite reported
-**25 passed / 59 failed**, with failures at sandbox listener/browser startup. The new plain-input
-readback unit test passed; real-widget assertions remain unverified. `npm test` stops while bundling
-the missing react-select dependency, and offline `npm ci` also fails. Full acceptance remains blocked: react-select
-is not installed/cached, registry access failed, and automatic approval review rejected dependency
-resolution and the outside-sandbox browser run (`approval request failed`). `package-lock.json` still
-requires regeneration with registry access; do not treat this slice as accepted until `npm ci`, the
-real-widget/browser suites and the private corpus gate have run. No private corpus was supplied.
+Round 4 validation (2026-12-09): the head agent installed React dependencies and regenerated the
+lockfile. Typecheck, `node build.mjs --test` and **19 in-process extension checks pass** in this checkout.
+The head agent's browser run reported four failures before this round. Corrections cover nested S2
+labels, repeatable-section exclusions and react-select committed readback during search; the Fill
+test now matches the real library's class token instead of requiring it at the end of `class`.
+The head agent will rerun browser acceptance outside this port-restricted sandbox. The previous
+backend answer/bridge/career/snapshot gate passed **177 tests**; it was not rerun for these extension
+changes. No private corpus was supplied.

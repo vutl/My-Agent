@@ -236,7 +236,7 @@ test("fresh micro1 Fill applies facts/saved/guesses; Q3 inline readback precedes
   await panel.getByRole("button", { name: "Fill", exact: true }).first().click();
   await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
   assert.equal(await page.locator('input[type="radio"][id$="_yes"]').first().isChecked(), true, "mocked availability fact applied");
-  assert.equal(await page.locator('[class$="__single-value"]').first().textContent(), "Plus");
+  assert.equal(await page.locator('.react-select__single-value').first().textContent(), "Plus");
   assert.match(await panel.locator('[data-group="Check these"]').textContent(), /Aya’s guess/);
   assert.match(await panel.locator('[data-group="Needs you"]').textContent(), /active personal ChatGPT account/);
   const row = panel.locator(".question", { hasText: "Do you have an active personal ChatGPT account" });

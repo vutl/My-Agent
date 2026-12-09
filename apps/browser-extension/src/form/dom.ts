@@ -81,10 +81,14 @@ export function labelOf(element: HTMLElement): string {
   return clean(element.getAttribute("placeholder") || element.getAttribute("title") || "");
 }
 
-/** Closest short text before the control, within three ancestor levels. */
+/** Closest short text before the control, through nested field wrappers. */
 export function nearbyText(element: Element): string {
   let node: Element | null = element;
-  for (let depth = 0; node && depth < 3; depth++, node = node.parentElement) {
+  for (let depth = 0; node && depth < 5; depth++, node = node.parentElement) {
+    // Do not borrow a preceding field's label once a wrapper contains other controls.
+    if (node !== element && Array.from(node.querySelectorAll(`input, select, textarea, ${COMBOS}`))
+      .some((control) => control !== element && !element.contains(control))) break;
+    if (node.tagName === "FORM" || node === document.body) break;
     for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
       if (sibling.matches(`input, select, textarea, ${COMBOS}`) || sibling.querySelector(`input, select, textarea, ${COMBOS}`)) break;
       const value = clean(textOf(sibling));

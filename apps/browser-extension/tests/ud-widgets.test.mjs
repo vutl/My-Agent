@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const { outputFiles } = await build({ entryPoints: ["src/form/widgets.ts"], bundle: true, format: "esm", write: false });
 const { comboTrigger, comboSelections, comboHasUncommittedInput, listboxOf, closePopups, openCombo } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`);
-const original = Object.fromEntries(["document", "getComputedStyle", "KeyboardEvent", "MouseEvent", "PointerEvent", "HTMLInputElement", "window"].map((key) => [key, globalThis[key]]));
+const original = Object.fromEntries(["document", "getComputedStyle", "KeyboardEvent", "MouseEvent", "PointerEvent", "HTMLInputElement", "window", "CSS"].map((key) => [key, globalThis[key]]));
 let root, trigger, input, popup, events;
 
 beforeEach(() => {
@@ -83,4 +83,30 @@ test("plain input readback separates committed values from search and active-opt
   attrs["aria-expanded"] = "false";
   control.value = "Choose";
   assert.deepEqual(comboSelections(control), ["Choose"], "input values never become placeholders");
+});
+
+test("react-select preserves a hidden commitment during search and forgets a cleared value", () => {
+  globalThis.CSS = { escape: (text) => text };
+  input.value = "";
+  let displays = [];
+  root.className = "react-select__control css-control";
+  root.classList = root.className.split(" ");
+  root.querySelector = (selector) => selector === "input[role='combobox']" ? input : null;
+  root.querySelectorAll = (selector) => selector === "input:not([type='hidden'])" ? [input] : displays;
+  assert.deepEqual(comboSelections(root), []);
+  input.value = "Pl";
+  assert.deepEqual(comboSelections(root), [], "search before any selection is not a commitment");
+  input.value = "";
+  displays = [{ getAttribute: () => null, textContent: "Plus" }];
+  assert.deepEqual(comboSelections(root), ["Plus"]);
+  displays = [];
+  for (const search of ["Pr", "Plus"]) {
+    input.value = search;
+    assert.deepEqual(comboSelections(root), ["Plus"], "typing hides the single-value node without clearing the selection");
+    assert.equal(comboHasUncommittedInput(root), true, "every nonempty react-select search remains user-owned");
+  }
+  input.value = "";
+  assert.deepEqual(comboSelections(root), [], "no display and no search proves the value was cleared");
+  input.value = "Pr";
+  assert.deepEqual(comboSelections(root), [], "later searches cannot revive a cleared commitment");
 });

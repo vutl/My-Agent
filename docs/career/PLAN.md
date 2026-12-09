@@ -214,6 +214,11 @@ S2 fills flat fields. Real portals (Jobright on TikTok Careers shows it) need a 
 
 ### S3c — Generic screening forms and private captures (implementation, acceptance pending)
 
+- Round 4 (2026-12-09): nested Basic Information labels resolve through S2; screening questions
+  exclude S3a section containers/entries. React-select retains observed values while search hides
+  them, protects search text even when it equals the selection, and invalidates cleared commitments.
+  Corrected the Fill test's real-library CSS selector. Dependencies installed by the head agent;
+  lockfile regenerated. Typecheck, test build and 19 in-process checks pass; browser rerun pending.
 - Review follow-up (2026-12-09): question-label candidates and sibling fallbacks now share bounded
   widget-announcement exclusions. Plain ARIA inputs read committed values while retaining separate
   protection for user search text; listbox buttons share discovery, ARIA ownership and Escape cleanup.

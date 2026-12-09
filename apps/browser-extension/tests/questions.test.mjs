@@ -27,6 +27,8 @@ async function find(text) {
 const popups = () => page.locator(".ud__select__dropdown, .atsx-select-dropdown, [role=listbox]").count();
 
 test("ud discovery excludes repeatable sections; reading options selects nothing and closes all menus", async () => {
+  const fields = await call({ type: "scan" });
+  assert.equal(fields.fields.find((field) => field.id === "name").key, "full_name", "nested Basic Information labels belong to S2");
   const questions = await call({ type: "scan-questions" });
   assert.equal(questions.length, 10);
   assert.equal(await page.locator(".ud__select input.ud__select__selector__search__input[role=combobox][readonly]").count(), 8);

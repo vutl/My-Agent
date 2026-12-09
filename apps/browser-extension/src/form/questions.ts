@@ -41,7 +41,7 @@ function options(target: Target): string[] {
   return popupOptions(target.root).map(optionLabel);
 }
 function usable(element: HTMLElement): boolean {
-  return element.isConnected && !element.closest(".resumeEditForm-item, .ud__select-disabled, .ud-select-disabled, .ant-select-disabled, [hidden], [inert], [aria-disabled='true'], [aria-hidden='true']")
+  return element.isConnected && !element.closest(".createFormSection-mutiple, .resumeEditForm-item, .ud__select-disabled, .ud-select-disabled, .ant-select-disabled, [hidden], [inert], [aria-disabled='true'], [aria-hidden='true']")
     && !element.querySelector("input[role='combobox']:disabled")
     && !(element as HTMLInputElement).disabled && visible(element);
 }

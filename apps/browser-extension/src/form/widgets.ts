@@ -67,6 +67,7 @@ const OPTION_SELECTOR = "[role='option'], .ud__select__list__item, .ud__select-i
 const multiple = new WeakMap<Element, boolean>();
 const openedFrom = new Map<Element, Set<Element>>();
 const inputCommitments = new WeakMap<HTMLInputElement, string>();
+const reactCommitments = new WeakMap<Element, string[]>();
 const classTokens = (node: Element) => Array.from(node.classList);
 const reactControl = (node: Element) => classTokens(node).some((c) => c.endsWith("__control") || /^css-.+-control$/.test(c))
   && !!node.querySelector("input[role='combobox']");
@@ -119,12 +120,22 @@ export function comboTrigger(combo: Element): Element { return comboFamily(combo
 /** Nonempty search text is not a selection, but still belongs to the user. */
 export function comboHasUncommittedInput(combo: Element): boolean {
   const selected = comboSelections(combo);
-  return comboFamily(combo).searches.some((input) => !!input.value && !selected.includes(input.value));
+  const family = comboFamily(combo);
+  return family.searches.some((input) => !!input.value && (family.react || !selected.includes(input.value)));
 }
 export function comboSelections(combo: Element): string[] {
   const family = comboFamily(combo);
+  if (family.react) {
+    const displayed = family.displays.map((e) => e.getAttribute("title") || e.textContent?.trim() || "").filter(Boolean);
+    // React-select temporarily unmounts a single value while the user types. Keep only a
+    // previously observed commitment during that search; focused options prove nothing.
+    if (displayed.length || !family.searches.some((input) => !!input.value)) {
+      reactCommitments.set(family.root, displayed);
+      return displayed;
+    }
+    return reactCommitments.get(family.root) || [];
+  }
   if (family.displays.length) return family.displays.map((e) => e.getAttribute("title") || e.textContent?.trim() || "").filter(Boolean);
-  if (family.react) return [];
   if (family.root instanceof HTMLInputElement) {
     const input = family.root, value = input.value;
     if (input.getAttribute("aria-expanded") !== "true") {
