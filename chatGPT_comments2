@@ -1,0 +1,2412 @@
+https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team.git
+
+https://steveho996.github.io/projects/cv-auto-apply-bot.html
+
+https://github.com/DeadInternetStudios/100x-engineer-skill.git
+
+Đọc qua xem có plug được skill vào agent harness của tôi không? (cái 100x) và xem logic cái agent scrape job nữa, xem cải thiện được, thấy hay thì xem có dùng cho aya và agent harness được không.
+Cái 100x kia của 1 engineer khá nổi tiếng nên tôi nghĩ sẽ oke thôi.
+
+Sau khi xem cấu trúc source code của hai repo, mình thấy **cả hai đều có giá trị đối với hệ sinh thái Aya, nhưng ở hai tầng hoàn toàn khác nhau.**
+
+| Repository                                                                                                | Giá trị đối với dự án của bạn                                               | Hướng sử dụng                                 |
+| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------- |
+| [100x-engineer-skill](https://github.com/DeadInternetStudios/100x-engineer-skill?utm_source=chatgpt.com)  | Cải thiện chất lượng coding agents, testing, verification và review         | Tích hợp có chọn lọc vào Agent-Harness        |
+| [ApplyCrew](https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team?utm_source=chatgpt.com) | Job discovery qua Gmail, CV tailoring, cover letter và application tracking | Tái sử dụng một số logic cho Aya Career Agent |
+
+Đặc biệt, 100x không chỉ là một file prompt hướng dẫn AI viết code tốt hơn. Nó có cả CLI, verification engine, review orchestration, evidence ledger và nhiều skill chuyên biệt.
+
+Còn ApplyCrew có một hướng tìm job khá thông minh mà chúng ta chưa nhấn mạnh đủ trong plan trước: **để các nền tảng tuyển dụng chủ động gửi job về email, thay vì bắt Aya phải crawl tất cả các nền tảng đó.**
+
+# **PHẦN I — 100x Engineer Skill**
+
+## **1. Đây thực sự là cái gì?**
+
+Mình đã đọc `SKILL.md`, verification documentation, installation documentation, judge skill, cấu hình mặc định và cấu trúc CLI của repo. Phiên bản trong source mình đọc là **0.1.7**, giấy phép MIT, yêu cầu Node.js 22 trở lên.
+
+README giới thiệu tác giả là cựu engineer của Cursor. Mình chưa xác minh độc lập danh tính và quá trình làm việc của tác giả, nhưng xét riêng về thiết kế kỹ thuật thì project này có nhiều điểm đáng học.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub
+
+
+
+### **100x Engineering Pipeline**
+
+**Requirements & Brief**Chuyển yêu cầu thành acceptance criteria
+
+**Implementation**Chia hệ thống thành các block có thể kiểm chứng
+
+**Polish**Cải thiện UI, UX và tính hoàn thiện
+
+**Property Verification**Invariants, preconditions, postconditions
+
+**Independent Judge**Model khác đánh giá code và kết quả thực tế
+
+**Fix & Re-verify**Sửa lỗi và kiểm chứng lại
+
+**Evidence-based Finish**Báo cáo dựa trên test, screenshots, verification ledger
+
+Điểm khác biệt là nó không chỉ yêu cầu agent test code bằng prompt. Nó cung cấp software để theo dõi xem các yêu cầu kiểm chứng đã thực sự được đáp ứng chưa.
+
+Một số thành phần đáng chú ý:
+
+| Thành phần             | Công dụng                                       |
+| ---------------------- | ----------------------------------------------- |
+| `100x`                 | Full development pipeline                       |
+| `100x-judge`           | Independent model review                        |
+| `100x-grind`           | Lặp review và fix                               |
+| `100x-overnight`       | Long-running development                        |
+| `100x-continue`        | Tiếp tục run chưa hoàn thành                    |
+| `100x-bakeoff`         | So sánh agent có skill và không có skill        |
+| `100x-mockup`          | Rapid prototyping                               |
+| `100x-status`          | Theo dõi tiến độ                                |
+| `property-checker.mjs` | Explicit-state verification                     |
+| `verify/ledger.tsv`    | Theo dõi trạng thái verification                |
+| `100x finish`          | Kiểm tra evidence trước khi kết luận hoàn thành |
+
+Nguồn: [100x skills](https://github.com/DeadInternetStudios/100x-engineer-skill/tree/main/skills?utm_source=chatgpt.com), [Pipeline documentation](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/main/docs/pipeline.md?utm_source=chatgpt.com).
+
+## **2. So sánh với Agent-Harness của bạn**
+
+| Capability                       | Agent-Harness              | 100x                             |
+| -------------------------------- | -------------------------- | -------------------------------- |
+| Planning agent                   | Có                         | Có                               |
+| Independent plan review          | Có                         | Có quy trình review              |
+| Executor agent                   | Có                         | Có                               |
+| Independent code review          | Có                         | Có                               |
+| Fix rounds                       | Có                         | Có                               |
+| Git worktree isolation           | Có                         | Không phải trọng tâm             |
+| Git safety & CI automation       | Có                         | Không phải trọng tâm             |
+| Model quota rotation             | Có                         | Có cấu hình model/helper riêng   |
+| Usage accounting                 | Có                         | Có tracking cho helpers          |
+| Always-on event store            | Có                         | Có watchdog cho development runs |
+| Formal property verification     | Chưa thấy                  | Có                               |
+| Verification ledger              | Chưa thấy                  | Có                               |
+| Mutation testing integration     | Chưa thấy tương đương      | Có                               |
+| Requirement-to-evidence tracking | Cơ bản                     | Chi tiết hơn                     |
+| Visual UI verification           | Chưa thành framework chung | Có                               |
+| Blind skill evaluation           | Chưa thấy                  | Có bakeoff                       |
+| General-purpose agent runtime    | Là hướng phát triển chính  | Không phải mục tiêu chính        |
+
+Hai project có phần overlap khá lớn trong coding orchestration, nhưng bổ sung cho nhau rất tốt ở những điểm còn thiếu.
+
+**Agent-Harness quản lý việc thực thi. 100x mạnh ở việc chứng minh kết quả đủ tốt để kết thúc thực thi.**
+
+## **3. Tính năng đáng lấy nhất: Formal Verification**
+
+Đây là phần mình đánh giá cao nhất trong 100x, đặc biệt đối với những hệ thống có state machine phức tạp như Aya.
+
+100x yêu cầu mỗi functional block trả lời sáu câu hỏi:
+
+| Property      | Ý nghĩa                                           |
+| ------------- | ------------------------------------------------- |
+| State         | Hệ thống có thể tồn tại ở những trạng thái nào?   |
+| Transition    | State thay đổi bằng cách nào?                     |
+| Precondition  | Điều kiện để action được phép chạy?               |
+| Postcondition | Sau khi action chạy thì điều gì phải đúng?        |
+| Invariant     | Điều gì luôn phải đúng?                           |
+| Liveness      | Điều gì cuối cùng phải xảy ra, dưới giả định nào? |
+
+Thử áp dụng trực tiếp vào Career Agent chúng ta đang thiết kế.
+
+### **Application State Machine**
+
+DISCOVERED
+
+PREPARING
+
+FILLING
+
+READY_TO_SUBMIT
+
+AUTHORIZED
+
+SUBMITTING
+
+SUBMITTED
+
+**Properties cần kiểm chứng**
+
+Không thể submit nếu chưa được authorization.
+
+CV của job A không thể được upload vào application B.
+
+Không thể nộp lại nếu đã có receipt thành công.
+
+Timeout không đồng nghĩa với submission thất bại.
+
+Worker mất lease không được tiếp tục thực hiện side effects.
+
+Thay vì chỉ viết vài unit tests cho happy path, chúng ta có thể tạo một finite-state model và kiểm tra các transitions trong phạm vi state space đã định nghĩa.
+
+Ví dụ:
+
+```
+def can_submit(application):    return (        application.status == "READY_TO_SUBMIT"        and application.approval_valid        and application.required_fields_verified        and application.resume.job_id == application.job_id        and not application.already_submitted        and application.lease_valid    )
+```
+
+100x có explicit-state checker để kiểm tra các properties như vậy, bao gồm cả những input mà action phải từ chối.
+
+Tuy nhiên, cần hiểu đúng phạm vi của formal verification:
+
+- Exhaustive checking chứng minh property trong phạm vi model và giới hạn đã định nghĩa.
+- Bounded checking không phải chứng minh tổng quát.
+- Sampled testing chỉ kiểm tra những trường hợp được chọn.
+- Một property viết sai hoặc thiếu vẫn có thể dẫn đến kết luận sai.
+
+Không phải toàn bộ ứng dụng được chứng minh chính xác chỉ vì `100x finish` chạy thành công.
+
+Nguồn: [Verification documentation](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/main/docs/verification.md?utm_source=chatgpt.com).
+
+## **4. Verification Ledger — thứ mình muốn Agent-Harness có**
+
+100x có một file:
+
+```
+verify/ledger.tsv
+```
+
+Nó lưu properties cần kiểm chứng, bằng chứng kiểm tra và hash của code được kiểm chứng.
+
+Ví dụ nếu sửa code đã được verify trước đó, verification record có thể chuyển thành `stale`. Agent phải chạy lại những check tương ứng trước khi tiếp tục kết luận đã hoàn thành.
+
+### **Ví dụ verification ledger cho Aya**
+
+Minh họa cách áp dụng ý tưởng của 100x
+
+| Property                   | Evidence      | Status  |
+| -------------------------- | ------------- | ------- |
+| No unauthorized submission | State model   | Passed  |
+| No cross-job CV upload     | Property test | Passed  |
+| Valid worker lease         | Race test     | Stale   |
+| No duplicate submission    | Crash test    | Passed  |
+| Dynamic date picker        | Browser E2E   | Failed  |
+| CV layout correctness      | PDF render    | Pending |
+
+Release blocked until required evidence is valid
+
+Điều này rất phù hợp với dự án Aya vì codebase đã lớn, có nhiều regression tests và các agent liên tục sửa code.
+
+Hiện tại Agent-Harness có thể báo tests đã pass và reviewer approve. Nhưng nếu bổ sung ledger, nó còn có thể trả lời:
+
+- Requirement nào đã được kiểm chứng?
+- Kiểm chứng bằng test nào?
+- Test đó có thực sự phát hiện được lỗi không?
+- Code đã thay đổi kể từ lần kiểm chứng gần nhất chưa?
+- Requirement nào vẫn chưa có evidence?
+
+100x còn sử dụng mutation testing: cố ý tạo lỗi để xem test có phát hiện được không.
+
+Một bài kiểm tra bên ngoài được liên kết trong tài liệu của project cho thấy bộ checks phát hiện 85 trong 92 lỗi được cài vào thử nghiệm, bỏ sót 7. Đây là kết quả đáng chú ý, nhưng không phải bằng chứng rằng skill sẽ đạt cùng hiệu quả trên Aya.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://plainreckoner.com\&sz=32)
+
+Plain Reckoner
+
+
+
+# **5. Có plug trực tiếp 100x vào Agent-Harness không?**
+
+**Có. Nhưng có ba mức tích hợp khác nhau.**
+
+LEVEL 1
+
+**Cài 100x làm skill cho Claude Code và Codex**
+
+Tích hợp nhanh, không cần sửa Agent-Harness core.
+
+LEVEL 2
+
+**Tích hợp 100x verification vào coding pipeline**
+
+Agent-Harness điều phối, 100x cung cấp verification và evidence gates.
+
+LEVEL 3
+
+**General-purpose Skill & Verification Framework**
+
+Tạo interface chung để Agent-Harness hỗ trợ 100x và những engineering skills khác.
+
+## **Level 1 — Cài đặt như skill thông thường**
+
+Repo Aya hiện đã có:
+
+```
+.agents/skills/
+.claude/skills/
+tools/harness/sync_skills.sh
+```
+
+Còn Agent-Harness riêng có:
+
+```
+skills/
+├── agent-harness/
+├── do/
+├── review/
+├── run/
+├── ship/
+└── usage/
+```
+
+Vì 100x sử dụng định dạng `SKILL.md`, tương thích với Claude Code và Codex, chúng ta có thể thử tích hợp ở tầng này tương đối dễ dàng.
+
+Nhưng chỉ copy `SKILL.md` là chưa đủ. 100x còn cần CLI `100x`, các reference files, companion skills và một số runtime dependencies.
+
+Mình khuyên coding agent đọc [hướng dẫn cài pinned release chính thức](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/main/docs/install.md?utm_source=chatgpt.com), kiểm tra checksum, sau đó cài trong môi trường thử nghiệm trước.
+
+Các lệnh kiểm tra sau khi cài:
+
+```
+100x doctor
+100x --help
+100x config show
+```
+
+Sau đó sử dụng skill theo cú pháp của từng client:
+
+```
+Claude Code: /100x-setup
+Codex:       $100x-setup
+```
+
+### **Tuy nhiên, mình phát hiện một vấn đề integration thực tế**
+
+Trong [`Agent-Harness/src/agent_harness/engines.py`](https://github.com/vutl/Agent-Harness/blob/main/src/agent_harness/engines.py?utm_source=chatgpt.com), bạn đang tối ưu Claude CLI bằng các flags như:
+
+```
+--strict-mcp-config
+--exclude-dynamic-system-prompt-sections
+--bare
+```
+
+Một số gateway roles sử dụng `--bare` để bỏ hooks, plugins, auto-memory và CLAUDE.md discovery.
+
+Vì vậy, **cài 100x vào global skills không có nghĩa mọi worker được gọi thông qua&#x20;**`ah run`**&#x20;hoặc&#x20;**`ah do`**&#x20;sẽ tự động có skill đó**.
+
+Cần test riêng các execution paths:
+
+| Execution path              | Việc cần làm                                         |
+| --------------------------- | ---------------------------------------------------- |
+| Claude Code interactive     | Cài skill và kiểm tra invocation                     |
+| Codex interactive           | Cài skill và kiểm tra invocation                     |
+| Harness Codex role          | Kiểm tra skill discovery và working directory        |
+| Harness Claude OAuth role   | Kiểm tra ảnh hưởng của lean mode                     |
+| Harness Claude gateway role | Xử lý explicit skill injection hoặc cấu hình phù hợp |
+| Harness native API agent    | Cần skill loader riêng                               |
+
+Mình không khuyến nghị tắt toàn bộ lean mode chỉ để dùng 100x. Như vậy sẽ ảnh hưởng mục tiêu tối ưu context và token của bạn.
+
+Nên bổ sung khả năng **selective skill loading** theo từng role và task.
+
+## **Level 2 — Kết hợp 100x với pipeline hiện tại của Agent-Harness**
+
+Đây là hướng mình khuyến nghị nhất.
+
+Không nên để Agent-Harness gọi 100x làm một orchestrator hoàn chỉnh, rồi 100x lại spawn một loạt coding agents riêng mà Agent-Harness không quản lý được.
+
+Nếu làm vậy, chúng ta sẽ có hai hệ thống điều phối chồng lên nhau, duplicate reviews, duplicate budgets và khó kiểm soát quota.
+
+Thay vào đó:
+
+### **Agent-Harness Supervisor**
+
+Planning · Delegation · Budgets · State · Events
+
+Task specification & acceptance criteria
+
+Plan review
+
+Execution in isolated worktree
+
+### **Verification Gate — lấy cảm hứng từ 100x**
+
+Property checks
+
+Mutation tests
+
+Verification ledger
+
+Browser screenshots
+
+Requirement coverage
+
+Evidence collection
+
+**Independent Reviewer**
+
+Existing Agent-Harness model routing
+
+Fix and re-verify if necessary
+
+Evidence-based release verdict
+
+Git / PR / CI / Approval
+
+100x hiện hỗ trợ cấu hình `review.command` để gọi reviewer thông qua shell command. Đây là một integration seam đáng thử: tạo adapter để 100x sử dụng reviewer của Agent-Harness, thay vì tự quản lý một reviewer hoàn toàn riêng.
+
+Tuy nhiên, cần chuyển đổi input/output contract, timeout, working directory và review artifacts. Không thể khẳng định chỉ trỏ command vào `ah run reviewer` là đủ.
+
+Nguồn: [100x settings](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/main/docs/settings.md?utm_source=chatgpt.com).
+
+## **Level 3 — Thêm Skill Registry tổng quát vào Agent-Harness**
+
+Về lâu dài, không chỉ 100x mà nhiều skill khác cũng sẽ cần được tích hợp vào Aya và Agent-Harness.
+
+Mình muốn hệ thống hỗ trợ cấu hình kiểu này:
+
+```
+# Proposed interface — chưa được triển khai
+
+[skills.100x]
+enabled = true
+source = "DeadInternetStudios/100x-engineer-skill"
+version = "0.1.7"
+activation = "explicit"
+
+[roles.executor]
+skills = ["100x"]
+
+[roles.reviewer]
+skills = ["100x-judge"]
+```
+
+Skill registry chịu trách nhiệm:
+
+- Discovery, version pinning và dependency resolution.
+- Chỉ load skill liên quan tới task.
+- Phân biệt instructions, reference documents và executable tools.
+- Quản lý permissions và trust policy.
+- Ghi lại skill nào đã được sử dụng trong execution trace.
+
+Cần tránh để một skill bên ngoài tự cấp thêm quyền, tự cài dependency, tự deploy production hoặc thay đổi budget mà không qua runtime policy của Agent-Harness.
+
+# **6. Những điểm của 100x mình sẽ không áp dụng nguyên xi**
+
+Trong source 100x có một số mặc định phù hợp với prototype development nhưng chưa chắc phù hợp với Aya.
+
+| 100x mặc định                            | Điều chỉnh cho Agent-Harness                           |
+| ---------------------------------------- | ------------------------------------------------------ |
+| Ba vòng visual polish                    | Chỉ áp dụng cho UI tasks cần thiết                     |
+| Năm judge rounds                         | Adaptive rounds theo risk và kết quả                   |
+| Prototype first, bugs later              | Critical invariants và security phải test sớm          |
+| Build nhiều lựa chọn tại các taste forks | Chỉ làm khi có giá trị thực tế                         |
+| Founder effort không giới hạn            | Bắt buộc token, time và cost budgets                   |
+| Watchdog riêng                           | Tích hợp với event scheduler hiện có                   |
+| Helper orchestration riêng               | Dùng chung Agent-Harness scheduler                     |
+| JavaScript property checker              | Có adapter hoặc Python-native verification cho backend |
+
+Đặc biệt với việc tự động nộp CV, quản lý dữ liệu cá nhân, browser permissions và persistent execution, mình không muốn agent ưu tiên polish trước safety.
+
+100x có thể là **một engineering execution profile mạnh**, nhưng không nên thay thế toàn bộ development policy của bạn.
+
+Mình sẽ thử một bakeoff trên cùng các coding tasks:
+
+| Configuration | Mô tả                                       |
+| ------------- | ------------------------------------------- |
+| A             | Agent-Harness hiện tại                      |
+| B             | Agent-Harness + 100x skills                 |
+| C             | Agent-Harness + selective 100x verification |
+
+Sử dụng cùng model, effort, task briefs và acceptance tests. Đo task success, regression rate, review findings, tokens, latency và human interventions.
+
+Nếu B hoặc C không tạo ra cải thiện đủ lớn, không có lý do gì phải mặc định sử dụng 100x cho mọi task.
+
+# **PHẦN II — ApplyCrew Job Hunt Assistant**
+
+## **7. Project này giải quyết vấn đề như thế nào?**
+
+Mình đã đọc được cả source ApplyCrew và [bài case study của tác giả](https://steveho996.github.io/projects/cv-auto-apply-bot.html?utm_source=chatgpt.com) thông qua source HTML trên GitHub.
+
+Phần đáng đọc nhất trong bài case study là tác giả đã trải qua **hai pilot rất giống với những gì bạn đang muốn làm**.
+
+### **Pilot 1**
+
+Full-autopilot application
+
+Gmail job discovery
+
+Automatic CV tailoring
+
+Playwright auto-apply
+
+Vấn đề gặp phải
+
+Website templates khác nhau, login walls và chi phí API.
+
+### **Pilot 2 — ApplyCrew**
+
+Human-assisted application
+
+Gmail job alerts
+
+CV & cover letter generation
+
+Excel application tracker
+
+Hướng xử lý
+
+AI chuẩn bị hồ sơ; người dùng sử dụng Claude Chrome extension, review và tự submit.
+
+Tức là tác giả cũng từng thử full browser automation, nhưng gặp đúng các vấn đề chúng ta đã thảo luận.
+
+Pilot 2 đã thu hẹp phạm vi để tạo ra một hệ thống sử dụng được hằng ngày.
+
+Đây là kinh nghiệm thực tế đáng tham khảo, không phải lý do để từ bỏ mục tiêu autonomous application dài hạn của Aya.
+
+## **8. Multi-agent architecture của ApplyCrew**
+
+**Gmail**
+
+LinkedIn alerts · Duunitori alerts
+
+**Steve — Lead Agent**
+
+Daily plan · Ranking · Delegation · Reporting
+
+**An — Scraper**
+
+Extract listings
+
+Fetch job descriptions
+
+Check Finnish requirements
+
+Deduplicate
+
+**Rosie — CV Tailor**
+
+Read source CVs
+
+Analyze JD
+
+Generate CV
+
+Generate cover letter
+
+**Excel Tracker + Application Files**
+
+Job status · CV.docx · Cover letter.docx · notes.md
+
+**User review and submission**
+
+Về mặt implementation, trong [`orchestrator.py`](https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team/blob/main/autobot/orchestrator.py?utm_source=chatgpt.com), Steve là một Claude tool-calling agent.
+
+Nó có bốn tools:
+
+```
+scrape_new_jobs(...)list_jobs(...)tailor_application(...)update_job_status(...)
+```
+
+Agent sử dụng các tools đó để điều phối scraper và tailor agent.
+
+Orchestrator có giới hạn 30 steps mặc định, và các tool calls được thực thi tuần tự trong vòng lặp.
+
+Kiến trúc này đủ tốt cho một personal job assistant nhỏ, nhưng **không có lý do gì để thay Agent-Harness của bạn bằng orchestrator của ApplyCrew**.
+
+Agent-Harness và Aya đã có nền tảng tốt hơn về persistence, approvals, events, concurrency và khả năng mở rộng. Ta chỉ cần đưa các domain-specific capabilities của ApplyCrew vào runtime hiện có.
+
+# **9. Ý tưởng hay nhất: Gmail làm Job Discovery Channel**
+
+Đây là phần mình muốn bổ sung ngay vào plan.
+
+Trước đây chúng ta tập trung khá nhiều vào bài toán:
+
+```
+Aya → LinkedIn / Jobright / Foorilla
+    → Crawl search results
+    → Extract jobs
+```
+
+ApplyCrew đảo ngược hướng tiếp cận:
+
+```
+LinkedIn / Duunitori
+    → Job Alerts
+    → Gmail
+    → Agent extracts jobs
+```
+
+LinkedIn
+
+Indeed
+
+Other job alerts
+
+**Gmail Inbox**
+
+Official read-only API
+
+Email Parser & Job Extractor
+
+Normalize · Deduplicate · Filter
+
+**Aya Career Intelligence**
+
+Enrich promising jobs using ATS APIs and web
+
+ApplyCrew hiện triển khai LinkedIn và Duunitori alerts. Indeed và các nguồn khác trong sơ đồ là hướng mở rộng đề xuất cho Aya.
+
+Điều này giải quyết một phần khá lớn vấn đề Cloudflare mà repo Agent-Job-Crawler cũ gặp phải.
+
+Ta không cần crawl trực tiếp trang LinkedIn Search mỗi ngày để biết có job mới. LinkedIn sẽ tự gửi các job alerts đã được cấu hình về Gmail.
+
+Sau đó Aya chỉ mở những job thực sự đáng quan tâm, ưu tiên official employer portal hoặc public ATS APIs.
+
+| Discovery method         | Ưu điểm                                   | Hạn chế                     |
+| ------------------------ | ----------------------------------------- | --------------------------- |
+| Direct crawler           | Chủ động tìm kiếm                         | Anti-bot, maintenance       |
+| Public ATS API           | Structured data, nguồn trực tiếp          | Không bao phủ mọi công ty   |
+| Gmail job alerts         | Đơn giản, ít phụ thuộc browser automation | Có thể thiếu hoặc chậm job  |
+| Web search               | Tìm thêm nhiều nguồn                      | Cần xác minh link và độ mới |
+| Manual extension capture | Xử lý job bạn tình cờ gặp                 | Cần người dùng mở trang     |
+
+**Aya nên sử dụng tất cả các nguồn này, không phụ thuộc hoàn toàn vào một nguồn duy nhất.**
+
+# **10. Review trực tiếp Scraper Agent của ApplyCrew**
+
+File [`autobot/scraper_agent.py`](https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team/blob/main/autobot/scraper_agent.py?utm_source=chatgpt.com) có pipeline khá đơn giản nhưng hợp lý.
+
+| Step | Implementation                        |
+| ---- | ------------------------------------- |
+| 1    | Đọc job-alert emails bằng Gmail API   |
+| 2    | Kiểm tra email IDs đã xử lý           |
+| 3    | Chuyển email HTML thành compact text  |
+| 4    | Giữ hyperlink đi kèm với nội dung     |
+| 5    | LLM extract jobs theo Pydantic schema |
+| 6    | Canonicalize URL và deduplicate       |
+| 7    | Download job description nếu có thể   |
+| 8    | LLM kiểm tra language requirements    |
+| 9    | Lưu Excel tracker                     |
+| 10   | Lưu processed email IDs               |
+
+## **10.1. Những phần nên tái sử dụng**
+
+| Module                      | Đánh giá                                   |
+| --------------------------- | ------------------------------------------ |
+| `gmail_client.py`           | Tốt — official Gmail API, read-only OAuth  |
+| `email_to_text()`           | Tốt — giữ links khi chuyển HTML thành text |
+| `clean_link()`              | Có ích — loại bỏ tracking parameters       |
+| `AlertJob` schema           | Có thể mở rộng                             |
+| `PostingCheck` schema       | Ý tưởng tốt về evidence extraction         |
+| Processed email IDs         | Cần thiết cho incremental ingestion        |
+| Job description cache       | Nên giữ                                    |
+| Application status tracking | Nên giữ logic nghiệp vụ                    |
+
+Đặc biệt, Gmail client của họ còn kiểm tra tài khoản đã đăng nhập có đúng với tài khoản cấu hình không. Đây là một chi tiết nhỏ nhưng tốt về security.
+
+## **10.2. Những điểm mình muốn cải thiện**
+
+### **Vấn đề 1 — Vẫn gọi LLM hơi nhiều**
+
+Hiện tại ApplyCrew gọi LLM để extract jobs từ từng email, sau đó có thể gọi thêm LLM cho từng job description.
+
+Nếu một ngày có 20 email, mỗi email chứa 10 jobs, về lý thuyết có thể phát sinh đến khoảng 220 model calls trước khi xét CV tailoring, nếu mọi job đều mới và các trang đều tải được.
+
+Aya nên cải thiện theo hướng:
+
+Email ingestion
+
+Official Gmail API · 0 LLM calls
+
+Source-specific email parsers
+
+Extract known job cards · 0 LLM calls
+
+Normalize & deduplicate
+
+URL + ATS job IDs · 0 LLM calls
+
+Deterministic prefilter
+
+Location · Remote · Seniority · 0 LLM calls
+
+Fetch relevant postings
+
+Public ATS APIs / supported sources
+
+Batch semantic analysis
+
+LLM only for promising or ambiguous jobs
+
+LinkedIn job alerts thường có cấu trúc email lặp lại. Chúng ta có thể xây source-specific parsers và chỉ sử dụng LLM fallback khi format thay đổi hoặc không extract được.
+
+### **Vấn đề 2 — Job description fetching vẫn gặp vấn đề giống crawler cũ**
+
+ApplyCrew sử dụng:
+
+```
+requests.get(    url,    timeout=20,    headers={...})
+```
+
+Sau đó BeautifulSoup lấy `.description__text`, `.description`, `main` hoặc `body`.
+
+Điều này vẫn có thể gặp:
+
+- Cloudflare.
+- Login walls.
+- JavaScript-rendered websites.
+- Redirect sang aggregator khác.
+- Trang HTML trả về thành công nhưng không chứa job description.
+
+Hàm hiện tại còn dùng độ dài text trên 300 ký tự để quyết định có chạy phân tích hay không. Độ dài text không đảm bảo đó là nội dung tuyển dụng hợp lệ.
+
+Aya nên có structured fetch result:
+
+```
+type JobFetchStatus =
+    | "success"
+    | "closed"
+    | "not_found"
+    | "login_required"
+    | "access_restricted"
+    | "captcha"
+    | "invalid_content"
+    | "temporary_error";
+```
+
+Khi không fetch được JD, vẫn giữ job nhưng đánh dấu `requires_enrichment`, thay vì coi nội dung không đầy đủ là đủ để tailor CV.
+
+### **Vấn đề 3 — Hardcoded requirements**
+
+ApplyCrew được xây cho một người tìm việc ở Phần Lan. Logic Finnish language requirement, seniority và ngành nghề khá cứng.
+
+Ví dụ prompt cho phép kết luận Finnish là bắt buộc nếu job posting chỉ viết bằng tiếng Phần Lan và không nói tiếng Anh là đủ. Đây là heuristic, không phải bằng chứng chắc chắn.
+
+Đối với Aya, mình muốn một **general eligibility engine**.
+
+```
+{
+  "requirement": "Japanese language proficiency",
+  "importance": "required",
+  "candidate_status": "unknown",
+  "evidence": "Extracted from verified JD",
+  "decision": "requires_review"
+}
+```
+
+Có thể áp dụng cho language, location, work authorization, experience, salary, degree hoặc technical skills.
+
+Bạn có thể tạo nhiều job-search profiles khác nhau mà không cần sửa system prompt.
+
+### **Vấn đề 4 — Excel không phù hợp làm database khi scale**
+
+ApplyCrew lưu job vào Excel, có dropdown, status và notes. Đây là lựa chọn hợp lý cho personal MVP của tác giả.
+
+Nhưng Aya đã có SQLite infrastructure.
+
+Mình sẽ sử dụng:
+
+```
+SQLite = source of truth
+Excel/CSV = export format
+Aya Career Workspace = primary interface
+```
+
+Như vậy có thể hỗ trợ nhiều workers, atomic transactions, unique constraints, application history và event-driven processing tốt hơn.
+
+# **11. CV Tailoring của ApplyCrew có hay không?**
+
+Có. Đây là phần đáng tái sử dụng thứ hai.
+
+Trong [`tailor_agent.py`](https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team/blob/main/autobot/tailor_agent.py?utm_source=chatgpt.com), hệ thống không chỉ đọc một bản CV gốc.
+
+Nó thực hiện:
+
+Base CV
+
+Previous CVs
+
+Previous letters
+
+**Source Document Selection**
+
+Job category · Recency · Near-duplicate filtering
+
+**Claude Tailor Agent**
+
+Job description + CV instructions + fixed blocks + personal traits
+
+CV.docx
+
+Cover letter.docx
+
+notes.md
+
+Nó có một số cơ chế khá thực tế:
+
+- Tìm các CV phù hợp với job category.
+- Ưu tiên base CV và tài liệu mới hơn.
+- Loại bỏ các tài liệu gần trùng nhau, chẳng hạn DOCX và PDF của cùng một CV.
+- Giới hạn tổng source context mặc định ở 60.000 ký tự.
+- Có fixed CV blocks.
+- Có danh sách personal traits được phép sử dụng.
+- Có ATS formatting rules.
+- Lưu matched keywords, gaps, match summary và source documents.
+
+File [cv/tailor_instructions.md](https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team/blob/main/cv/tailor_instructions.md?utm_source=chatgpt.com) đặc biệt đáng đọc để bổ sung vào Career Skill của Aya.
+
+## **Nhưng Aya có thể làm tốt hơn**
+
+| Capability             | ApplyCrew hiện tại                | Aya đề xuất                               |
+| ---------------------- | --------------------------------- | ----------------------------------------- |
+| Candidate data         | Recent CVs và cover letters       | Structured verified career knowledge base |
+| Context retrieval      | Category, recency, text limits    | Semantic retrieval theo JD                |
+| CV generation          | LLM viết Markdown CV hoàn chỉnh   | Structured patch trên Master CV           |
+| Fact verification      | Prompt constraints, manual review | Claim-to-fact validation                  |
+| CV layout              | ATS DOCX renderer                 | Master template + layout verification     |
+| Versioning             | Folder theo job                   | Immutable versioned artifacts             |
+| Upload                 | Người dùng thao tác               | Browser Harness                           |
+| Screening questions    | Hỗ trợ trong workflow của tác giả | Dedicated answer resolver                 |
+| Application submission | Manual                            | Review hoặc policy-based autonomy         |
+
+Một điểm cần lưu ý: bài case study mô tả Steve recheck toàn bộ CV và cover letters sau khi Rosie tạo xong. Tuy nhiên, trong Python implementation mình đọc, chưa thấy một independent verification gate bắt buộc trước khi `tailor_agent.run()` lưu file.
+
+Không nên đánh đồng workflow mà tác giả thực hiện với tất cả những gì đã được enforce bằng code.
+
+Mình muốn Aya kết hợp cách CV tailoring của ApplyCrew với **evidence-grounding logic vốn đã có trong Aya**.
+
+LLM viết CV, một validator kiểm tra facts, một renderer tạo tài liệu, và cuối cùng Browser Harness chỉ upload artifact đã vượt qua validation.
+
+# **PHẦN III — Kết hợp cả ba repository với hệ thống hiện tại**
+
+## **12. Target Architecture mới**
+
+# **Aya**
+
+Personal Autonomous AI Assistant
+
+**Career Agent**
+
+Job Intelligence
+
+Career Knowledge Base
+
+CV Tailoring
+
+Application Tracker
+
+HR Outreach Drafts
+
+Career UI
+
+Ideas reused from ApplyCrew and Agent-Job-Crawler
+
+## **Agent-Harness**
+
+Shared execution and orchestration
+
+Agent Runtime
+
+Multi-Agent Scheduler
+
+Events & Checkpoints
+
+Model Gateway
+
+Workflow Engine
+
+Skill Registry
+
+Budgets & Approvals
+
+Artifact Store
+
+**Engineering Verification Layer**
+
+100x integration · Properties · Ledger · Mutation tests · Independent review
+
+**Browser Harness**
+
+Semantic perception
+
+Form reconciliation
+
+Component handlers
+
+File interactions
+
+**Source Connectors**
+
+Gmail job alerts
+
+Public ATS APIs
+
+Web search
+
+Manual capture
+
+**External Environment**
+
+Job boards · Employer portals · Browser · Email · Files
+
+## **13. Job discovery sau khi cải tiến**
+
+Thay vì chỉ xây crawler, Aya sẽ có một **Multi-source Job Ingestion System**.
+
+Gmail Job Alerts
+
+ApplyCrew
+
+Direct ATS APIs
+
+Agent-Job-Crawler
+
+Browser Capture
+
+New Browser Harness
+
+Web Search
+
+Aya research capabilities
+
+Normalized Job Store
+
+Deduplication & Eligibility Engine
+
+**Selective Job Analysis**
+
+Official JD verification · Fit · Company research
+
+**Application Preparation & Browser Automation**
+
+Điểm hay là sau này không cần thay đổi Career Agent khi thêm một nguồn job mới.
+
+Chỉ cần implement:
+
+```
+class JobSource(Protocol):    async def discover(self, query, cursor=None):        ...    async def enrich(self, job):        ...    async def check_status(self, job):        ...
+```
+
+Gmail, Greenhouse, Lever, Ashby, web search hay Facebook trong tương lai đều có thể trở thành adapters của interface này, sử dụng phương thức truy cập phù hợp.
+
+# **14. Thay đổi roadmap như thế nào?**
+
+Sau khi đọc hai repo, mình muốn cập nhật plan trước đó như sau.
+
+| Phase | Work package                           | Thay đổi                |
+| ----- | -------------------------------------- | ----------------------- |
+| P0    | Review 100x và compatibility test      | Mới                     |
+| P0    | Agent-Harness verification gates       | Nâng ưu tiên            |
+| P0    | Shared skill registry design           | Mới                     |
+| P1    | Gmail Job Alert Connector              | Mới, ưu tiên cao        |
+| P1    | Public ATS connectors                  | Reuse repo cũ           |
+| P1    | Career Knowledge Base                  | Bổ sung ApplyCrew ideas |
+| P1    | CV tailoring và ATS renderer           | Reuse/refactor          |
+| P2    | General-purpose Browser Harness        | Giữ nguyên              |
+| P2    | Form reconciliation và custom controls | Giữ nguyên              |
+| P2    | Chrome autofill extension              | Giữ nguyên              |
+| P3    | End-to-end application preparation     | Tích hợp tất cả         |
+| P4    | Autonomous workflows                   | Giữ nguyên              |
+| P5    | External AI Web App capabilities       | Future scope            |
+| P6    | Facebook integration                   | Future scope            |
+
+Gmail ingestion và public ATS APIs có thể triển khai độc lập với browser automation. Như vậy bạn có thể sử dụng Aya để tìm job và tailor CV ngay cả khi Browser Harness chưa hoàn thành.
+
+## **15. Những phần thực sự nên lấy từ từng repo**
+
+&#x20;**100x-engineer-skill**
+
+Skill format và selective loading
+
+Formal property verification
+
+Verification ledger
+
+Mutation testing
+
+Requirement-to-evidence mapping
+
+Independent review integration
+
+Bakeoff evaluation
+
+UI screenshot verification
+
+Không thay thế toàn bộ Agent-Harness orchestration.
+
+&#x20;**ApplyCrew**
+
+Official Gmail job alert ingestion
+
+Compact email parsing
+
+Job description caching
+
+CV source selection
+
+Fixed CV blocks
+
+ATS DOCX rendering
+
+Fit analysis và gap report
+
+Application tracking
+
+Không sử dụng orchestrator hoặc Excel database làm core runtime.
+
+&#x20;**Agent-Job-Crawler**
+
+Greenhouse connector
+
+Lever connector
+
+Ashby connector
+
+Job normalization
+
+Content hashing và deduplication
+
+Configurable prefilter ideas
+
+Không hồi sinh toàn bộ crawler architecture cũ.
+
+# **PHẦN IV — Prompt bổ sung cho coding agent của bạn**
+
+Bạn có thể gửi phần này cho head agent cùng bản implementation plan mà chúng ta đã thống nhất trước đó.
+
+# Architecture Review Addendum — External Engineering Skills and Career Automation
+
+Review the following external projects before finalizing the Aya and Agent-Harness upgrade plan:
+
+- [https://github.com/DeadInternetStudios/100x-engineer-skill](https://github.com/DeadInternetStudios/100x-engineer-skill)
+- [https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team](https://github.com/steveho996/ApplyCrew-Job-Hunt-Assistant-Agent-Team)
+- [https://steveho996.github.io/projects/cv-auto-apply-bot.html](https://steveho996.github.io/projects/cv-auto-apply-bot.html)
+- [https://github.com/vutl/Agent-Job-Crawler](https://github.com/vutl/Agent-Job-Crawler)
+
+## Workstream A — 100x Engineering Skill Integration
+
+Investigate integrating 100x into our existing Agent-Harness without introducing a second competing orchestration runtime.
+
+Evaluate:
+
+- Compatibility with Claude Code, Codex, gateway-backed Claude roles, and the native API agent.
+- Compatibility with lean CLI execution, bare mode, skill discovery, and isolated worktrees.
+- A generic, versioned skill registry with selective context loading.
+- Formal property verification and state-machine testing.
+- Verification ledgers, code-hash invalidation, and requirement-to-evidence coverage.
+- Mutation testing and independent review.
+- Visual and browser-based acceptance testing.
+- Whether 100x can use Agent-Harness as its reviewer backend through a controlled command adapter.
+- Unified token accounting, execution budgets, cancellation, and security policies.
+
+Do not introduce nested or duplicated agent orchestration unnecessarily.
+
+Preserve our existing Git safety, account rotation, provider routing, event scheduling, and approval infrastructure.
+
+Do not automatically adopt 100x's default polish passes, review rounds, prototype-first strategy, or unlimited-effort philosophy. Adapt them to task risk and existing project constraints.
+
+Conduct a controlled bakeoff comparing the current harness, the harness with 100x skills, and selective 100x verification integration.
+
+## Workstream B — Career Intelligence Improvements
+
+Review ApplyCrew's actual implementation and distinguish it from its author's manually operated workflows.
+
+Investigate reuse of:
+
+- Read-only Gmail OAuth integration.
+- Incremental job-alert ingestion.
+- Compact email extraction with links preserved.
+- Canonical job identifiers and deduplication.
+- Job-description caching.
+- Structured job analysis.
+- Source CV selection and near-duplicate document filtering.
+- Fixed CV blocks and user-defined personal traits.
+- ATS-friendly document generation.
+- Fit analysis, gap reporting, and application tracking.
+
+Generalize Finland-specific and language-specific rules into configurable eligibility policies.
+
+Use Aya's SQLite infrastructure rather than Excel as the primary persistent store.
+
+Prefer deterministic source parsers and filters before invoking LLMs.
+
+Do not generate a fully tailored application from an unavailable or insufficiently verified job description without clearly identifying the limitation.
+
+## Workstream C — Multi-source Job Discovery
+
+Design a shared ingestion interface supporting:
+
+- Gmail job alerts.
+- Official employer and public ATS APIs.
+- Supported web-search providers.
+- User-initiated browser capture.
+- Future additional job sources.
+
+Reuse appropriate connectors and normalization logic from Agent-Job-Crawler.
+
+Avoid depending on private or unstable reverse-engineered endpoints.
+
+Keep discovery independent from browser application automation so useful career features can ship early.
+
+## Workstream D — Browser Automation
+
+Retain all previously specified Browser Harness requirements, including:
+
+- Hierarchical semantic form representation.
+- Repeatable section detection.
+- Automatic addition and authorized removal of entries.
+- Desired-state versus actual-state reconciliation.
+- Reusable custom component handlers.
+- Dynamic date pickers, dropdowns, autocomplete, and multi-step forms.
+- Application-specific resume upload.
+- Mutation-driven observations and post-action verification.
+- Pause, resume, cancel, skip, and progress tracking.
+- General-purpose browser primitives for future non-career use cases.
+
+## Deliverables
+
+Before implementation:
+
+1. Audit the latest source code and tests of all relevant repositories.
+2. Identify exactly what should be reused, adapted, or rejected.
+3. Verify licenses, dependency trust, release provenance, and integration compatibility.
+4. Produce a revised architecture and dependency graph.
+5. Update the implementation roadmap and acceptance criteria.
+6. Propose verification properties for task execution, browser actions, artifact ownership, and application submission.
+7. Identify migration risks, duplicated responsibilities, and unnecessary abstractions.
+8. Report unresolved decisions and submit the revised plan for approval.
+
+Treat this document as a research-backed proposal, not a mandate to copy external implementations. Challenge every architectural assumption and validate the actual behavior experimentally.
+
+# **16. Đánh giá cuối cùng**
+
+100x verification concepts
+
+9.5/10
+
+100x full pipeline adoption
+
+6/10
+
+100x selective skill integration
+
+9/10
+
+ApplyCrew Gmail discovery
+
+9/10
+
+ApplyCrew CV tailoring concepts
+
+8.5/10
+
+ApplyCrew orchestrator reuse
+
+4/10
+
+ApplyCrew as a complete replacement
+
+3/10
+
+Điểm đánh giá chủ quan về mức độ phù hợp với hệ sinh thái Aya, không phải benchmark chất lượng tuyệt đối.
+
+Nếu phải chọn hai việc bổ sung ngay vào plan, mình sẽ chọn:
+
+**Thứ nhất, đưa 100x vào Agent-Harness dưới dạng engineering skill và verification layer.** Nó đặc biệt có giá trị khi chúng ta chuẩn bị xây task graph, stateful browser interaction, persistent workflows và autonomous applications.
+
+**Thứ hai, bổ sung Gmail Job Alerts làm một trong những discovery channels chính của Aya.** Đây là phương pháp đơn giản hơn rất nhiều so với việc cố gắng crawl trực tiếp tất cả job boards, đồng thời có thể triển khai trước khi Browser Harness hoàn thiện.
+
+Lần review này mình đã truy cập lại source của cả hai external repos, source case study, Agent-Harness và skill configuration của Aya. Mình chưa cài 100x, chưa chạy thử ApplyCrew, chưa benchmark và chưa thay đổi bất kỳ repository nào.
+
+Theo mình, cả hai project đều đáng lấy làm reference. Nhưng thay vì ghép nguyên ba hoặc bốn framework vào nhau, hãy giữ **Agent-Harness làm orchestration runtime chung, Aya làm sản phẩm chính, 100x làm lớp engineering verification, và ApplyCrew cung cấp những ý tưởng cùng modules hữu ích cho Career Agent**.
+
+Thế giờ dùng cái này với aya, cắm vào aya, và tôi tạo ứng dụng hay kiểu terminal giống claude code hay codex, hay như nào đó để thay thế claude code để nhờ code hộ được không nhỉ? Hiện tại vẫn chỉ là dùng claude code trên vscode, nhờ nó dùng cái agent harness để chia task và làm việc với cả codex để code mấy cái của chúng ta đã bàn, mà cũng chưa chắc là nó không tự tạo thêm agent từ claude vscode mà không dùng cái harness của chúng ta để code ý. Cũng chưa biết cái nào tốt hơn luôn, nên khá confused khi mà dùng claude code ở extension của vscode. Ý là vì dùng claude code extension của vscode, tôi đang confused không rõ khi code sửa trong project aya, nó có tự làm theo flow của agent harness không, hay khi tôi bảo nó có làm không ý, kiểu bị lo hơn khi dùng claude code terminal thôi. Ừ đúng ý bạn nghĩ là tôi&#x20;**&#x20;không thực sự kiểm soát được orchestration layer của Claude Code**. Nhưng tôi bị dùng quen vscode extension rồi hehe :((
+
+
+
+Bro, mình nghĩ vấn đề của bạn không phải là Claude Code trên VS Code kém hơn Claude Code Terminal. Mà là **bạn đã xây một Agent-Harness riêng, nhưng hiện tại vẫn đang sử dụng một agent khác làm orchestration layer chính.**
+
+Bạn sở hữu harness, nhưng chưa thực sự sở hữu toàn bộ quá trình điều phối.
+
+Và hoàn toàn có thể giải quyết vấn đề này mà **không cần từ bỏ giao diện VS Code Extension mà bạn đã dùng quen**.
+
+# **1. Vấn đề trong cách bạn đang sử dụng Claude Code**
+
+Hiện tại, kiến trúc của bạn về cơ bản là:
+
+**Bạn**
+
+**Claude Code — VS Code Extension**
+
+Claude tự quyết định cách xử lý yêu cầu
+
+Direct coding
+
+Claude tự sửa code
+
+Native agents
+
+Claude tự spawn subagents
+
+Agent-Harness
+
+Harness của bạn
+
+Claude đang có quyền lựa chọn cả ba execution paths.
+
+Ngay cả khi bạn nói:
+
+> Hãy sử dụng Agent-Harness để chia task cho Claude và Codex.
+
+Thì đó vẫn là instruction cho Claude, chứ chưa phải một execution constraint được enforce bởi software.
+
+Claude có khả năng tự delegate sang các subagents native dựa trên yêu cầu và tool descriptions. Đây là behavior được hỗ trợ chính thức, không phải lỗi riêng của VS Code Extension.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://code.claude.com\&sz=32)
+
+Claude Code Docs
+
+
+
+Nó có thể gọi harness để planning, rồi tự sửa một phần code. Hoặc dùng native Explore agent để research, sau đó tự quyết định bước execution tiếp theo.
+
+Những hành động đó chưa chắc sai, nhưng chúng khiến bạn khó biết:
+
+- Model nào thực sự thực hiện công việc?
+- Bao nhiêu subagents đã được tạo?
+- Task nào chạy trong Agent-Harness?
+- Task nào chạy ngoài harness?
+- Review có thật sự được thực hiện độc lập không?
+- Tổng token và quota được tiêu thụ là bao nhiêu?
+- Agent có tuân thủ pipeline mà bạn đã thiết kế không?
+
+Đây chính là vấn đề về **orchestration ownership và observability**.
+
+# **2. Dùng Claude Code Terminal có giải quyết được không?**
+
+**Không hoàn toàn.**
+
+Mình vừa kiểm tra tài liệu chính thức của Anthropic. Claude Code trên VS Code và CLI chia sẻ nhiều cấu hình, bao gồm permissions, hooks và MCP servers trong `~/.claude/settings.json`.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://code.claude.com\&sz=32)
+
+Claude Code Docs
+
+
+
+| Khả năng                  | Claude VS Code | Claude Terminal | Agent-Harness của bạn |
+| ------------------------- | -------------- | --------------- | --------------------- |
+| Chat với agent            | Có             | Có              | Có                    |
+| Đọc và sửa code           | Có             | Có              | Có                    |
+| Native subagents          | Có             | Có              | Do bạn quyết định     |
+| MCP tools                 | Có             | Có              | Có                    |
+| Hooks và permissions      | Có             | Có              | Do bạn thiết kế       |
+| Multi-model routing       | Hạn chế hơn    | Hạn chế hơn     | Bạn kiểm soát         |
+| Orchestration ownership   | Anthropic      | Anthropic       | Bạn                   |
+| Custom execution pipeline | Một phần       | Một phần        | Toàn quyền            |
+| Unified usage accounting  | Hạn chế        | Hạn chế         | Bạn kiểm soát         |
+| Verification gates        | Có thể bổ sung | Có thể bổ sung  | Bạn enforce           |
+
+Terminal cho bạn nhiều lựa chọn cấu hình và khả năng scripting hơn, nhưng không tự động khiến Claude tuân thủ Agent-Harness.
+
+**Vì vậy, cứ tiếp tục dùng VS Code Extension nếu bạn thích giao diện đó.** Chúng ta cần sửa execution policy trước khi nghĩ tới chuyện thay giao diện.
+
+# **3. Có ba hướng giải quyết**
+
+GIẢI PHÁP NGẮN HẠN
+
+## **Claude Code + Strict Harness Mode**
+
+Giữ nguyên Claude Code Extension, nhưng hạn chế việc tự sửa code và tự tạo subagents ngoài Agent-Harness.
+
+Ít thay đổi, vẫn dùng giao diện quen thuộc.
+
+GIẢI PHÁP TRUNG HẠN
+
+## **Agent-Harness VS Code Extension**
+
+Xây một extension riêng, kết nối trực tiếp tới Agent-Harness runtime. Không còn Claude Code đứng giữa người dùng và harness.
+
+Kiểm soát orchestration và giữ nguyên trải nghiệm IDE.
+
+GIẢI PHÁP DÀI HẠN
+
+## **Aya Coding Workspace**
+
+Aya trở thành general-purpose personal agent, đồng thời có chế độ software engineering tương tự Claude Code, Codex và các coding assistants khác.
+
+Tích hợp coding, research, browser, memory và workflows.
+
+Ba hướng này không loại trừ nhau. Mình sẽ triển khai lần lượt.
+
+# **4. Ngay bây giờ: Ép Claude Code sử dụng Agent-Harness**
+
+Chúng ta có thể tạo hai execution modes cho Claude Code.
+
+## **Mode A — Flexible**
+
+Claude được phép:
+
+- Tự đọc và sửa code đơn giản.
+- Sử dụng native subagents.
+- Gọi Agent-Harness cho những nhiệm vụ phức tạp.
+- Tự quyết định cách thực hiện task.
+
+Đây gần giống cách bạn đang dùng hiện tại.
+
+## **Mode B — Harness Only**
+
+Claude chỉ đóng vai trò giao tiếp và chuẩn bị yêu cầu. Tất cả implementation, delegation, testing và review đều phải được điều phối thông qua Agent-Harness.
+
+**Claude Code — VS Code**
+
+Hiểu yêu cầu · Thảo luận · Clarification
+
+Direct edits
+
+Native delegation
+
+Harness MCP
+
+**Agent-Harness**
+
+Authoritative execution controller
+
+**Planner**Claude
+
+**Executor**Codex
+
+**Reviewer**Independent model
+
+**Tests + 100x Verification**
+
+Evidence-based result
+
+Ở Mode B, Claude Code không được tự ý lựa chọn một execution path khác để sửa source code.
+
+## **4.1. Hạn chế native subagents bằng permissions**
+
+Theo tài liệu Claude Code, bạn có thể dùng permission rules để từ chối Agent tool hoặc các subagent cụ thể.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://code.claude.com\&sz=32)
+
+Claude Code Docs
+
+
+
+Ví dụ cấu hình cho session đóng vai trò frontend:
+
+```
+{
+  "permissions": {
+    "deny": [
+      "Agent",
+      "Edit",
+      "Write",
+      "Bash"
+    ]
+  }
+}
+```
+
+Đây là cấu hình strict minh họa, không phải cấu hình nên copy vào toàn bộ Aya ngay lập tức.
+
+Khi áp dụng đúng scope, Claude vẫn có thể đọc code, hiểu yêu cầu và sử dụng MCP tools được cấp quyền, nhưng không thể tự gọi những tools bị từ chối.
+
+Cần đặc biệt lưu ý:
+
+- Không áp dụng cấu hình này một cách mù quáng lên executor workers của Agent-Harness, vì chúng vẫn cần sửa code.
+- Phải kiểm tra các tools khác cũng có khả năng ghi file hoặc thực thi lệnh.
+- Phải kiểm tra việc kế thừa permissions khi worker chạy trong Git worktree.
+- Không nên coi permission rules là một OS-level sandbox.
+
+## **4.2. Thêm hooks để audit**
+
+Claude Code hỗ trợ các lifecycle hooks, bao gồm:
+
+| Hook            | Mục đích                             |
+| --------------- | ------------------------------------ |
+| `PreToolUse`    | Kiểm tra trước khi tool chạy         |
+| `PostToolUse`   | Ghi lại tool execution               |
+| `SubagentStart` | Ghi nhận native subagent được tạo    |
+| `SubagentStop`  | Ghi nhận kết quả subagent            |
+| `SessionStart`  | Khởi tạo session context             |
+| `Stop`          | Kiểm tra khi agent chuẩn bị kết thúc |
+
+Các hooks này có thể sử dụng để thu thập execution traces. `PreToolUse` có thể từ chối hành động, còn `SubagentStart` chủ yếu dùng để quan sát và bổ sung context, không phải để ngăn subagent được tạo.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://code.claude.com\&sz=32)
+
+Claude Code Docs+1
+
+
+
+Điều này giúp chúng ta phân biệt:
+
+```
+[harness] Planner started
+[harness] Executor started
+[harness] Reviewer completed
+
+[claude-native] Explore agent started
+[claude-native] Direct file edit attempted
+[policy] Direct file edit denied
+```
+
+Như vậy bạn không cần đoán Claude có đang tuân thủ workflow hay không nữa.
+
+# **5. Tận dụng MCP server mà Agent-Harness đã có**
+
+Mình vừa đọc lại [`mcp.py`](https://github.com/vutl/Agent-Harness/blob/main/src/agent_harness/mcp.py?utm_source=chatgpt.com) của bạn.
+
+Agent-Harness đã có khá nhiều tools cần thiết:
+
+| MCP tool           | Chức năng                          |
+| ------------------ | ---------------------------------- |
+| `harness_do`       | Khởi tạo coding pipeline           |
+| `harness_run`      | Kiểm tra trạng thái và kết quả run |
+| `harness_runs`     | Danh sách runs                     |
+| `harness_review`   | Independent code review            |
+| `harness_research` | Research task                      |
+| `harness_status`   | Accounts, models, budgets          |
+| `harness_usage`    | Usage accounting                   |
+| `harness_send`     | Gửi message vào agent service      |
+| `harness_cancel`   | Hủy background job                 |
+
+Tức là chúng ta đã có khá nhiều infrastructure. Không cần xây lại từ đầu.
+
+Bạn có thể bổ sung một skill riêng, chẳng hạn:
+
+```
+/harness-strict
+```
+
+Với instruction:
+
+You are the conversational interface for Agent-Harness.
+
+Agent-Harness is the authoritative execution and orchestration layer for this session.
+
+For implementation tasks:
+
+- Use harness_do or another appropriate Agent-Harness MCP tool.
+- Do not create native Claude Code subagents.
+- Do not directly modify project source files.
+- Do not independently execute an alternative implementation pipeline.
+- Do not launch external coding agents outside Agent-Harness.
+- Track the returned run ID.
+- Inspect the actual execution report, test results, and review findings.
+- Never claim implementation is complete without corresponding harness evidence.
+- If Agent-Harness is unavailable, report the blocker instead of silently falling back to direct implementation.
+
+You may read source files, discuss architecture, clarify requirements, and prepare task specifications.
+
+All implementation, delegation, model routing, verification, and execution budgets must remain under Agent-Harness control.
+
+Skill này là lớp hướng dẫn. Permissions và hooks mới là lớp kiểm soát.
+
+Mình sẽ không chỉ viết prompt rồi kỳ vọng Claude tự tuân thủ tuyệt đối.
+
+# **6. Nhưng tại sao không xây luôn extension riêng của chúng ta?**
+
+Đây mới là hướng mình thích nhất về lâu dài.
+
+Bạn không cần xây một IDE mới giống Cursor, cũng không cần fork VS Code.
+
+Chỉ cần xây một **VS Code Extension làm thin client cho Agent-Harness**.
+
+Ví dụ tên extension:
+
+- Aya Code
+- Agent-Harness for VS Code
+- Aya Engineering Workspace
+
+Backend vẫn là Agent-Harness mà bạn đang xây dựng.
+
+## **Giao diện mình hình dung**
+
+My-Agent — Visual Studio Code
+
+**AYA CODE**
+
+Implement the Browser Harness with semantic DOM extraction and dynamic form reconciliation.
+
+Plan approved
+
+Run #024
+
+AgentsFilesTestsUsage
+
+Planner
+
+Claude
+
+Completed
+
+Plan Reviewer
+
+Codex
+
+Approved
+
+Browser Specialist
+
+Claude
+
+Implementing
+
+Test Engineer
+
+Codex
+
+Running tests
+
+100x Verifier
+
+Property checker
+
+Waiting
+
+Final Reviewer
+
+Independent model
+
+Waiting
+
+Ask Aya or assign a task...
+
+Harness mode
+
+harness/run-024
+
+Agent-Harness connected
+
+Prototype tương tác minh họa, không phải extension đã triển khai. Model assignments, metrics và file changes đều là dữ liệu giả định.
+
+Bạn vẫn có trải nghiệm chat như Claude Code Extension, nhưng có thêm thứ bạn đang thiếu nhất: **khả năng nhìn thấy toàn bộ orchestration tree.**
+
+# **7. Aya Code không cần viết lại Claude Code hay Codex**
+
+Một điểm cực kỳ quan trọng.
+
+Bạn có thể thay thế **Claude Code với tư cách head agent và giao diện người dùng**, nhưng vẫn giữ Claude Code với tư cách coding worker.
+
+Tương tự với Codex.
+
+**VS Code**
+
+Aya Code
+
+**Terminal**
+
+ah chat
+
+**Aya Desktop**
+
+Coding Workspace
+
+**Shared Agent-Harness Service**
+
+Local API · Streaming events · MCP
+
+### **Head Agent / Supervisor**
+
+Owned by your runtime
+
+Task graph · Model routing · Context · Budgets
+
+&#x20;**Claude Code**Official CLI worker
+
+&#x20;**Codex**Official CLI worker
+
+&#x20;**Model API**Native agent loop
+
+&#x20;**100x Tools**Verification & evidence
+
+**Project Workspace**
+
+Git · Files · Tests · Terminal · Artifacts
+
+Tức là thay vì:
+
+```
+Bạn → Claude Code → Agent-Harness → Codex
+```
+
+Chúng ta chuyển thành:
+
+```
+Bạn → Aya / Agent-Harness
+              ├── Claude Code
+              ├── Codex
+              ├── API Models
+              └── Verification Tools
+```
+
+Vẫn tận dụng được khả năng coding, context management, tool use và authentication mà các CLI chính thức cung cấp, trong phạm vi quyền sử dụng của từng dịch vụ.
+
+Không cần tự viết lại mọi thứ mà Anthropic và OpenAI đã làm.
+
+Tuy nhiên, cần phân biệt: bạn có thể kiểm soát **outer orchestration** của các CLI workers, nhưng không mặc nhiên kiểm soát được mọi internal reasoning, subagent hay tool invocation bên trong chúng. Muốn kiểm soát sâu hơn cần cấu hình worker permissions, thu thập event traces hoặc sử dụng native agent runtime do bạn sở hữu.
+
+# **8. Agent-Harness hiện đã có gì để xây extension này?**
+
+Một điều khá thú vị là bạn đã xây được nhiều thành phần cần thiết hơn bạn nghĩ.
+
+Mình vừa đọc lại các file `mcp.py`, `web.py`, `serve.py` và `engines.py`.
+
+| Thành phần                         | Hiện trạng     |
+| ---------------------------------- | -------------- |
+| CLI entrypoint `ah`                | Đã có          |
+| MCP server                         | Đã có          |
+| Local web interface                | Đã có          |
+| Background jobs                    | Đã có          |
+| Chat sessions                      | Đã có          |
+| Provider abstraction               | Đã có          |
+| Codex account routing              | Đã có          |
+| Usage ledger                       | Đã có          |
+| Git worktrees                      | Đã có          |
+| Approval handling                  | Đã có          |
+| Task graph                         | Cần phát triển |
+| Unified streaming execution events | Cần mở rộng    |
+| VS Code client                     | Cần xây        |
+| Dynamic orchestration              | Cần phát triển |
+| 100x verification integration      | Cần thử nghiệm |
+
+Thậm chí theo README, bạn đã có thể thử giao diện web hiện tại bằng:
+
+```
+ah serve --web --open
+```
+
+Repo đã có [`web.py`](https://github.com/vutl/Agent-Harness/blob/main/src/agent_harness/web.py?utm_source=chatgpt.com) triển khai local HTTP service, mặc định bind vào `127.0.0.1` và dùng access token.
+
+Web interface hiện tại chưa phải full coding workspace, và native chat path không mặc nhiên đồng nghĩa với việc mọi yêu cầu đều chạy qua multi-agent coding pipeline. Nhưng đây là foundation rất tốt.
+
+Mình sẽ tận dụng nó để phát triển shared service API trước, rồi cho VS Code Extension sử dụng cùng backend.
+
+# **9. Cần có nhiều chế độ coding chứ không phải mọi task đều chạy multi-agent**
+
+Một vấn đề nữa: bạn nói chưa biết Claude native agents hay Agent-Harness tốt hơn.
+
+Thực tế, chưa có đủ benchmark để kết luận Agent-Harness sẽ luôn tốt hơn.
+
+Nếu bạn chỉ cần sửa một lỗi import, gọi planner, plan reviewer, executor và reviewer sẽ rất lãng phí.
+
+Nếu bạn cần migrate runtime, thay đổi architecture hoặc implement browser automation, một model tự code và tự review có thể bỏ sót rất nhiều lỗi.
+
+Mình muốn extension có các execution profiles sau.
+
+### **Execution Profile**
+
+**Quick**
+
+Sửa lỗi nhỏ, đọc code, giải thích, thay đổi một vài dòng.
+
+**Standard**
+
+Feature thông thường, refactoring có phạm vi rõ ràng.
+
+**Deep**
+
+Architecture, migration, security-sensitive changes.
+
+**100x**
+
+Tính năng quan trọng cần verification properties, evidence và UX checks.
+
+**Auto**
+
+Runtime chọn profile phù hợp với độ phức tạp và mức độ rủi ro.
+
+Selected execution pipeline
+
+Task Router
+
+Selected execution profile
+
+Relative cost**Adaptive**
+
+Verification**Theo task risk**
+
+`Auto` nên là default sau khi routing đã được kiểm chứng.
+
+Và 100x chỉ là một execution profile, không phải thứ được inject vào tất cả agent sessions.
+
+# **10. Làm sao để biết chính xác con agent nào đang làm gì?**
+
+Đây là feature mình muốn bổ sung vào Agent-Harness với priority rất cao: **Execution Trace Tree**.
+
+**Run #024 — Browser Harness**
+
+Running
+
+1. **Supervisor**
+
+   Decomposed task into 4 work packages
+2. **Planning**
+
+   Claude — Planner
+
+   12.4K tokens
+
+   Codex — Plan review
+
+   8.1K tokens
+3. **Parallel implementation**
+
+   Worker A — DOM perception
+
+   Claude · Completed
+
+   Worker B — Action executor
+
+   Codex · Running
+
+   Worker C — Form reconciliation
+
+   Codex · Running
+
+   Worker D — Test fixtures
+
+   Claude · Completed
+4. **100x Verification**
+
+   Waiting for implementation artifacts
+5. **Independent Review**
+
+   Waiting for verification results
+
+Minh họa execution trace tương lai.
+
+Mỗi agent run cần ghi lại:
+
+```
+interface AgentExecution {
+    runId: string;
+    parentRunId?: string;
+    taskId: string;
+    agentRole: string;
+    model: string;
+    provider: string;
+    executionEngine: string;
+    orchestrationSource: string;
+    workspace: string;
+    status: string;
+    tokenUsage: TokenUsage;
+    artifacts: ArtifactRef[];
+}
+```
+
+Trong đó trường `orchestrationSource` đặc biệt quan trọng.
+
+Ví dụ:
+
+```
+agent-harness
+claude-native
+codex-native
+external-skill
+100x-helper
+```
+
+Đối với những internal calls mà CLI không expose đầy đủ, UI cần đánh dấu `unobserved` hoặc `unknown`, thay vì giả vờ rằng toàn bộ execution đã được kiểm soát.
+
+# **11. So sánh thực nghiệm Claude Code và Agent-Harness**
+
+Đừng mặc định framework của mình tốt hơn chỉ vì có nhiều agents hơn.
+
+Mình muốn bổ sung một **Coding Agent Bakeoff** vào plan, học từ skill `100x-bakeoff`.
+
+| Configuration | Execution strategy                   |
+| ------------- | ------------------------------------ |
+| A             | Claude Code native                   |
+| B             | Codex native                         |
+| C             | Claude Code + Agent-Harness hiện tại |
+| D             | Agent-Harness làm head orchestrator  |
+| E             | Agent-Harness + 100x verification    |
+
+Sử dụng cùng task, cùng repository snapshot, cùng acceptance criteria và ngân sách tương đương nhất có thể.
+
+Các task nên lấy từ chính Aya:
+
+| Benchmark task             | Kiểm tra               |
+| -------------------------- | ---------------------- |
+| Fix một bug nhỏ            | Efficiency             |
+| Refactor module lớn        | Code comprehension     |
+| Implement API feature      | Functional correctness |
+| Dynamic form autofill      | Browser capability     |
+| Task worker crash recovery | Reliability            |
+| Agent orchestration        | Architecture           |
+| UI implementation          | Visual quality         |
+| Regression prevention      | Testing quality        |
+
+Đo những metrics sau:
+
+- Task completion rate.
+- Hidden acceptance tests.
+- Regression count.
+- Human intervention.
+- Token consumption và quota usage.
+- Wall-clock time.
+- Số lỗi reviewer phát hiện.
+- Chất lượng code và maintainability.
+
+Sau đó mới quyết định task nào nên chạy native, task nào nên chạy thông qua Agent-Harness và task nào thực sự cần 100x.
+
+Đây cũng sẽ là một tính năng rất có giá trị nếu sau này bạn public Agent-Harness cho cộng đồng.
+
+# **12. Cập nhật architecture của Aya**
+
+Mình nghĩ về lâu dài Aya không nên chỉ là personal assistant có thêm một coding skill.
+
+Nó có thể trở thành một hệ thống với nhiều workspace sử dụng chung runtime.
+
+# **AYA**
+
+Personal Agent Operating Environment
+
+&#x20;**Aya Chat**Personal assistant
+
+&#x20;**Aya Code**Software engineering
+
+&#x20;**Aya Research**Deep research & papers
+
+&#x20;**Aya Career**Job search & applications
+
+&#x20;**Aya Browser**Web interaction
+
+&#x20;**Aya Workflows**n8n-like automation
+
+## **Agent-Harness**
+
+Shared orchestration runtime
+
+Supervisor
+
+Task graph
+
+Async workers
+
+Model routing
+
+Skill registry
+
+Memory interfaces
+
+Events & checkpoints
+
+Verification engine
+
+Permissions
+
+Usage accounting
+
+Coding Harness
+
+Browser Harness
+
+Document Tools
+
+External AI Bridge
+
+Computer Use
+
+Communication Tools
+
+Aya Desktop và Aya Code có thể sử dụng cùng task runtime, nhưng mỗi workspace cần context và permissions riêng. Coding agent không cần tự động tiếp cận toàn bộ personal memory, email hoặc dữ liệu hồ sơ nghề nghiệp của bạn.
+
+Ví dụ về lâu dài, bạn có thể yêu cầu Aya sửa chính Aya, sau đó để nó chạy coding pipeline trong một Git worktree riêng, review, test và đưa kết quả cho bạn kiểm tra.
+
+Đó cũng là một bước tiến tới khả năng self-improvement có kiểm soát.
+
+# **13. Thứ tự mình sẽ triển khai**
+
+Mình sẽ cập nhật lại roadmap, nhưng không để việc xây coding assistant riêng làm đình trệ Career Agent.
+
+| Phase | Công việc                     | Mục tiêu                                           |
+| ----- | ----------------------------- | -------------------------------------------------- |
+| 0     | Audit Claude Code integration | Biết hiện tại Claude có thực sự dùng harness không |
+| 1     | Strict Harness Mode           | Kiểm soát delegation và direct edits               |
+| 2     | Unified execution tracing     | Quan sát mọi run và worker được expose             |
+| 3     | Shared service API            | Dùng chung backend giữa CLI, Aya và IDE            |
+| 4     | Selective 100x integration    | Nâng chất lượng verification                       |
+| 5     | VS Code Extension MVP         | Chat, runs, progress, diff, approvals              |
+| 6     | Dynamic multi-agent runtime   | Supervisor, parallel workers, task graph           |
+| 7     | Coding bakeoff                | So sánh native và harness execution                |
+| 8     | Aya Coding Workspace          | Tích hợp đầy đủ vào Aya                            |
+| 9     | Advanced coding capabilities  | Browser testing, figure generation, external tools |
+
+Career Agent, Browser Harness và những cải tiến đã bàn trước đó vẫn được phát triển song song theo vertical slices.
+
+## **Prompt bổ sung cho coding agent**
+
+# Agent-Harness Orchestration Ownership and Aya Code
+
+The current development workflow uses the Claude Code VS Code extension as the head agent. Although Claude is instructed to delegate through Agent-Harness, it may independently use native subagents, directly modify source files, or execute tasks outside the shared orchestration layer.
+
+We need to improve orchestration ownership, enforcement, and observability without unnecessarily replacing working coding engines or abandoning the familiar VS Code experience.
+
+## Immediate objectives
+
+- Audit the existing Claude Code extension, CLI, skill, and MCP integrations.
+- Determine which execution paths are actually controlled by Agent-Harness.
+- Introduce an explicit Harness Only mode using enforceable permissions and tool policies, not prompt instructions alone.
+- Separate frontend permissions from executor-worker permissions.
+- Prevent unauthorized direct edits and native delegation in strict frontend sessions.
+- Record tool calls, subagent lifecycle events, harness run IDs, model usage, and execution provenance.
+- Report unobserved internal execution honestly.
+- Preserve an optional flexible mode for lightweight development tasks.
+
+## Medium-term objectives
+
+Develop a thin Agent-Harness VS Code extension using the existing shared runtime.
+
+The extension should provide chat, project context, task submission, execution profiles, streaming progress, agent trees, model assignments, file diffs, testing results, artifacts, usage accounting, approvals, cancellation, and session recovery.
+
+Reuse the existing CLI, MCP server, local web service, provider adapters, Git worktrees, and background job infrastructure wherever possible.
+
+Claude Code and Codex should remain available as supported worker engines. Do not rewrite their entire coding runtimes merely to build a new frontend.
+
+## Shared runtime improvements
+
+- Dynamic supervisor-worker orchestration.
+- Persistent task graphs and asynchronous execution.
+- Resource ownership and workspace isolation.
+- Unified event and execution tracing.
+- Selective, versioned skill loading.
+- Optional 100x verification integration.
+- Adaptive execution profiles: Quick, Standard, Deep, 100x, and Auto.
+- Centralized budgets and cancellation.
+- Independent review and evidence-based completion gates.
+
+## Evaluation
+
+Conduct controlled bakeoffs comparing native Claude Code, native Codex, the existing Agent-Harness integration, Agent-Harness-owned orchestration, and selective 100x integration.
+
+Do not assume that multi-agent execution is inherently superior to a single coding agent.
+
+Measure functional correctness, hidden acceptance tests, regression rates, token usage, quota consumption, human intervention, latency, and maintainability.
+
+## Architecture constraints
+
+Aya and Agent-Harness are complementary parts of the same ecosystem. Keep one shared orchestration runtime, with separate standalone entry points and product interfaces.
+
+The VS Code extension, terminal interface, local web interface, and Aya Desktop should be clients of the shared runtime rather than separate implementations of agent orchestration.
+
+Audit the actual repository state and produce a revised implementation plan before major changes. Preserve the existing Career Agent and Browser Harness roadmap, and avoid unnecessary framework rewrites.
+
+# **14. Đánh giá của mình**
+
+Nếu là dự án của mình, mình sẽ **chưa bỏ Claude Code Extension ngay**.
+
+Mình sẽ làm theo ba bước:
+
+**Bây giờ:** Vẫn sử dụng Claude Code VS Code, nhưng bổ sung Strict Harness Mode, audit logs và permission enforcement.
+
+**Tiếp theo:** Xây Agent-Harness VS Code Extension riêng, ưu tiên chat, execution progress, agent tree, review diff và approval. Tận dụng backend đã có, không xây lại coding engine.
+
+**Về lâu dài:** Tích hợp Aya Code vào Aya Desktop, để bạn có thể giao nhiệm vụ từ desktop, VS Code hoặc terminal mà tất cả đều chạy trên cùng một hệ thống.
+
+Mình đã kiểm tra lại source Agent-Harness và tài liệu Claude Code, nhưng chưa kiểm tra settings trên máy bạn, session transcripts hay lịch sử tool calls thực tế. Vì vậy, mình chưa thể kết luận những session Claude Code hiện tại có thực sự bỏ qua harness hay không. Đó chính là thứ Phase 0 cần xác minh.
+
+Và mình nghĩ bạn có một lý do rất chính đáng để xây extension riêng: không phải vì giao diện Claude Code không tốt, mà vì **bạn muốn sở hữu orchestration layer bên dưới giao diện đó**.
+
+Cứ giữ trải nghiệm VS Code mà bạn thích. Chỉ cần dần thay thế bộ não điều phối phía sau bằng hệ thống do chính bạn xây dựng.
+
+Có tạo được app, terminal hay gì cho cái agent harness, tạo làm kiểu con gỏk bot hay dots của bạn luôn ý, thì tôi thấy grok bot hay dots cũng chỉ là agent harness (mutli-agent, single-agent) thôi mà? Làm được app riêng cho windows, macbook hay iphone nhỉ? Có tốn nhiều thời gian hơn không?
+
+Được chứ bro :))) Thực ra **bạn đã có khá nhiều thành phần để xây một phiên bản cá nhân của Grok Bot hoặc Dots rồi**, chứ không phải bắt đầu từ số 0.
+
+Và mình nghĩ hướng này còn hợp lý hơn việc chỉ xây một VS Code extension thay thế Claude Code.
+
+Bạn có thể xây dựng Agent-Harness thành một **Always-on Agent Runtime**, sau đó sử dụng nó từ nhiều giao diện:
+
+- App desktop trên Windows và macOS.
+- App iPhone để chat, giao việc, nhận thông báo và phê duyệt.
+- Terminal tương tự Claude Code hoặc Codex.
+- VS Code Extension để coding.
+- Web application để truy cập từ bất kỳ thiết bị nào.
+- Aya Desktop với Live2D, voice và personal memory như hiện tại.
+
+**Tất cả sử dụng chung một runtime, không phải sáu con agent khác nhau.**
+
+## **1. Grok Bot và Dots có thực sự chỉ là agent harness không?**
+
+Về bản chất kỹ thuật, bạn hiểu khá đúng, nhưng harness chỉ là một phần của hệ thống hoàn chỉnh.
+
+Theo mô tả chính thức, Dots có cloud computer, browser, persistent memory, connected applications và khả năng tiếp tục làm việc giữa các cuộc hội thoại. Grok Bot cũng được giới thiệu dưới dạng một nhóm always-on agents có khả năng đảm nhận công việc lâu dài.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://x.ai\&sz=32)
+
+SpaceXAI+2
+
+
+
+Có thể hình dung kiến trúc khái niệm của những sản phẩm này như sau:
+
+**User Interface**
+
+Chat · Desktop · Mobile · Notifications
+
+**Agent Harness**
+
+Single-agent · Multi-agent · Delegation · Reasoning
+
+Persistent Memory
+
+Task & Event Engine
+
+Skills & Tools
+
+Model Gateway
+
+Permissions
+
+Artifact Store
+
+**Execution Environment**
+
+Computer
+
+Browser
+
+Terminal
+
+Kiến trúc khái niệm, không phải sơ đồ source code nội bộ của OpenAI hay xAI.
+
+Điểm tạo nên trải nghiệm giống Dots không nhất thiết là multi-agent. Một single agent có memory, tools, persistent tasks và event-driven execution cũng có thể là một always-on personal agent rất mạnh.
+
+Multi-agent chỉ là một execution strategy khi cần giải quyết những công việc phức tạp hơn.
+
+# **2. Thực ra Aya đã đi được một đoạn khá xa**
+
+Mình vừa kiểm tra lại repository [My-Agent](https://github.com/vutl/My-Agent?utm_source=chatgpt.com). Điều đáng chú ý là Aya hiện đã sử dụng:
+
+| Layer                | Công nghệ hiện tại                       |
+| -------------------- | ---------------------------------------- |
+| Desktop application  | Tauri                                    |
+| Frontend             | React, TypeScript, Vite                  |
+| Backend              | FastAPI                                  |
+| Agent execution      | LangGraph và custom runtime              |
+| Streaming            | SSE                                      |
+| Persistence          | SQLite                                   |
+| Notifications        | Desktop và Telegram                      |
+| Browser              | Đã có thư mục `apps/browser-extension`   |
+| Agent infrastructure | Agent-Harness đang được phát triển riêng |
+
+Tauri hỗ trợ cả Windows, macOS, Linux, iOS và Android.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+Tức là **bạn đã chọn một technology stack khá phù hợp để phát triển cross-platform ngay từ đầu.**
+
+Không cần chuyển sang Electron, Flutter hay viết lại toàn bộ bằng Swift.
+
+Tuy nhiên, UI có thể tái sử dụng không có nghĩa các macOS tools, Python backend, voice sidecar và system integration hiện tại sẽ tự động chạy được trên Windows hoặc iPhone. Các phần đó cần platform-specific adapters.
+
+# **3. Mình sẽ thiết kế hệ sinh thái của bạn như thế này**
+
+## **AYA Ecosystem**
+
+One agent runtime, multiple interfaces
+
+macOS
+
+Windows
+
+iPhone
+
+Terminal
+
+VS Code
+
+Web App
+
+**Aya Gateway**
+
+Authentication · Sessions · Streaming · Device synchronization
+
+# **Agent-Harness**
+
+Persistent, always-on runtime
+
+**Aya — Primary Agent**
+
+Conversation · Planning · Reasoning · Delegation
+
+Single-agent execution
+
+Multi-agent execution
+
+Task scheduler
+
+Event engine
+
+Memory interfaces
+
+Skill registry
+
+Workflow engine
+
+Permissions & budgets
+
+**Agent Capabilities**
+
+Coding
+
+Browser
+
+Research
+
+Career
+
+Documents
+
+Automation
+
+&#x20;**Always-on Server**Persistent tasks & execution
+
+&#x20;**Connected Devices**Local files & applications
+
+Điểm quan trọng là khi bạn chuyển từ MacBook sang iPhone, bạn vẫn đang nói chuyện với cùng một Aya.
+
+Cùng memory, cùng task history, cùng agents, cùng artifacts và cùng trạng thái công việc.
+
+# **4. Có thể tạo nhiều agent giống Grok Bot không?**
+
+Hoàn toàn được. Nhưng mình sẽ phân biệt hai loại agent.
+
+|                 | Persistent Agent       | Ephemeral Subagent      |
+| --------------- | ---------------------- | ----------------------- |
+| Tuổi thọ        | Lâu dài                | Theo nhiệm vụ           |
+| Memory          | Có memory riêng        | Context giới hạn        |
+| Identity        | Có tên và trách nhiệm  | Worker ID và role       |
+| Scheduled tasks | Có                     | Thường không            |
+| Hoạt động       | Được đánh thức khi cần | Kết thúc sau task       |
+| Ví dụ           | Aya Career Agent       | Worker phân tích một JD |
+
+Bạn có thể tạo các persistent agents như sau:
+
+## **Aya**
+
+Primary personal agent
+
+Quản lý mục tiêu, memory và điều phối công việc.
+
+Online
+
+**Code Agent**Phát triển Aya, review code, chạy tests và CI.
+
+Working
+
+**Career Agent**Tìm job, tailor CV, chuẩn bị application.
+
+Scheduled
+
+**Research Agent**Đọc paper, tìm literature, review methodology.
+
+Idle
+
+**Monitoring Agent**Theo dõi các sự kiện, giá game, deadlines.
+
+Listening
+
+**Personal Assistant**Lịch trình, email, nhắc việc và daily briefing.
+
+Idle
+
+Minh họa Agent Manager mà Aya có thể cung cấp trong tương lai.
+
+Mỗi persistent agent có thể tự tạo subagents khi cần, nhưng không nhất thiết phải duy trì năm LLM chạy liên tục.
+
+Agent ở trạng thái Idle chỉ là dữ liệu, memory, configuration và những event subscriptions đang được lưu trong database.
+
+**Idle agent không cần tiêu thụ LLM token.**
+
+# **5. App iPhone sẽ hoạt động như thế nào?**
+
+Đây là phần khá thú vị. Bạn có thể đi ra ngoài, mở iPhone và yêu cầu Aya code trên máy Windows hoặc MacBook của bạn.
+
+**Aya**Connected · 2 active tasks
+
+Aya, implement phần autofill date picker trong Browser Harness rồi chạy tests giúp tôi.
+
+Tớ đã giao việc cho Code Agent. Codex sẽ implement và Claude sẽ review.
+
+&#x20;**Browser Harness**
+
+Executing on Windows PC
+
+Plan approved
+
+Implementation complete
+
+Running regression tests
+
+Independent review
+
+&#x20;**Career Agent**
+
+Tìm thấy 5 job phù hợp. Đã chuẩn bị 3 bản CV riêng.
+
+Review applications
+
+Message Aya...
+
+Chat
+
+Agents
+
+Tasks
+
+Activity
+
+Giao diện mobile đề xuất, không phải ứng dụng đã được build.
+
+iPhone chỉ cần là client. Không cần chạy Claude Code, Codex, Python, Playwright hoặc toàn bộ agent runtime trên iPhone.
+
+iOS cũng giới hạn background execution và không bảo đảm app có thể chạy một daemon liên tục 24/7. Vì vậy, backend luôn hoạt động nên nằm trên PC, MacBook hoặc server riêng.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developer.apple.com\&sz=32)
+
+Apple Developer Documentation+1
+
+
+
+Bạn tắt app iPhone thì task vẫn tiếp tục. Khi mở lại, app lấy execution state mới nhất từ backend.
+
+# **6. Server chạy ở đâu?**
+
+Có ba deployment modes mà mình muốn Agent-Harness hỗ trợ.
+
+### **Mode 1 — Local**
+
+&#x20;**MacBook**UI + Runtime + Tools
+
+Dùng trực tiếp trên một máy. Không cần thuê server, nhưng khi máy sleep hoặc tắt thì các task dừng hoặc phải chờ khôi phục.
+
+### **Mode 2 — Self-hosted**
+
+iPhone
+
+&#x20;**Windows PC**Always-on runtime
+
+MacBook
+
+Một máy chạy Aya Backend và Agent-Harness liên tục. Các thiết bị khác kết nối từ xa.
+
+### **Mode 3 — Hybrid Cloud**
+
+&#x20;**Cloud Server**Orchestration · Memory · Scheduler
+
+Windows Worker
+
+Mac Worker
+
+Cloud Browser
+
+Cloud giữ agent luôn hoạt động, còn các local workers thực thi những công việc cần truy cập máy hoặc môi trường development cụ thể.
+
+Mình nghĩ Mode 2 phù hợp với bạn nhất trước mắt. Bạn cũng đã từng thiết lập Tailscale và SSH giữa các máy, nên có thể tận dụng private network đó để kết nối các thiết bị mà không phải expose trực tiếp backend lên public internet.
+
+Về lâu dài mới cần Mode 3.
+
+Khi đó, ngay cả khi cả PC lẫn MacBook đều tắt, Aya vẫn có thể research, quản lý lịch, theo dõi sự kiện và thực hiện những task không phụ thuộc local machines. Những task cần local workspace sẽ chờ máy tương ứng online.
+
+# **7. Tạo terminal giống Claude Code có khó không?**
+
+Không quá khó nếu chỉ xây interface trên runtime đã có. Agent-Harness của bạn vốn đã có `ah chat`, `ah do`, `ah serve` và `ah mcp`.
+
+Chúng ta có thể nâng cấp thành một interactive terminal UI bằng Textual hoặc Ink.
+
+aya — terminal
+
+AYA CODE
+
+Workspace: \~/projects/My-AgentProfile: Auto | Runtime: Agent-Harness
+
+❯ Implement browser form reconciliation.
+
+✓ Planner · Claude · completed
+
+✓ Plan reviewer · Codex · approved
+
+↳ Worker A · Semantic perception · running
+
+↳ Worker B · Form reconciliation · running
+
+○ Verification · queued
+
+○ Independent review · queued
+
+Agents: 2 active | Usage: 18.4K tokens
+
+❯ █
+
+/agents   /tasks   /diff   /model   /skills   /usage
+
+Terminal UI concept với dữ liệu minh họa.
+
+Bạn có thể hỗ trợ các commands:
+
+```
+aya
+aya code
+aya research
+aya agents
+aya tasks
+aya attach <session_id>
+```
+
+Trong Agent-Harness standalone vẫn có command `ah`.
+
+Chúng đều sử dụng cùng runtime. Không cần viết một orchestration engine mới dành riêng cho terminal.
+
+# **8. Có tốn nhiều thời gian hơn không?**
+
+**Nếu chỉ xây thêm giao diện thì không quá nhiều. Nếu muốn đạt chất lượng sản phẩm như Dots hoặc Grok Bot thì rất nhiều.**
+
+Hai việc này cần được phân biệt.
+
+Dựa trên source code và các capability đã có của bạn, đây là ước lượng engineering effort tương đối cho một developer có coding agents hỗ trợ:
+
+| Work package                                     | Effort ước tính |
+| ------------------------------------------------ | --------------- |
+| Interactive Terminal UI                          | 2–5 ngày        |
+| Unified Service API cơ bản                       | 3–7 ngày        |
+| Responsive Web App                               | 3–7 ngày        |
+| Cải tiến Aya macOS hiện tại                      | 3–7 ngày        |
+| Windows compatibility                            | 1–2 tuần        |
+| iPhone PWA client                                | 2–5 ngày        |
+| Native iPhone companion app                      | 1–3 tuần        |
+| Remote device management                         | 1–3 tuần        |
+| Persistent Agent Manager                         | 1–2 tuần        |
+| Dynamic multi-agent orchestration hoàn thiện hơn | 2–5 tuần        |
+| General-purpose Browser Harness                  | 3–6 tuần        |
+| Career Agent end-to-end                          | 2–5 tuần        |
+| n8n-like Workflow Builder                        | 3–6 tuần        |
+
+Đây là ước lượng sơ bộ cho MVP từng module, không phải cam kết thời gian. Các module có dependencies, có thể phát triển song song và sẽ cần re-estimate sau khi audit code.
+
+### **Độ phức tạp tương đối**
+
+Terminal interface
+
+2/10
+
+Mobile web client
+
+3/10
+
+Desktop cross-platform
+
+5/10
+
+Native iOS app
+
+5/10
+
+Remote execution
+
+7/10
+
+Multi-agent runtime
+
+8/10
+
+Browser automation
+
+9/10
+
+Production-grade always-on agent
+
+10/10
+
+Nếu làm một phiên bản cá nhân sử dụng được trên các thiết bị của bạn, mình nghĩ khoảng vài tuần phát triển tập trung là mục tiêu khả thi, với điều kiện tận dụng được backend hiện có. Còn toàn bộ hệ sinh thái mà chúng ta đã bàn — browser automation, career automation, multi-agent runtime, workflow builder — là dự án nhiều tháng.
+
+Phần khó nhất không phải vẽ giao diện app. Phần khó nhất là đảm bảo agent thực hiện công việc đúng, phục hồi được khi lỗi, không mất task, không tiêu thụ quota vô hạn và không thực hiện side effects sai.
+
+# **9. Mình sẽ chưa làm native iPhone app ngay**
+
+Thay vào đó, nên xây một **Progressive Web App (PWA)** trước.
+
+|                            | PWA       | Native iPhone           |
+| -------------------------- | --------- | ----------------------- |
+| Cài trên Home Screen       | Có        | Có                      |
+| Chat với Aya               | Có        | Có                      |
+| Xem agent progress         | Có        | Có                      |
+| Approve tasks              | Có        | Có                      |
+| Tái sử dụng React frontend | Rất cao   | Cao với Tauri           |
+| Native OS integration      | Hạn chế   | Tốt hơn                 |
+| App Store distribution     | Không cần | Cần quy trình phân phối |
+| Development overhead       | Thấp      | Cao hơn                 |
+
+Native iOS distribution còn liên quan tới code signing và quy trình Apple Developer.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://v2.tauri.app\&sz=32)
+
+Tauri+1
+
+
+
+Với app cá nhân, ban đầu chỉ cần mở Aya bằng Safari, thêm vào Home Screen và kết nối backend qua private network.
+
+Sau khi API, authentication, notification và session synchronization ổn định thì mới đóng gói native app.
+
+# **10. Nếu là mình, mình sẽ sắp xếp lại roadmap**
+
+1. **Agent-Harness Runtime Upgrade**
+
+   Async execution, task graph, skill registry, 100x verification, event engine và execution tracing.
+2. **Unified Agent Service**
+
+   Một backend API cho Aya Desktop, terminal, web, mobile và VS Code.
+3. **Terminal + Responsive Web App**
+
+   Có ngay một giao diện độc lập với Claude Code để điều khiển harness.
+4. **Career Agent + Browser Harness**
+
+   Use case thực tế để kiểm chứng chất lượng runtime.
+5. **Remote Workers & Persistent Agents**
+
+   Điều phối Windows, MacBook và các máy khác từ một nơi.
+6. **Native Clients**
+
+   Hoàn thiện Windows/macOS app, iPhone companion và VS Code extension.
+7. **Advanced Autonomous Capabilities**
+
+   External AI delegation, workflow builder, Facebook integration và các kỹ năng khác.
+
+Không cần đợi hoàn thành tất cả Phase 1 mới phát triển giao diện hoặc Career Agent. Các workstream nên phát triển song song dựa trên shared contracts.
+
+# **11. Tầm nhìn cuối cùng của Aya**
+
+Mình nghĩ Aya có thể hướng tới sự kết hợp giữa năm loại sản phẩm:
+
+&#x20;**Dots / Grok Bot**Always-on personal agent
+
+&#x20;**Claude Code / Codex**Autonomous software engineering
+
+&#x20;**Jobright**Career automation
+
+&#x20;**n8n**Event-driven workflows
+
+&#x20;**Browser agents**General-purpose web interaction
+
+&#x20;**Aya hiện tại**Personal memory, voice, RAG và Live2D
+
+Nhưng không nên xây sáu sản phẩm riêng biệt.
+
+Hãy xây **một agent runtime đủ mạnh, có nhiều capabilities và nhiều interfaces**.
+
+Theo mình, phân chia repository hợp lý sẽ là:
+
+| Repository        | Vai trò                                                               |
+| ----------------- | --------------------------------------------------------------------- |
+| `Agent-Harness`   | Framework, runtime, standalone terminal, API, MCP, engineering tools  |
+| `My-Agent`        | Aya, personal agent, desktop/mobile/web UI, domain skills             |
+| `Browser-Harness` | Browser interaction infrastructure, khi đủ trưởng thành để tách riêng |
+
+Mình vừa kiểm tra lại stack và cấu trúc repo Aya, nhưng chưa build thử trên Windows hoặc iOS, nên chưa thể xác nhận mức độ cross-platform compatibility thực tế.
+
+**Điểm mình muốn thay đổi nhất trong plan trước là đưa Unified Agent Service và Terminal UI lên ưu tiên cao.** Khi hai thứ đó hoạt động ổn định, bạn có thể bắt đầu dùng chính Agent-Harness của mình để phát triển Aya, thay vì luôn phải nhờ Claude Code đứng ra điều phối.
+
+Sau đó, Aya có thể dần trở thành con agent mà bạn sử dụng hằng ngày, từ coding, research, tìm việc cho đến quản lý cuộc sống — bất kể bạn đang cầm iPhone hay ngồi trước máy tính.

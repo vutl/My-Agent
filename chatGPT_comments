@@ -1,0 +1,4276 @@
+## **Đánh giá Agent-Harness của&#x20;**`vutl`
+
+**Kết luận ban đầu: Repo này có kiến trúc khá tốt cho một AI coding harness, nhưng chưa phải một multi-agent orchestration system thực sự linh hoạt.**
+
+Mình đã truy cập repository [vutl/Agent-Harness](https://github.com/vutl/Agent-Harness?utm_source=chatgpt.com) và đọc README, tài liệu thiết kế, cấu hình các agent, pipeline cùng một phần mã nguồn và test.
+
+Điểm quan trọng nhất là hệ thống có **hai loại vòng lặp khác nhau**:
+
+- **Agent loop:** LLM suy luận, gọi tools, quan sát kết quả rồi tiếp tục, tương tự hình bạn gửi.
+- **Multi-agent workflow:** Nhiều agent được phân vai để nghiên cứu, lập kế hoạch, viết code, review và sửa lỗi. Việc phối hợp chủ yếu do Python orchestrator quyết định.
+
+Repo đã kết hợp hai loại này, nhưng chưa đến mức các agent có thể tự tổ chức thành một nhóm, tự phân rã công việc và điều phối những nhánh thực thi phức tạp.
+
+## **1. Kiến trúc hiện tại hoạt động như thế nào?**
+
+Pipeline thực tế của Agent-Harness
+
+**User task**
+
+Researcher
+
+Research (optional)
+
+Planner
+
+Plan generation
+
+**Plan Reviewer**
+
+Approve / revise plan
+
+**Executor**
+
+Code in isolated Git worktree
+
+**Tests**
+
+**Reviewer**
+
+Failed → Executor fixes → Test & Review again
+
+**Push → PR → CI → Review → Merge**
+
+Đây là kiểu **role-based, centrally orchestrated multi-agent pipeline**.
+
+Có nhiều LLM agent đảm nhiệm các chức năng riêng, nhưng orchestrator vẫn kiểm soát thứ tự và các điều kiện chuyển bước.
+
+Điểm này vừa là ưu điểm vừa là giới hạn của hệ thống.
+
+## **2. Chất lượng thiết kế: điểm mạnh và điểm yếu**
+
+Dựa trên phần mã nguồn đã kiểm tra, mình đánh giá như sau. Đây là nhận định về kiến trúc, **không phải điểm benchmark hiệu năng**.
+
+| Thành phần                         | Đánh giá                       |
+| ---------------------------------- | ------------------------------ |
+| Role separation                    | Tốt                            |
+| Plan → Execute → Review → Fix      | Tốt                            |
+| Tool-use reasoning loop            | Có, khá rõ ràng                |
+| Git worktree isolation             | Tốt                            |
+| Event-driven / Always-on           | Có triển khai                  |
+| Approval, permissions, budgets     | Khá tốt                        |
+| Dynamic task decomposition         | Hạn chế                        |
+| Agent-to-agent communication       | Hạn chế                        |
+| Parallel multi-agent execution     | Chưa thấy trong pipeline chính |
+| Dynamic orchestration / replanning | Hạn chế                        |
+
+### **Những điểm mình đánh giá cao**
+
+**Thứ nhất: Harness không chỉ là một prompt loop.**
+
+Trong `src/agent_harness/pipeline.py`, hàm `execute()` thực sự triển khai chu trình:
+
+`Executor → Run tests → Reviewer → Collect issues → Executor`
+
+Nó không đơn giản gọi nhiều LLM một lượt rồi ghép kết quả. Reviewer có khả năng phản hồi bằng structured verdict, và executor được cấp feedback để sửa lỗi.
+
+Điểm đáng chú ý: các vòng sửa sau chủ yếu review phần diff mới thay vì review lại toàn bộ branch. Cách này giúp hạn chế tiêu thụ token.
+
+**Thứ hai: Phân biệt rõ AI reasoning và deterministic execution.**
+
+Các quyết định như chạy test, kiểm tra file nguy hiểm, commit và dừng sau số vòng nhất định đều do Python thực thi.
+
+Đây là thiết kế hợp lý. Không nhất thiết mọi thứ đều phải để LLM quyết định. Những tác vụ có quy tắc rõ ràng nên được xử lý bằng code thay vì tốn thêm một lượt model inference.
+
+**Thứ ba: Có nền tảng event-driven thực sự.**
+
+Các module `core/events.py`, `core/worker.py` và `serve.py` triển khai cơ chế inbox, timer, worker, approval và notification.
+
+Ví dụ, CI failed có thể trở thành một event, sau đó kích hoạt agent sửa lỗi. Agent không cần liên tục suy luận để xem đã có sự kiện mới chưa.
+
+Điều này gần với cách chúng ta hiểu về *always-on agent*: một event loop đánh thức LLM khi cần, chứ không phải giữ LLM chạy liên tục.
+
+## **3. Nhưng multi-agent harness vẫn có những giới hạn quan trọng**
+
+### **A. Các agent được bố trí theo pipeline cố định**
+
+Trong `pipeline.py`, orchestrator gọi các role có tên cố định như `planner`, `plan_review`, `executor` và `reviewer`.
+
+Ví dụ, khi nhận một task lớn gồm backend, frontend và database, hệ thống không tự động xây dựng một dependency graph rồi giao ba tác vụ cho ba agent độc lập cùng xử lý.
+
+Nó có thể yêu cầu executor giải quyết toàn bộ task, nhưng đó là một agent được giao việc lớn, không đồng nghĩa với việc harness điều phối một nhóm agent động.
+
+### **B. Agent không thực sự giao tiếp trực tiếp với nhau**
+
+Trong pipeline hiện tại, thông tin được chuyển qua các artifact như plan, review verdict, feedback và Git diff.
+
+Không thấy một giao thức chung để các agent có thể:
+
+- Chủ động tạo subtask và chọn agent phù hợp.
+- Chuyển giao ownership của subtask.
+- Gửi message tới agent khác đang hoạt động.
+- Đàm phán hoặc điều chỉnh dependency giữa các task.
+- Đồng bộ kết quả của các nhánh thực thi song song.
+
+Đây là khác biệt lớn giữa một **multi-agent pipeline** và một **multi-agent orchestration runtime**.
+
+### **C. Agent loop bản thân cũng tương đối đơn giản**
+
+Trong `core/agent.py`, logic chính thực chất là:
+
+```
+while True:    reply = provider.complete(...)    if not reply.tool_calls:        return result    execute_tool_calls()    append_tool_results()
+```
+
+Đây là vòng lặp agent đúng nghĩa như ảnh bạn gửi.
+
+Tuy nhiên, trong code mình kiểm tra, các tool call được xử lý tuần tự. Chưa có cơ chế parallel scheduling hay dependency tracking trong vòng lặp đó.
+
+Ngoài ra, file `docs/DESIGN.md` có đề cập đến subagent tool, nhưng mình chưa xác nhận được phần này đã hoàn thiện trong runtime. Vì vậy không nên mặc định repo đã hỗ trợ dynamic subagents chỉ vì tài liệu thiết kế nhắc tới.
+
+## **4. Nếu muốn một multi-agent harness phức tạp hơn thì cần gì?**
+
+Theo mình, hướng phù hợp là giữ lại những thành phần tốt của repo, nhưng bổ sung một tầng **dynamic orchestration** nằm phía trên các agent.
+
+Kiến trúc multi-agent harness đề xuất
+
+**User Request / External Events**
+
+**Supervisor / Orchestrator Agent**
+
+Reason → Decompose → Delegate → Evaluate → Replan
+
+**Task Scheduler + Dependency Graph**
+
+Queue · Parallelism · Retry · State transitions
+
+Research
+
+Discover
+
+Coding
+
+Implement
+
+Testing
+
+Validate
+
+Results, artifacts, task status
+
+**Shared State / Event Store / Memory**
+
+SQLite or Postgres · Artifacts · Checkpoints
+
+Feedback to Supervisor
+
+**Verifier / Human Approval / Delivery**
+
+Điểm khác biệt nằm ở chỗ Supervisor được phép tạo hoặc cập nhật task graph, còn scheduler chịu trách nhiệm thực thi graph đó.
+
+Ví dụ, user yêu cầu xây dựng một ứng dụng web có authentication:
+
+1. Supervisor chia task thành database schema, backend API, frontend và integration tests.
+2. Scheduler nhận ra database schema cần hoàn thành trước một số backend tasks, nhưng frontend có thể triển khai song song.
+3. Các agent xử lý độc lập trong những workspace thích hợp.
+4. Khi backend hoàn thành, event cập nhật task state và đánh thức các task đang chờ.
+5. Integration test thất bại thì Supervisor đánh giá nguyên nhân, quyết định giao task sửa lỗi cho agent nào.
+6. Chỉ khi các điều kiện nghiệm thu đạt yêu cầu, hệ thống mới thực hiện bước delivery.
+
+Quan trọng là **Supervisor không cần liên tục chạy LLM**. Scheduler và event store là code thông thường. Chỉ khi có tình huống cần reasoning thì mới invoke model.
+
+## **5. Nên cải tiến repo này hay viết lại?**
+
+Mình nghiêng về **cải tiến repo hiện tại thay vì viết lại từ đầu**, nếu mục tiêu vẫn là autonomous coding agent.
+
+Repo đã có nền tảng đáng giữ lại: provider adapters, permissions, cost accounting, Git worktree, event queue, memory, approvals, pipeline và CI integration.
+
+Mình sẽ ưu tiên bổ sung theo thứ tự sau:
+
+| Ưu tiên | Thành phần                       | Mục đích                                |
+| ------- | -------------------------------- | --------------------------------------- |
+| P0      | Task graph + state machine       | Quản lý task phụ thuộc lẫn nhau         |
+| P0      | Dynamic delegation               | Supervisor tự tạo và giao subtask       |
+| P0      | Parallel worker execution        | Nhiều agent chạy đồng thời              |
+| P1      | Structured agent messaging       | Giao tiếp bằng message/schema           |
+| P1      | Persistent checkpoints           | Resume an toàn sau lỗi hoặc restart     |
+| P1      | Artifact isolation + integration | Tránh conflict khi các agent sửa code   |
+| P2      | Adaptive model routing           | Chọn model theo độ khó và chi phí       |
+| P2      | Evaluation / tracing             | Đo chất lượng quyết định của từng agent |
+
+Riêng parallel execution cần đi kèm cơ chế quản lý file ownership, merge conflict và integration verification. Nếu chỉ chạy nhiều coding agent đồng thời mà không giải quyết những vấn đề này, hệ thống có thể kém ổn định hơn pipeline tuần tự hiện tại.
+
+## **6. Kết luận**
+
+Repo `vutl/Agent-Harness` hiện tại có thể xem là:
+
+- **Một coding harness có nhiều agent chuyên trách:** Có.
+- **Một autonomous agent có tool-use và feedback loop:** Có.
+- **Một event-driven, always-on harness:** Có nền tảng triển khai rõ ràng.
+- **Một dynamic multi-agent orchestration system:** Chưa đầy đủ.
+
+Nếu mục tiêu của bạn là tạo một hệ thống giống ảnh nhưng phức tạp hơn, phần còn thiếu đáng đầu tư nhất không phải thêm nhiều agent hay model, mà là **một orchestration runtime có task graph động, event-driven scheduling và cơ chế giao việc, đánh giá, lập kế hoạch lại**.
+
+Đánh giá này dựa trên code và tài liệu tại nhánh `main` mình vừa đọc; mình chưa chạy benchmark hoặc kiểm thử end-to-end độc lập.
+
+Nguồn chính: [pipeline.py](https://github.com/vutl/Agent-Harness/blob/main/src/agent_harness/pipeline.py?utm_source=chatgpt.com) · [core/agent.py](https://github.com/vutl/Agent-Harness/blob/main/src/agent_harness/core/agent.py?utm_source=chatgpt.com) · [core/worker.py](https://github.com/vutl/Agent-Harness/blob/main/src/agent_harness/core/worker.py?utm_source=chatgpt.com) · [DESIGN.md](https://github.com/vutl/Agent-Harness/blob/main/docs/DESIGN.md?utm_source=chatgpt.com)
+
+**Một điểm mình muốn nhấn mạnh:** Nếu hướng bạn nhắm tới là *LLM tự quyết định cần bao nhiêu agent, giao ai làm gì, theo dõi khi nào xong, rồi tự tạo task tiếp*, thì đó là một cấp độ orchestration khác với pipeline hiện tại. Và hoàn toàn có thể xây dựng nó trên event store và agent runtime mà repository này đã có.
+
+À, vậy thì mình hiểu rõ hơn mục đích kiến trúc của bạn rồi. **Aya là sản phẩm AI chính, còn Agent-Harness là infrastructure được tách ra để có thể phát triển độc lập và tái sử dụng cho các dự án khác.**
+
+Sau khi truy cập [vutl/My-Agent](https://github.com/vutl/My-Agent?utm_source=chatgpt.com), mình nhận thấy Aya có kiến trúc agent phức tạp hơn đáng kể so với pipeline của Agent-Harness mà chúng ta vừa phân tích.
+
+Đặc biệt, Aya đã có một số cơ chế multi-agent mà repo Agent-Harness riêng hiện chưa có đầy đủ, nhất là trong Deep Research.
+
+# **1. Tổng quan kiến trúc Aya hiện tại**
+
+## **AYA**
+
+Local-first Personal AI Assistant
+
+Desktop · Live2D · Voice · Telegram
+
+**Conversation & Intent Router**
+
+Context · Memory · Intent · Document scope
+
+**Document Agent**
+
+RAG · Retrieval · Evidence verification
+
+Hybrid retrieval
+
+LightRAG
+
+Tables & figures
+
+Numeric grounding
+
+**Assistant Agent**
+
+Autonomous tool-use loop
+
+Web & files
+
+Code execution
+
+macOS tools
+
+Memory & reminders
+
+**Deep Research**
+
+Lead + parallel research workers
+
+Dynamic subquestions
+
+Evidence extraction
+
+Coverage & reflection
+
+Report synthesis
+
+**Task Agent**
+
+Persistent goal execution
+
+Planning
+
+Step execution
+
+Replanning
+
+Approval & resume
+
+**Runtime Infrastructure**
+
+Task store · Background workers · Events · Budgets · Permissions
+
+**Persistent State**
+
+SQLite · Memory L0–L3
+
+**Model Gateway**
+
+9router · Model routing
+
+Sơ đồ mình tổng hợp từ cấu trúc source code của Aya, không phải sơ đồ nguyên bản trong README. Các nhánh biểu diễn những chế độ xử lý, không có nghĩa mọi agent đều chạy đồng thời.
+
+Aya không còn đơn thuần là chatbot, cũng không chỉ là RAG application. Nó đang phát triển theo hướng **general-purpose personal agent**, với nhiều workflow chuyên biệt chạy trên một hệ thống quản lý task, tools và memory.
+
+# **2. Aya đã phát triển đến mức nào?**
+
+Theo README và tài liệu đánh giá trong repository:
+
+Agent task success
+
+# **90%**
+
+27/30 sealed agent tasks
+
+Document QA accuracy
+
+# **85–87%**
+
+Hai bộ sealed evaluation
+
+Backend tests được báo cáo
+
+# **2,268**
+
+Chưa tính 41 voice-sidecar tests
+
+Assistant tools
+
+# **30**
+
+Web, files, code, memory, apps...
+
+Unauthorized side effects
+
+# **0**
+
+Trong bộ 30 agent tasks
+
+Fabricated numbers
+
+# **0**
+
+Trong hai bộ sealed RAG evaluation
+
+Các kết quả này do chính repository báo cáo từ tháng 10–11/2026, không phải benchmark mình vừa chạy lại. Tuy nhiên, repo có lưu các bộ evaluation, verdict theo từng câu và regression tests, thay vì chỉ đưa ra số liệu trong README.
+
+Đó là điểm cộng lớn về engineering discipline.
+
+Nguồn: [Project Overview](https://github.com/vutl/My-Agent/blob/main/docs/PROJECT-OVERVIEW.md?utm_source=chatgpt.com) và [Evaluation Results](https://github.com/vutl/My-Agent/tree/main/evals/results?utm_source=chatgpt.com).
+
+# **3. Aya có multi-agent harness thực sự không?**
+
+**Có, đặc biệt là Deep Research.** Phần này khiến mình thay đổi khá nhiều nhận định sau khi đọc repo Agent-Harness riêng.
+
+Trong Aya, mình tìm thấy bốn cấp độ agent execution khác nhau.
+
+## **Level 1 — Autonomous Agent Loop**
+
+File: [`backend/app/agents/tool_loop.py`](https://github.com/vutl/My-Agent/blob/main/backend/app/agents/tool_loop.py?utm_source=chatgpt.com)
+
+Đây chính là logic trong hình bạn gửi lúc đầu, nhưng Aya bổ sung thêm:
+
+- Tool argument validation.
+- Permission và approval.
+- Tool rate limiting.
+- Prompt injection protection.
+- Artifact storage.
+- Streaming tool execution.
+- Memory integration.
+
+Tức là không chỉ đơn giản `while LLM calls tools`, mà đã có một runtime kiểm soát hành vi của agent.
+
+## **Level 2 — Autonomous Task Execution**
+
+File: [`backend/app/agents/task_runner.py`](https://github.com/vutl/My-Agent/blob/main/backend/app/agents/task_runner.py?utm_source=chatgpt.com)
+
+Aya có khả năng nhận một goal lớn, phân rã thành các step, thực thi, quan sát kết quả và lập kế hoạch lại khi cần.
+
+Phần đáng giá nhất là task không chỉ tồn tại trong context của LLM. Aya lưu task vào SQLite với state, execution history, budget và event log.
+
+Nó có thể khôi phục quá trình xử lý sau khi backend restart, tạm dừng khi cần người dùng cung cấp thông tin và tiếp tục task cũ thay vì bắt đầu lại từ đầu.
+
+Đây đã là một **persistent autonomous agent runtime**.
+
+## **Level 3 — Hierarchical Multi-Agent Deep Research**
+
+File: [`backend/app/agents/research_runner.py`](https://github.com/vutl/My-Agent/blob/main/backend/app/agents/research_runner.py?utm_source=chatgpt.com)
+
+Đây là phần mình đánh giá cao nhất về multi-agent architecture trong Aya.
+
+**Research Goal**
+
+**Lead Research Agent**
+
+Scope · Plan · Decompose
+
+Worker 1
+
+Search
+
+Read
+
+Extract
+
+Reflect
+
+Subquestion 1
+
+Worker 2
+
+Search
+
+Read
+
+Extract
+
+Reflect
+
+Subquestion 2
+
+Worker 3
+
+Search
+
+Read
+
+Extract
+
+Reflect
+
+Subquestion 3
+
+**Shared Evidence Store**
+
+Sources · Claims · Quotes · Numbers · Checkpoints
+
+**Lead Agent — Coverage & Reflection**
+
+Find gaps · Resolve conflicts · Expand research
+
+Create new subquestions → Next research round
+
+**Synthesis & Report**
+
+Stop on coverage, saturation, budget or user request
+
+Khác với Agent-Harness riêng, Aya đã triển khai thực sự các thành phần sau:
+
+| Multi-agent capability      | Aya                 |
+| --------------------------- | ------------------- |
+| Supervisor / Lead agent     | Có                  |
+| Dynamic task decomposition  | Có                  |
+| Parallel workers            | Có                  |
+| Context riêng cho worker    | Có theo subquestion |
+| Shared evidence store       | Có                  |
+| Dynamic subtask generation  | Có                  |
+| Reflection                  | Có                  |
+| Conflict detection          | Có bước phân tích   |
+| Checkpoint & recovery       | Có                  |
+| Stop conditions             | Có                  |
+| Generic task dependency DAG | Chưa thấy           |
+
+Mình kiểm tra trực tiếp hàm `rounds()` tại dòng 648–713 và thấy:
+
+```
+slots = asyncio.Semaphore(    self.settings.research_workers)async def work(q):    async with slots:        await self.worker(q, round)jobs = [    asyncio.create_task(work(q))    for q in self.store.subquestions(self.task_id)    if q["status"] in {"pending", "active"}    and q["round_added"] < round]await asyncio.gather(*jobs)
+```
+
+Đây không phải multi-agent chỉ trên lý thuyết. Các research worker thực sự được chạy đồng thời bằng `asyncio`.
+
+Sau mỗi round, lead agent phân tích evidence, đánh giá coverage, phát hiện mâu thuẫn và có thể bổ sung subquestion mới:
+
+```
+self.store.add_subquestion(    self.task_id, q, origin, round)
+```
+
+Nghĩa là số lượng subtask không cố định ngay từ đầu. Agent có thể tự mở rộng nhiệm vụ dựa trên thông tin thu thập được.
+
+**Đây chính là phần dynamic multi-agent orchestration mà mình nói Agent-Harness riêng đang thiếu.**
+
+Tuy nhiên, nó vẫn là orchestration chuyên biệt cho research, chưa phải một engine tổng quát có thể áp dụng trực tiếp cho mọi domain.
+
+## **Level 4 — Always-on Agent**
+
+File: [`backend/app/services/task_worker.py`](https://github.com/vutl/My-Agent/blob/main/backend/app/services/task_worker.py?utm_source=chatgpt.com)
+
+Aya đã có các thành phần:
+
+- Background task worker.
+- Wake-up events.
+- Persistent task state.
+- Lease và heartbeat renewal.
+- Cancellation.
+- Approval và user interaction.
+- Notification qua desktop và Telegram.
+- Recovery sau restart.
+
+Đặc biệt, worker gia hạn lease định kỳ. Khi mất quyền sở hữu task, execution sẽ bị cancel, giúp hạn chế hai worker vô tình thực thi cùng một task.
+
+Aya còn có [`llm/scheduler.py`](https://github.com/vutl/My-Agent/blob/main/backend/app/llm/scheduler.py?utm_source=chatgpt.com), ưu tiên lượt chat tương tác và điều tiết các model call chạy nền, với giới hạn concurrency và quota backoff.
+
+Đây là thiết kế khá thiết thực. Nếu bạn đang chat với Aya trong khi nó thực hiện Deep Research, các background calls có thể nhường cơ hội cho foreground chat thay vì tất cả tranh nhau inference quota.
+
+# **4. So sánh Aya và Agent-Harness**
+
+Aya
+
+Agent-Harness
+
+Dynamic planning
+
+8/10
+
+5/10
+
+Multi-agent coordination
+
+8/10
+
+5/10
+
+Parallel execution
+
+8/10
+
+3/10
+
+Persistence & recovery
+
+8/10
+
+7/10
+
+Memory & context
+
+9/10
+
+6/10
+
+Coding & Git automation
+
+6/10
+
+9/10
+
+Provider flexibility
+
+5/10
+
+9/10
+
+Reusable infrastructure
+
+5/10
+
+8/10
+
+Domain-specific evaluation
+
+9/10
+
+6/10
+
+Điểm đánh giá kiến trúc chủ quan của mình dựa trên source code, không phải benchmark được đo thực nghiệm.
+
+Điều thú vị là hai repo đang có những thế mạnh bổ sung cho nhau.
+
+Aya có **domain intelligence và orchestration logic** tốt hơn ở research, memory và xử lý tài liệu.
+
+Agent-Harness có **infrastructure abstraction** tốt hơn ở model providers, cost accounting, Git automation và khả năng sử dụng dưới dạng thư viện.
+
+# **5. Việc bạn tách Agent-Harness ra khỏi Aya có hợp lý không?**
+
+**Rất hợp lý. Nhưng theo mình, bạn nên tách sâu hơn ở tầng runtime, chứ không chỉ tách coding pipeline.**
+
+Hiện tại, trên nhánh `main` của Aya mình truy cập được, vẫn còn các thành phần:
+
+| Aya                            | Agent-Harness tương ứng |
+| ------------------------------ | ----------------------- |
+| `tools/harness/core.py`        | `engines.py`            |
+| `tools/harness/pipeline.py`    | `pipeline.py`           |
+| `agents/tool_loop.py`          | `core/agent.py`         |
+| `services/task_worker.py`      | `core/worker.py`        |
+| `services/task_events.py`      | `core/events.py`        |
+| `services/tasks.py`            | Event/task persistence  |
+| `llm/openai_client.py`         | `core/providers.py`     |
+| `tools/registry.py`            | `core/tools.py`         |
+| `services/long_term_memory.py` | `core/memory.py`        |
+
+Các cặp module trên có trách nhiệm giao nhau, nhưng không hoàn toàn tương đương.
+
+Nếu tiếp tục phát triển cả hai repo theo hướng hiện tại mà không thống nhất interface, bạn sẽ phải duy trì hai hệ thống agent execution, hai hệ thống background workers, hai bộ permissions, và nhiều logic tương tự nhau.
+
+## **Kiến trúc mình đề xuất cho cả ecosystem**
+
+## **Aya — Product Layer**
+
+Ứng dụng chính mà người dùng tương tác
+
+Desktop & Live2D
+
+Voice & Telegram
+
+Personal Memory
+
+Document Intelligence
+
+Deep Research
+
+Personal Assistant
+
+Stable SDK / Runtime Interface
+
+## **Agent-Harness — Infrastructure Layer**
+
+General-purpose reusable agent engine
+
+**Orchestration Engine**
+
+Supervisor · DAG · Delegation · Replanning
+
+Agent Runtime
+
+Tool loop & context
+
+Worker Scheduler
+
+Parallel execution
+
+Event Engine
+
+Timers & triggers
+
+State Engine
+
+Checkpoints & resume
+
+Policy Engine
+
+Permissions & approval
+
+Model Gateway
+
+Routing & fallback
+
+Usage Accounting
+
+Tokens & budgets
+
+Observability
+
+Trace & evaluation
+
+Coding agents
+
+Research agents
+
+Other applications
+
+Aya sẽ trở thành một application sử dụng Agent-Harness SDK.
+
+Agent-Harness không cần biết Live2D là gì, paper là gì, Spotify là gì, hay LightRAG là gì. Nó chỉ cần biết cách quản lý agent, task, tool, state, event và model.
+
+Còn Aya định nghĩa các domain-specific capabilities trên nền runtime đó.
+
+# **6. Những điểm mình thấy cần cải thiện ở Aya**
+
+### **6.1. Code complexity đang tăng khá nhanh**
+
+Khi đọc GitHub tree, mình thấy một số file đã rất lớn:
+
+rag_service.py
+
+268 KB
+
+evidence_validator.py
+
+249 KB
+
+retrieval.py
+
+115 KB
+
+indexing_service.py
+
+108 KB
+
+stream.py
+
+102 KB
+
+answer.py
+
+96 KB
+
+conversation_memory.py
+
+92 KB
+
+Kích thước source file xấp xỉ, lấy từ GitHub repository tree.
+
+Riêng `rag_service.py` đã khoảng 268 KB source code.
+
+File lớn không tự động đồng nghĩa với code xấu, nhưng nó làm tăng chi phí đọc context của coding agent, khó xác định responsibility boundary, và khó sửa một module mà không ảnh hưởng module khác.
+
+Với một dự án được phát triển bằng nhiều AI coding agents, vấn đề này càng đáng quan tâm.
+
+### **6.2. Deep Research chưa hoàn thiện toàn bộ**
+
+Có một điểm cần phân biệt giữa roadmap và implementation.
+
+Ở commit mới nhất trên nhánh `main` mình đọc được, `research_runner.py` đã triển khai R2: research orchestration, parallel workers, evidence cards, reflection và stop conditions.
+
+Tuy nhiên, [`research_writer.py`](https://github.com/vutl/My-Agent/blob/main/backend/app/agents/research_writer.py?utm_source=chatgpt.com) vẫn tự mô tả là:
+
+```
+"""R2's deterministic interim report;the entry point is the R3 contract."""
+```
+
+Report writer hiện tổng hợp evidence cards thành các mục và gắn citation. Chưa phải toàn bộ LLM-based synthesis, section-by-section writing và claim verification như thiết kế Deep Research R3.
+
+Vì vậy, Aya đã có một research engine khá tốt, nhưng chưa thể khẳng định rằng Deep Research đã hoàn chỉnh ngang các sản phẩm thương mại.
+
+### **6.3. Memory architecture tốt nhưng cần kiểm soát chi phí**
+
+Aya có bốn tầng memory:
+
+L0
+
+Full History
+
+Raw messages · Searchable history
+
+L1
+
+Working State
+
+Active papers · Current topic
+
+L2
+
+Conversation Memory
+
+Rolling summaries · Recent context
+
+L3
+
+Long-term Memory
+
+Semantic · Episodic · Procedural
+
+Cấu trúc này phù hợp cho personal assistant dài hạn, đặc biệt với khả năng nhớ tài liệu và các cuộc hội thoại nghiên cứu.
+
+Tuy nhiên, khi scale, bạn cần đo cả chi phí ngoài answer generation: query rewriting, memory folding, retrieval, routing, verification và background tasks.
+
+Một câu hỏi tưởng chừng đơn giản có thể kích hoạt nhiều model call ở các tầng khác nhau. Việc Aya bổ sung router bypass là đúng hướng để giải quyết vấn đề đó.
+
+### **6.4. Agent-Harness cần kế thừa khả năng async của Aya**
+
+Aya chạy FastAPI, asyncio, SSE và nhiều worker đồng thời. Trong khi đó, Agent-Harness riêng hiện có nhiều thành phần synchronous.
+
+Nếu muốn dùng Agent-Harness làm runtime chung, mình sẽ không thay thế trực tiếp task worker của Aya bằng worker hiện tại của Agent-Harness. Làm vậy có thể khiến Aya mất các khả năng concurrency, streaming, cancellation và lease renewal vốn đã có.
+
+Thay vào đó, nên xây dựng async runtime API và đưa những cơ chế tốt của Aya xuống tầng core.
+
+# **7. Roadmap mình sẽ chọn nếu phát triển hai repo này**
+
+| Phase | Công việc                                         | Repo chính |
+| ----- | ------------------------------------------------- | ---------- |
+| 1     | Hoàn thiện Deep Research synthesis & verification | Aya        |
+| 2     | Chuẩn hóa Agent, Task, Event, Tool interfaces     | Harness    |
+| 3     | Generalize lead-worker orchestration của Aya      | Harness    |
+| 4     | Async scheduler, DAG, parallel agents             | Harness    |
+| 5     | Chuyển Aya sang sử dụng Harness SDK từng phần     | Cả hai     |
+| 6     | Scheduled goals, proactive tasks, event triggers  | Cả hai     |
+| 7     | Dynamic skills, agent specialization, evaluation  | Cả hai     |
+
+Mình sẽ tránh rewrite toàn bộ Aya. Các phần document retrieval, evidence validation và conversation memory đã được xây dựng và đánh giá khá công phu, không nên phá bỏ chỉ để thống nhất framework.
+
+Một lưu ý về phiên bản: nhánh `main` của Aya mà GitHub trả về đang ở commit [`ce545d3f`](https://github.com/vutl/My-Agent/commit/ce545d3fe9a6600893c4559572d39a336c75fe9f?utm_source=chatgpt.com), ngày 14/11/2026. Trong khi tài liệu Agent-Harness có đề cập đến việc ứng dụng tham chiếu đã tích hợp core v0.4.0 vào đầu tháng 12. Mình chưa thấy integration đó trong source Aya hiện có trên GitHub, nên có khả năng những thay đổi mới hơn của bạn chưa được push.
+
+# **8. Đánh giá tổng thể**
+
+RAG & Document Intelligence
+
+9/10
+
+Personal Assistant Architecture
+
+8.5/10
+
+Multi-Agent Deep Research
+
+8/10
+
+Always-on Infrastructure
+
+7.5/10
+
+Evaluation & Testing
+
+9/10
+
+Modularity & Maintainability
+
+6.5/10
+
+General-purpose Orchestration
+
+6.5/10
+
+Đánh giá kiến trúc source code, chưa chạy ứng dụng và benchmark độc lập.
+
+Nếu lúc đầu mình đánh giá Agent-Harness là một coding pipeline có nhiều agent, thì bây giờ sau khi nhìn cả hai repo, mình thấy bạn đang xây dựng một ecosystem có phạm vi lớn hơn:
+
+- **Aya:** Personal autonomous AI assistant.
+- **Agent-Harness:** General-purpose agent runtime và orchestration framework.
+- **Coding Harness:** Một ứng dụng chuyên biệt của framework đó.
+- **Deep Research:** Một ứng dụng multi-agent chuyên biệt khác.
+
+Theo mình, asset kỹ thuật giá trị nhất của Aya không phải avatar anime hay khả năng chat với PDF, mà là sự kết hợp giữa **persistent task execution, dynamic research orchestration, layered memory và evidence grounding**.
+
+Nếu tách được các thành phần orchestration tổng quát từ Aya sang Agent-Harness mà vẫn giữ nguyên chất lượng các domain-specific pipeline, bạn sẽ có một framework đủ linh hoạt để phát triển không chỉ Aya mà còn nhiều loại autonomous agent khác sau này.
+
+Tôi đang muốn thêm 1 việc như này. Bình thường khi apply hay research job, tôi bị lười vào từng trang để điền từng thông tin một (vì mỗi công ty lại có 1 cổng đăng tin job riêng, các bên như indeed hay linkedin hay foorilla chỉ là bên trung gian thôi, thậm chí là jobright), rất là mệt. Kèm theo đó là sửa cv theo từng job nữa.
+Tôi muốn làm 1 tool giống jobright extensions của chrome ý, có thể vào tùng field để fill thông tin. Mà nếu dùng playwright hay tool, phần mềm nào đó cho AI tự lướt web tự điền không cẩn thận thì sẽ rất tốn token (tôi thì thấy việc extract html hay tạo extention cũng chưa chắc tối ưu - theo những gì tôi biết nhé; nên tôi sợ cả mấy cloudfare nữa vì nếu có nó thì càng khó extract html để ra các field cho agent điền). Bạn có nghĩ ra cách nào không? Tôi thì vẫn rất muốn agent tương tác với web được thì nó sẽ tiện hơn nhiều. Cái jobright khá hay nhưng mà tôi muốn tốt hơn nữa cơ.
+Vì trước tôi có 1 repo này, và chrome extention này có thể capture html, và đi crawl nữa, nhưng vấn đề là toàn bị chặn bằng cloudfare nên well, lmao, và mỗi html capture cũng khá rác)
+[https://github.com/vutl/Agent-Job-Crawler.git](https://github.com/vutl/Agent-Job-Crawler.git)
+Nên đó bạn xem xem, chắc xem qua repo trên thôi chứ tôi cũng drop nó rồi
+
+Mình nghĩ bài toán này rất đáng để đưa vào Aya, nhưng **mình sẽ không xây dựng nó theo hướng một AI agent chuyên đi crawl website tuyển dụng, cũng không để LLM điều khiển Playwright từng click một.**
+
+Thay vào đó, mình muốn xây dựng một **General-purpose Browser Harness**, trong đó Job Application Assistant là use case đầu tiên.
+
+Nếu thiết kế tốt, sau này cùng một browser harness đó có thể giúp Aya điền form đăng ký hội thảo, đọc eClass, kiểm tra giá game, research website, sử dụng dashboard và tương tác với các web application khác.
+
+# **1. Vấn đề của Agent-Job-Crawler cũ**
+
+Mình vừa xem qua [Agent-Job-Crawler](https://github.com/vutl/Agent-Job-Crawler?utm_source=chatgpt.com), đặc biệt là `dom_extractor.py`, các ATS monitors, prefilter và tài liệu crawler.
+
+Repo cũ thực ra có một số ý tưởng tốt:
+
+- Direct ATS integrations cho Greenhouse, Lever, Ashby và Workday.
+- Chuẩn hóa và deduplicate job postings.
+- Heuristic prefilter trước khi gọi LLM.
+- Trích xuất job description thay vì đưa toàn bộ HTML vào model.
+
+Tuy nhiên, hướng tiếp cận chính là **data-centric crawler**, không phải browser interaction agent.
+
+Ví dụ, trong [`dom_extractor.py`](https://github.com/vutl/Agent-Job-Crawler/blob/main/apps/crawler/dom_extractor.py?utm_source=chatgpt.com), bạn loại bỏ các thẻ sau để lấy job description:
+
+```
+noise_selectors = [    "script", "style", "noscript", "svg",    "iframe", "nav", "header", "footer",    "form", "aside",    ...]
+```
+
+Điều này hợp lý đối với việc đọc nội dung tuyển dụng, nhưng khi chuyển sang autofill thì chính `form`, `iframe` và các interactive elements lại là thứ mình cần giữ.
+
+Repo cũng có những HTML snapshot rất lớn:
+
+| File                       | Kích thước |
+| -------------------------- | ---------- |
+| `format_jobright.txt`      | 2.32 MB    |
+| `format5.txt`              | 277 KB     |
+| `topcv/detail_sample.html` | 1.40 MB    |
+| `topcv/search_sample.html` | 1.71 MB    |
+
+Bạn nói HTML capture khá rác là có cơ sở. Phần lớn dữ liệu đó không giúp agent quyết định cần điền gì vào form.
+
+Ngoài ra, hàm resolve outbound URL sử dụng `httpx.AsyncClient` cùng browser headers. Nó không thực sự chạy một browser có JavaScript runtime, rendered DOM và phiên đăng nhập của bạn.
+
+Mình không tìm thấy source của Chrome extension cũ trong Git tree hiện tại, nên phần extension mình chưa thể đánh giá trực tiếp.
+
+**Theo mình, không cần hồi sinh toàn bộ repo này.** Có thể giữ lại ATS connectors, normalization và deduplication, nhưng phần browser interaction nên được thiết kế mới.
+
+# **2. Thực ra Playwright không phải nguyên nhân gây tốn token**
+
+Mình nghĩ cần phân biệt ba thứ:
+
+| Thành phần       | Vai trò                             | Tốn LLM token? |
+| ---------------- | ----------------------------------- | -------------- |
+| Playwright / CDP | Điều khiển browser                  | Không          |
+| Chrome Extension | Đọc và tương tác với trang đang mở  | Không          |
+| LLM Agent        | Hiểu nội dung, quyết định hành động | Có             |
+
+Playwright chạy 100 thao tác cũng không tự tiêu thụ LLM token. Thứ gây tốn token là kiến trúc như thế này:
+
+### **Browser agent thông thường**
+
+Capture toàn bộ DOM / screenshot
+
+Gửi context cho LLM
+
+Chi phí token
+
+LLM quyết định click hoặc fill
+
+Chi phí token
+
+Playwright thực thi
+
+Capture lại trạng thái trang
+
+Lặp lại sau mỗi thao tác
+
+Nếu một application form có 40 fields, mà mỗi field lại cần một lần observe → reason → act thì tất nhiên rất lãng phí.
+
+Nhưng không ai bắt buộc chúng ta phải xây dựng browser agent theo cách đó.
+
+Hiện tại, Microsoft Playwright MCP đã sử dụng **accessibility snapshots** để biểu diễn các element có ý nghĩa thay vì gửi toàn bộ HTML hay screenshot. Nó còn có Chrome extension kết nối với các tab đang mở và sử dụng phiên đăng nhập hiện có của người dùng.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://playwright.dev\&sz=32)
+
+Playwright+2
+
+
+
+Đây là một hướng rất đáng tham khảo, nhưng mình nghĩ đối với Aya, chúng ta còn có thể tối ưu hơn nữa.
+
+# **3. Giải pháp: Semantic Browser Harness**
+
+Thay vì xây dựng một tool `get_html()`, mình sẽ xây dựng một lớp **Browser Perception Engine**.
+
+Nhiệm vụ của nó là chuyển đổi website từ dữ liệu HTML phức tạp sang biểu diễn có ngữ nghĩa, đủ để agent ra quyết định.
+
+**Website đang mở trên Chrome**
+
+Rendered DOM · JavaScript · User session
+
+**Browser Perception Engine**
+
+DOM Parser
+
+Accessibility Tree
+
+Form Analyzer
+
+Visibility Filter
+
+Semantic Label Resolver
+
+State Diff Tracker
+
+Chạy bằng JavaScript/TypeScript, không cần LLM
+
+**Compact Semantic Page State**
+
+Relevant text · Fields · Options · Actions · Constraints
+
+**Rule Engine + Local Profile + Cache**
+
+Xử lý những field đã hiểu mà không gọi LLM
+
+**Aya LLM**
+
+Chỉ xử lý phần chưa hiểu hoặc cần reasoning
+
+**Batch Action Executor**
+
+Fill · Select · Click · Upload · Verify
+
+## **3.1. Không extract HTML — extract semantic state**
+
+Giả sử bạn mở một application form như thế này.
+
+Ví dụ minh họa — Career Portal
+
+## **Machine Learning Engineer**
+
+First name \*
+
+First name
+
+Last name \*
+
+Last name
+
+Email address \*
+
+Email
+
+LinkedIn profile
+
+[https://linkedin.com/in/](https://linkedin.com/in/?utm_source=chatgpt.com)...
+
+Will you require visa sponsorship?
+
+&#x20;Yes
+
+&#x20;No
+
+Why are you interested in this position?
+
+Your answer...
+
+Upload resume
+
+Thay vì gửi hàng trăm KB HTML, Browser Harness chỉ cần tạo ra dữ liệu như:
+
+```
+{
+  "page_type": "job_application",
+  "fields": [
+    {"id": 1, "label": "First name", "type": "text", "required": true},
+    {"id": 2, "label": "Last name", "type": "text", "required": true},
+    {"id": 3, "label": "Email", "type": "email", "required": true},
+    {"id": 4, "label": "LinkedIn profile", "type": "url"},
+    {
+      "id": 5,
+      "label": "Will you require visa sponsorship?",
+      "type": "radio",
+      "options": ["Yes", "No"]
+    },
+    {
+      "id": 6,
+      "label": "Why are you interested in this position?",
+      "type": "textarea"
+    },
+    {"id": 7, "label": "Resume", "type": "file"}
+  ]
+}
+```
+
+Còn nếu muốn tối ưu token hơn, có thể chuyển thành một compact DSL:
+
+```
+PAGE: job_application
+
+[1] TEXT* First name
+[2] TEXT* Last name
+[3] EMAIL* Email
+[4] URL LinkedIn profile
+[5] RADIO Visa sponsorship? | Yes | No
+[6] TEXTAREA Why interested in position?
+[7] FILE Resume
+```
+
+LLM không cần biết CSS class, XPath dài 20 tầng, SVG, animation, React hydration data hay toàn bộ JavaScript của website.
+
+Browser runtime sẽ giữ mapping từ `field_id` tới element thật.
+
+**Agent chỉ cần hiểu field nào mang ý nghĩa gì, còn browser engine chịu trách nhiệm thao tác element đó.**
+
+# **4. Làm sao để autofill mà gần như không tốn token?**
+
+Mình sẽ thiết kế một hệ thống xử lý theo nhiều tầng, từ rẻ nhất đến đắt nhất.
+
+L0
+
+**Deterministic Rules**
+
+0 token
+
+HTML autocomplete, input type, label, name, ARIA, regex
+
+Chỉ chuyển tầng nếu chưa giải quyết được
+
+L1
+
+**ATS Adapter**
+
+0 token
+
+Các quy tắc dành cho Greenhouse, Lever, Ashby, Workday...
+
+Chỉ chuyển tầng nếu chưa giải quyết được
+
+L2
+
+**Learned Mapping Cache**
+
+0 token
+
+Tái sử dụng field mapping đã được xác nhận
+
+Chỉ chuyển tầng nếu chưa giải quyết được
+
+L3
+
+**Local Semantic Matching**
+
+Local inference
+
+Embedding similarity hoặc lightweight classifier
+
+Chỉ chuyển tầng nếu chưa giải quyết được
+
+L4
+
+**LLM Batch Reasoning**
+
+Low token
+
+Hiểu các field lạ và câu hỏi phức tạp
+
+Chỉ chuyển tầng nếu chưa giải quyết được
+
+L5
+
+**Vision / Computer Use**
+
+High token
+
+Xử lý giao diện mà DOM và accessibility không đủ thông tin
+
+## **L0 — Rule-based field mapping**
+
+Ví dụ, có rất nhiều cách website đặt tên cho một field:
+
+```
+first_name
+firstName
+given-name
+Given Name
+Your first name
+Tên
+이름
+```
+
+Tất cả có thể được ánh xạ vào một canonical field:
+
+```
+profile.identity.first_name
+```
+
+Bạn xây dựng một `Profile Schema` chuẩn:
+
+```
+{
+  "identity": {
+    "first_name": "...",
+    "last_name": "...",
+    "preferred_name": "..."
+  },
+  "contact": {
+    "email": "...",
+    "phone": "..."
+  },
+  "links": {
+    "linkedin": "...",
+    "github": "...",
+    "portfolio": "..."
+  },
+  "education": [],
+  "experience": [],
+  "publications": [],
+  "skills": [],
+  "work_authorization": {},
+  "preferences": {}
+}
+```
+
+Khi gặp field đã biết, extension lấy giá trị từ profile rồi điền trực tiếp.
+
+**Không gọi LLM.**
+
+## **L1 — ATS-specific adapters**
+
+Thực tế, rất nhiều công ty sử dụng chung hệ thống Applicant Tracking System (ATS), mặc dù trang tuyển dụng có giao diện và tên miền khác nhau.
+
+| ATS                  | Hướng xử lý                            |
+| -------------------- | -------------------------------------- |
+| Greenhouse           | Public API + form adapter              |
+| Lever                | Public job postings API + form adapter |
+| Ashby                | Public job postings API + form adapter |
+| Workday              | Multi-step form adapter                |
+| SmartRecruiters      | API khi khả dụng + form adapter        |
+| iCIMS                | Form adapter                           |
+| Custom career portal | Generic semantic engine                |
+
+Có một phát hiện khá hữu ích: Greenhouse thậm chí cung cấp danh sách application fields qua API chính thức.
+
+```
+GET https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}?questions=true
+```
+
+Với endpoint này, bạn có thể lấy các câu hỏi của application form mà không cần phân tích toàn bộ trang HTML. Việc nộp application qua API là quyền riêng của integration được cấp phép; Aya vẫn có thể điền và nộp qua giao diện dành cho ứng viên.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://docs.greenhouse.io\&sz=32)
+
+Greenhouse+1
+
+
+
+Tức là những ATS connectors trong repo cũ vẫn có giá trị.
+
+## **L2 — Self-learning field mapping**
+
+Đây là một tính năng mình rất muốn Aya có.
+
+Giả sử lần đầu tiên gặp một field lạ:
+
+```
+Applicant's preferred correspondence address
+```
+
+LLM xác định nó tương ứng với:
+
+```
+profile.contact.mailing_address
+```
+
+Sau khi người dùng xác nhận mapping đúng, Aya lưu lại mapping đó.
+
+Lần sau gặp cùng field hoặc cùng cấu trúc form, hệ thống có thể tái sử dụng mapping mà không cần hỏi LLM.
+
+```
+mapping_cache.store(    ats="workday",    field_signature=signature,    profile_key="contact.mailing_address",    user_verified=True)
+```
+
+Cache nên lưu ý nghĩa và signature của field, thay vì chỉ lưu CSS selector, bởi selector có thể thay đổi sau mỗi lần website cập nhật.
+
+Stagehand của Browserbase cũng có hướng tiếp cận tương tự ở tầng browser actions: kết hợp thao tác deterministic với AI actions có thể cache và tái sử dụng.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+## **L3 — Local embedding**
+
+Aya đã có infrastructure embedding phục vụ RAG. Bạn có thể tận dụng lại để semantic-match những field chưa gặp.
+
+Ví dụ:
+
+Field mới phát hiện
+
+**What is your primary electronic mail address?**
+
+Semantic matching — số liệu minh họa
+
+contact.email
+
+0.96
+
+contact.phone
+
+0.43
+
+contact.address
+
+0.38
+
+links.linkedin
+
+0.24
+
+Tuy nhiên, embedding chỉ nên đề xuất candidates. Những field như visa sponsorship, quốc tịch, mức lương hay quyền làm việc cần xét chính xác ngữ cảnh, không được tự điền chỉ vì similarity cao.
+
+## **L4 — LLM chỉ xử lý những field còn lại**
+
+Ví dụ application có 40 fields, trong đó 34 fields đã được rule engine xử lý.
+
+Bạn gửi sáu field chưa xác định được vào **một LLM call**, thay vì gọi sáu lần.
+
+```
+Resolve these unresolved application fields:
+
+[12] Describe your experience with distributed systems.
+[17] What motivates you to join our company?
+[22] Earliest possible starting date?
+[28] Expected compensation?
+[31] Relevant research publications?
+[35] Are you willing to relocate?
+
+Use only verified candidate facts.
+Return structured field mappings and answers.
+Mark unknown facts as requiring user input.
+```
+
+LLM trả về một batch action plan. Browser executor điền các câu trả lời, kiểm tra kết quả và chỉ báo lại những field có lỗi.
+
+# **5. Vấn đề Cloudflare giải quyết thế nào?**
+
+Đây là lý do mình vẫn thiên về Chrome Extension, mặc dù bạn đã từng có trải nghiệm không tốt với extension cũ.
+
+Vấn đề nằm ở **cách sử dụng extension**, chứ không nhất thiết nằm ở extension.
+
+Crawler cũ
+
+Python HTTP Request
+
+Cloudflare Challenge
+
+Không lấy được nội dung
+
+Browser Companion
+
+User opens Chrome
+
+Normal page access
+
+Đọc DOM sau khi trang đã tải
+
+Thay vì yêu cầu crawler mở hàng nghìn trang từ backend, Aya có thể tương tác với những trang bạn đã mở trong Chrome thông thường.
+
+Khi bạn truy cập được website một cách hợp lệ, content script có thể đọc rendered DOM nếu được cấp quyền. Nó không cần gửi thêm một HTTP request đến website chỉ để lấy HTML.
+
+Nếu website yêu cầu đăng nhập, bạn đăng nhập như bình thường. Nếu xuất hiện CAPTCHA hoặc Cloudflare Challenge, Aya chuyển trạng thái sang `waiting_user` và để bạn hoàn thành bước xác minh.
+
+Cloudflare chính thức lưu ý rằng các browser automation frameworks như Playwright, Selenium và Puppeteer không được hỗ trợ để giải production challenges. Vì vậy, không nên coi việc chạy browser thật hoặc cài extension là giải pháp bảo đảm vượt qua Cloudflare.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developers.cloudflare.com\&sz=32)
+
+Cloudflare challenges docs+1
+
+
+
+Theo mình, **không nên biến dự án này thành cuộc chiến với hệ thống anti-bot**.
+
+Mục tiêu của bạn là tự động hóa những thao tác tuyển dụng hợp lệ của chính mình, không phải crawl hàng triệu trang bằng mọi giá.
+
+# **6. Nên dùng công nghệ nào?**
+
+Mình đã xem một số hướng triển khai hiện có. Nếu xây dựng cho Aya, mình sẽ kết hợp các công nghệ thay vì phụ thuộc hoàn toàn vào một framework.
+
+| Công nghệ                | Vai trò                                     | Khuyến nghị |
+| ------------------------ | ------------------------------------------- | ----------- |
+| Chrome Extension MV3     | Tương tác với tab của người dùng            | Core        |
+| TypeScript               | DOM perception và action executor           | Core        |
+| Playwright               | Browser automation, file upload, testing    | Tích hợp    |
+| Chrome DevTools Protocol | Accessibility tree, browser primitives      | Optional    |
+| Playwright MCP           | Browser agent fallback                      | Tích hợp    |
+| Stagehand                | Tham khảo hybrid AI + deterministic actions | Tham khảo   |
+| Browser Use              | Tham khảo general browser agent loop        | Tham khảo   |
+| Vision model             | Xử lý giao diện khó biểu diễn bằng DOM      | Last resort |
+| SQLite                   | Mapping cache và application history        | Core        |
+
+## **Đặc biệt nên xem qua ba project này**
+
+[**Microsoft Playwright MCP**](https://github.com/microsoft/playwright-mcp?utm_source=chatgpt.com)
+
+Accessibility snapshots, element references, browser actions và khả năng kết nối tab hiện có. Đây là nơi tốt nhất để nghiên cứu cách cung cấp browser primitives cho agent.
+
+[**Browserbase Stagehand**](https://github.com/browserbase/stagehand?utm_source=chatgpt.com)
+
+Đáng học cách phối hợp deterministic browser automation với AI-powered actions, extraction và caching.
+
+[**Browser Use**](https://github.com/browser-use/browser-use?utm_source=chatgpt.com)
+
+Đáng tham khảo cách tổ chức browser agent có khả năng thực hiện nhiệm vụ tổng quát.
+
+Mình sẽ không fork toàn bộ một trong ba project. Phần browser automation đã có thư viện làm tốt, còn thứ bạn nên tự xây dựng là **semantic perception, token-efficient orchestration và domain-specific skills**.
+
+# **7. Thiết kế Browser Harness để dùng cho mọi website**
+
+Mình sẽ không expose hàng trăm tools cho Aya. Chỉ cần một bộ interface tương đối nhỏ.
+
+```
+class BrowserHarness:    async def navigate(self, url): ...    async def observe(self, scope=None): ...    async def find(self, query): ...    async def extract(self, schema): ...    async def execute(self, actions): ...    async def wait_for(self, condition): ...    async def changes(self, since): ...    async def screenshot(self, region=None): ...
+```
+
+Ví dụ Aya muốn điền form, nó gọi:
+
+```
+browser.execute([    Fill(field=1, value_ref="profile.first_name"),    Fill(field=2, value_ref="profile.last_name"),    Fill(field=3, value_ref="profile.email"),    Upload(field=7, artifact_id="tailored_resume")])
+```
+
+Browser runtime sẽ tự xử lý chuỗi actions, không cần gửi kết quả từng action về LLM.
+
+Sau khi hoàn thành, chỉ trả về:
+
+```
+{
+  "success": 4,
+  "failed": 0,
+  "new_fields": [],
+  "validation_errors": [],
+  "next_action": "review_application"
+}
+```
+
+## **Quan trọng nhất: Incremental observation**
+
+Mỗi lần browser thay đổi, không nên gửi lại toàn bộ page state.
+
+Sử dụng `MutationObserver`, semantic state hashing và versioning để chỉ gửi những gì thay đổi.
+
+```
+Previous state: v12
+Current state: v13
+
+ADDED:
+  [41] Select preferred office
+  [42] Select available start date
+
+REMOVED:
+  [18] Country of residence
+
+ERRORS:
+  [5] Phone number format is invalid
+```
+
+Phần extension sẽ giữ element registry ở local. Các field reference phải được kiểm tra lại trước mỗi action để tránh điền nhầm khi React rerender hoặc website chuyển trang.
+
+Đối với dropdown động, autocomplete, iframe, Shadow DOM và các custom React controls, cần có handler riêng. Accessibility tree cũng không phải lúc nào đầy đủ, nên phải kết hợp với DOM metadata và fallback khi cần.
+
+Playwright có sẵn các primitives để fill, select, check và upload file; bạn không cần viết lại toàn bộ những chức năng cấp thấp này.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://playwright.dev\&sz=32)
+
+Playwright+1
+
+
+
+# **8. CV Tailoring — phần Aya có thể làm tốt hơn một autofill thông thường**
+
+Mình không muốn Aya cứ mỗi lần apply lại đọc một file CV PDF rồi viết lại toàn bộ.
+
+Thay vào đó, xây dựng một **Career Knowledge Base**.
+
+**Career Knowledge Base**
+
+Single source of truth về năng lực của bạn
+
+Education
+
+Experience
+
+Projects
+
+Publications
+
+Technical skills
+
+Achievements
+
+**Job Description Analyzer**
+
+Requirements · Responsibilities · Skill gaps
+
+**Evidence Retrieval + Matching**
+
+Lấy kinh nghiệm liên quan nhất tới job
+
+**CV Tailoring Agent**
+
+Select · Reorder · Rewrite · Verify facts
+
+&#x20;**Tailored CV** PDF / DOCX
+
+&#x20;**Cover Letter** Job-specific
+
+Ví dụ, với những kinh nghiệm và dự án bạn từng làm, Aya có thể chọn các nội dung khác nhau tùy vị trí.
+
+| Vị trí ứng tuyển     | Nội dung CV ưu tiên                          |
+| -------------------- | -------------------------------------------- |
+| AI Research Engineer | Publications, SER, ASPIRE, experiments       |
+| AI Agent Engineer    | Aya, Agent-Harness, orchestration            |
+| LLM Engineer         | RAG, tool calling, evaluation, model routing |
+| Software Engineer    | Telnyx, backend, APIs, system design         |
+| MLOps Engineer       | Kubernetes, GitOps, deployment, evaluation   |
+
+Điểm mạnh là Aya có thể truy xuất đúng kinh nghiệm thay vì đưa toàn bộ career history vào prompt.
+
+Mỗi experience, achievement hoặc CV bullet nên có ID và nguồn gốc:
+
+```
+{
+  "id": "exp_014",
+  "project": "Aya",
+  "category": "agent_engineering",
+  "fact": "Implemented a persistent multi-step agent runtime",
+  "skills": ["Python", "FastAPI", "SQLite", "Agents"],
+  "evidence": ["github_repository", "verified_cv"],
+  "verified": true
+}
+```
+
+Aya được phép thay đổi cách diễn đạt, thứ tự và lựa chọn nội dung, nhưng không được bịa thêm kinh nghiệm hay số liệu để match JD.
+
+Điều này cũng tận dụng được triết lý **evidence grounding** mà bạn đã xây dựng trong Aya.
+
+# **9. Workflow hoàn chỉnh: Aya Career Agent**
+
+Mình hình dung trải nghiệm cuối cùng sẽ như sau.
+
+**Aya Career Workspace**
+
+Giao diện minh họa đề xuất
+
+Ready to review
+
+## **AI Agent Engineer**
+
+Example Company · Remote
+
+Profile match
+
+# **92%**
+
+Application fields
+
+# **36/40**
+
+Job requirements extracted
+
+Tailored resume generated
+
+Cover letter prepared
+
+36 application fields filled
+
+4 fields need confirmation
+
+**Review required**
+
+Expected salary
+
+Work authorization
+
+Visa sponsorship
+
+Earliest start date
+
+Review CV
+
+Review application
+
+Bạn chỉ cần mở job và yêu cầu Aya chuẩn bị hồ sơ. Aya sẽ phân tích, tailor CV, điền thông tin, highlight các field chưa chắc chắn rồi để bạn kiểm tra và xác nhận submit.
+
+Jobright hiện đã cung cấp resume tailoring, job matching, tracking và autofill trên các form được hỗ trợ.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://chromewebstore.google.com\&sz=32)
+
+Chrome Web Store+2
+
+
+
+Điểm mình muốn Aya vượt trội hơn là khả năng ghi nhớ dài hạn, sử dụng kinh nghiệm có bằng chứng, học các mapping mới, nghiên cứu công ty và điều chỉnh workflow theo yêu cầu của bạn.
+
+# **10. Chi phí token sẽ giảm bao nhiêu?**
+
+Thử mô phỏng hai cách tiếp cận để thấy sự khác biệt về scaling.
+
+### **Token cost simulator**
+
+So sánh input context của browser operations, không tính CV generation, output token và system prompt.
+
+Số field cần điền
+
+### **40**
+
+Snapshot mỗi agent step
+
+6,000 tokens
+
+Fields giải quyết không cần LLM
+
+85%
+
+Số bước form cần batch reasoning
+
+3
+
+Naive browser agent — một snapshot mỗi field
+
+# **240,000 tokens**
+
+Semantic browser harness — chỉ gửi unresolved fields
+
+# **2,400 tokens**
+
+Fields cần AI reasoning
+
+# **6/40**
+
+Giảm snapshot input ước tính
+
+# **99.0%**
+
+Đây là mô hình giả định để minh họa: 500 token context mỗi batch và 150 token mỗi field chưa xử lý. Không phải benchmark thực tế. Browser agent hiện đại cũng có thể batch actions và cache để giảm chi phí.
+
+Mục tiêu quan trọng không phải giảm token của một lần suy luận xuống thấp nhất, mà là **giảm số lần cần suy luận**.
+
+Nếu đã biết phải làm gì thì để code thực hiện.
+
+# **11. Kết nối Browser Harness với Aya**
+
+Aya hiện có FastAPI backend và desktop application. Chrome Extension có thể đóng vai trò như một browser companion độc lập.
+
+**Aya Desktop**
+
+User interface
+
+**Chrome Extension**
+
+Side panel + content scripts
+
+**Local Communication Bridge**
+
+Native messaging / authenticated local API
+
+**Aya Backend + Agent-Harness**
+
+Task execution · Events · Reasoning · Permissions
+
+Career Profile
+
+Mapping Cache
+
+CV Generator
+
+Chrome có hỗ trợ Native Messaging chính thức để extension giao tiếp với ứng dụng local thông qua một native host. Đây là lựa chọn phù hợp với triết lý local-first của Aya.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developer.chrome.com\&sz=32)
+
+developer.chrome.com+1
+
+
+
+Thông tin profile, CV và application history sẽ được giữ ở local. Extension chỉ nên đọc những tab được bạn cấp quyền, chẳng hạn sử dụng `activeTab` và optional host permissions.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developer.chrome.com\&sz=32)
+
+developer.chrome.com+1
+
+
+
+Ngoài ra, cần áp dụng permission engine cho browser actions: website content không có quyền ra lệnh cho Aya; upload file phải giới hạn trong artifacts được phép; submit application phải có confirmation; không lưu mật khẩu, OTP hoặc session cookies vào LLM context.
+
+# **12. Có nên tách thành repo riêng nữa không?**
+
+Với hướng phát triển của hai repo hiện tại, mình sẽ tổ chức hệ sinh thái thành ba thành phần.
+
+## **Aya**
+
+Personal AI Assistant — Product
+
+Career Agent
+
+Deep Research
+
+Personal Memory
+
+Document Intelligence
+
+Desktop & Voice
+
+Personal Automation
+
+**Agent-Harness**
+
+Agent infrastructure
+
+Agent loops
+
+Orchestration
+
+Task scheduling
+
+Events & state
+
+Provider routing
+
+Budgets & approvals
+
+**Browser-Harness**
+
+Browser infrastructure
+
+Browser perception
+
+Semantic DOM
+
+Action execution
+
+Session control
+
+Mapping cache
+
+Browser adapters
+
+Tuy nhiên, chưa cần tách repo ngay. Bạn có thể tạo module `browser-harness` trong Aya, hoàn thiện interface và kiểm chứng nó với hai hoặc ba use case khác nhau trước khi extract thành thư viện độc lập.
+
+Tương tự những gì đã xảy ra với Agent-Harness.
+
+# **13. Roadmap triển khai mình đề xuất**
+
+| Phase | Deliverables                                     |
+| ----- | ------------------------------------------------ |
+| P0    | Chrome Extension kết nối Aya                     |
+| P1    | Semantic DOM và form perception engine           |
+| P2    | Deterministic autofill + verified profile schema |
+| P3    | Greenhouse, Lever, Ashby adapters                |
+| P4    | LLM batch reasoning + learned mappings           |
+| P5    | CV tailoring + cover letter generator            |
+| P6    | Workday và multi-step application workflows      |
+| P7    | Job discovery, ranking và application tracker    |
+| P8    | General-purpose browser skills                   |
+| P9    | Event-driven scheduled browser tasks             |
+
+Các Phase đầu không cần multi-agent phức tạp. Một deterministic engine và một LLM resolver là đủ. Sau này, job research, CV tailoring và company analysis có thể chạy song song trên Agent-Harness.
+
+Mình sẽ đặt các acceptance targets ban đầu như sau, rồi đo trên application forms thực tế chưa xuất hiện trong quá trình phát triển:
+
+| Metric                              | Mục tiêu                    |
+| ----------------------------------- | --------------------------- |
+| Standard field mapping accuracy     | ≥ 98%                       |
+| Autofill coverage                   | ≥ 90% trên ATS được hỗ trợ  |
+| LLM calls cho form thông thường     | 0–2 calls                   |
+| Unverified CV claims                | 0                           |
+| Unauthorized submissions            | 0                           |
+| Resume sau khi browser bị gián đoạn | Có                          |
+| Repeated form mapping               | Ưu tiên không gọi LLM       |
+| CAPTCHA handling                    | Pause và yêu cầu người dùng |
+
+Đây là mục tiêu engineering, chưa phải hiệu năng đã được kiểm chứng.
+
+# **14. Xa hơn nữa, Aya sẽ làm được gì?**
+
+Thứ mình thích nhất ở hướng này là Job Application chỉ là điểm khởi đầu.
+
+Cùng một browser infrastructure có thể hỗ trợ rất nhiều skills khác:
+
+**Career Agent**
+
+Research job, tailor CV, autofill
+
+**University Agent**
+
+eClass, assignments, schedules
+
+**Game Price Agent**
+
+Theo dõi giá và ưu đãi theo vùng
+
+**Research Agent**
+
+Papers, academic websites
+
+**Form Agent**
+
+Đăng ký hội thảo, khảo sát
+
+**Dashboard Agent**
+
+Đọc và thao tác dashboard
+
+**Shopping Agent**
+
+Research và so sánh sản phẩm
+
+**General Browser Agent**
+
+Thực thi tác vụ web tùy ý
+
+Aya vốn đã có persistent tasks, research orchestration, memory, event-driven worker và document intelligence. Nếu bổ sung được browser interaction một cách có kiểm soát, Aya sẽ chuyển từ một assistant chủ yếu xử lý thông tin sang một assistant có khả năng thực hiện công việc trên web.
+
+**Nếu là mình, mình sẽ chọn hướng Semantic Browser Harness + Deterministic Execution + Selective LLM Reasoning.**
+
+Không thuần crawler.
+
+Không thuần hardcoded automation.
+
+Không thuần computer-use agent.
+
+Mà là một hệ thống hybrid, trong đó LLM hiểu và giải quyết những thứ mới, còn software thông thường thực hiện những gì đã hiểu. Càng sử dụng nhiều, hệ thống càng có thể tái sử dụng những mapping và workflow đã được xác nhận, từ đó giảm chi phí token mà không cần fine-tune model liên tục.
+
+Đó mới là thứ mình nghĩ đáng xây dựng cho Aya, thay vì chỉ tạo thêm một Chrome extension autofill giống Jobright.
+
+ừ, thế sẽ là có 2 việc à? 1 là extract jobs, 2 là tôi sẽ tự mở, mỗi khi tới các trang job, extension sẽ scan (hoặc khi tôi hover hay click vào 1 field điền từ, sẽ có option từ extension fill auto cho tôi à?) Thế còn sửa cv? Có cách nào llm tự đọc job description lấy data từ tôi để tự sửa cv cho phù hợp từ bản cv chính, rồi khi tới đoạn upload file thì upload cái sửa đấy lên không?)
+Ngoài ra nhé, có 1 cái nữa, đó là nhiều khi claude code hay codex vẽ figure cho paper không tốt, nhưng claude web (app), chat gpt, gemini trên web hoặc app (không phải tab codex, claude code, antigravity) thì lại vẽ khá oke. Mà nếu muốn thì tôi sẽ buộc phải tự lên web để hỏi, rồi lưu ảnh lại và gửi cho claude code và codex, khá là phiền. Vậy có cách nào để chúng tự tương tác với bản chat gpt hay claude trên web, lấy thông tin output về không? Cái này chính là cái mở rộng, use case chuẩn của **General-purpose Browser Harness** của chúng ta mà đúng không?
+Thêm nữa là về lâu dài, tôi muốn làm 1 cái như n8n flow luôn, là ví dụ crawl được đống job rồi, muốn nhờ agent tự tương tác, tự lên web, điền field, taylor cv, nộp luôn. Còn về việc nào mà phải contact hr thì chắc cứ đề xuất thôi vậy. Vì đôi khi có job trên mấy group (có cả private cả public) facebook ý, họ đăng bài và đòi contact qua mail, messenger hoặc zalo của tôi thì mới được cơ
+
+Đúng rồi. Nhưng sau khi nghe thêm các use case của bạn, mình nghĩ **General-purpose Browser Harness nên được thiết kế như một hệ thống giúp Aya sử dụng trình duyệt như một môi trường làm việc**, chứ không đơn thuần là một extension autofill.
+
+Có ba nhóm tính năng riêng biệt nhưng sử dụng chung infrastructure:
+
+| Capability               | Mục đích                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| **Browser Intelligence** | Đọc, tìm kiếm, trích xuất thông tin từ website                                |
+| **Browser Interaction**  | Click, navigate, điền form, upload, download, tương tác với web app           |
+| **Workflow Automation**  | Kết hợp browser, LLM, tools, files và events thành quy trình tự động kiểu n8n |
+
+Job application và việc nhờ một AI khác tạo figure cho paper đều là những use case xây dựng trên ba capability này.
+
+# **1. Trải nghiệm apply job sẽ hoạt động như thế nào?**
+
+Mình sẽ chia thành bốn module thay vì chỉ hai.
+
+MODULE 01
+
+**Job Discovery**
+
+Tìm job · Extract JD · Deduplicate · Ranking
+
+MODULE 02
+
+**Career Intelligence**
+
+Match profile · Phân tích requirements · Nghiên cứu công ty
+
+MODULE 03
+
+**Application Preparation**
+
+Tailor CV · Cover letter · Screening questions
+
+MODULE 04
+
+**Browser Interaction**
+
+Autofill · Upload CV · Validate · Submit
+
+Bốn module có thể chạy độc lập hoặc được nối thành một workflow.
+
+## **1.1. Extension tự động scan khi bạn mở trang job**
+
+Mình sẽ hỗ trợ cả ba chế độ tương tác, không bắt buộc bạn phải mở Aya Desktop mỗi lần.
+
+**Aya Browser Companion**
+
+Prototype minh họa
+
+Field modeFull formSide panel
+
+Careers / ApplicationFull legal name \*
+
+Enter your full name...
+
+Aya Autofill
+
+Use verified full nameFrom your career profile
+
+Generate answer for this field
+
+Khi focus, click hoặc hover field, extension hiện gợi ý phù hợp với field đó.
+
+Extension chỉ cần scan DOM khi tab được kích hoạt, khi trang chuyển bước, khi form thay đổi hoặc khi bạn focus vào field mới. Những thao tác này đều có thể chạy bằng JavaScript mà không invoke LLM.
+
+Hover cũng không nên kích hoạt inference. Chỉ hiển thị gợi ý đã có; nếu field cần câu trả lời phức tạp, lúc đó mới gọi Aya để generate.
+
+## **1.2. Aya tự sửa CV và upload đúng phiên bản theo từng job**
+
+**Hoàn toàn làm được.** Thậm chí bạn không cần tự bấm tải CV đã chỉnh sửa về máy.
+
+Tuy nhiên, mình không muốn LLM trực tiếp chỉnh sửa một file PDF CV mỗi lần apply. Cách đó khó kiểm soát layout, dễ sai nội dung và khó tái sử dụng.
+
+Mình sẽ xây dựng một hệ thống gồm ba thành phần: Master CV, Career Knowledge Base và Resume Renderer.
+
+**Master CV**
+
+Template · Layout · Style
+
+**Career Knowledge Base**
+
+Verified personal facts
+
+**Job Description Analyzer**
+
+Required skills · Qualifications · Responsibilities
+
+**CV Tailoring Agent**
+
+Select · Rewrite · Reorder · Prioritize
+
+**Fact & Layout Validator**
+
+Verify claims · Check pages · Prevent overflow
+
+**Resume Renderer**
+
+LaTeX / Typst / DOCX → PDF
+
+**Company-specific Resume**
+
+Store artifact → Upload to correct application
+
+### **Ví dụ thực tế với profile của bạn**
+
+Aya có thể lấy dữ liệu từ các project, publication, kinh nghiệm nghiên cứu và software engineering mà bạn đã xác nhận.
+
+Cùng một Master CV nhưng sẽ tạo ra các phiên bản khác nhau:
+
+| CV section      | AI Research Engineer               | AI Agent Engineer                      |
+| --------------- | ---------------------------------- | -------------------------------------- |
+| Summary         | Research & Machine Learning        | Autonomous AI systems                  |
+| Project nổi bật | ASPIRE, Speech Emotion Recognition | Aya, Agent-Harness                     |
+| Skills ưu tiên  | PyTorch, Deep Learning, NLP        | RAG, orchestration, tool calling       |
+| Publications    | Đặt ở vị trí nổi bật               | Giữ các bài liên quan                  |
+| Experience      | Research experiments               | Backend, agents, software architecture |
+
+LLM không cần tạo lại toàn bộ CV. Nó chỉ tạo một bản patch có cấu trúc.
+
+```
+{
+  "job_id": "company_a_123",
+  "template": "master_cv",
+  "prioritize_projects": ["aya", "agent_harness"],
+  "reorder_sections": [
+    "summary",
+    "experience",
+    "projects",
+    "education",
+    "publications"
+  ],
+  "rewrite_bullets": [
+    {
+      "source_id": "aya_exp_01",
+      "text": "Developed a persistent agent runtime with tool execution, checkpointing and recovery."
+    }
+  ]
+}
+```
+
+Renderer sẽ dùng patch này để tạo một file mới, giữ nguyên font, bố cục, style và dữ liệu gốc.
+
+Ví dụ hệ thống lưu:
+
+```
+career/
+├── profile.json
+├── verified_facts.json
+├── templates/
+│   └── master_cv.typ
+└── applications/
+    ├── company-a/
+    │   ├── job.json
+    │   ├── cv_patch.json
+    │   ├── resume.pdf
+    │   └── cover_letter.pdf
+    └── company-b/
+        ├── job.json
+        └── resume.pdf
+```
+
+Khi browser harness phát hiện trường upload resume, nó gọi action:
+
+```
+browser.upload(    field_id="resume_upload",    artifact_id="company-a/resume.pdf")
+```
+
+Playwright hoặc browser driver phù hợp thực hiện file upload. Chrome Extension thông thường không được tùy ý truy cập đường dẫn file local, nên cần native host hoặc cơ chế upload artifact được cấp quyền.
+
+Chrome Native Messaging chính là một cách chính thức để extension giao tiếp với ứng dụng local.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developer.chrome.com\&sz=32)
+
+developer.chrome.com+1
+
+
+
+Toàn bộ quá trình có thể diễn ra tự động. Bạn không cần tải file CV xuống, đổi tên rồi chọn file thủ công nữa.
+
+Master CV vẫn luôn được giữ nguyên.
+
+# **2. Cho Claude Code và Codex tương tác với những AI khác**
+
+Đây thực sự là một use case rất hay của General-purpose Browser Harness. Nhưng mình sẽ mở rộng khái niệm này thêm một chút thành **External AI Tool Bridge**.
+
+Có một sự khác biệt giữa khả năng reasoning của model và capability của sản phẩm chứa model đó.
+
+| Sản phẩm    | Thế mạnh                                           |
+| ----------- | -------------------------------------------------- |
+| Claude Code | Coding, repository reasoning, terminal             |
+| Codex       | Software engineering, testing, code execution      |
+| Claude Web  | Visuals, Artifacts, interactive diagrams           |
+| ChatGPT Web | Image generation, multimodal reasoning             |
+| Gemini Web  | Image generation, multimodal processing            |
+| Aya         | Điều phối các capability, memory, persistent tasks |
+
+Bạn không nhất thiết phải buộc một coding agent tự làm mọi thứ. Nó có thể delegate phần việc cần capability khác.
+
+## **2.1. Kiến trúc Figure Generation Agent**
+
+**Claude Code**
+
+**Codex**
+
+**Agent-Harness MCP**
+
+generate_figure · get_task_status · get_artifact
+
+**Figure Generation Skill**
+
+Prepare prompt · Select provider · Dispatch task
+
+**OpenAI**
+
+Image generation
+
+**Claude**
+
+SVG / HTML visuals
+
+**Gemini**
+
+Image generation
+
+**Artifact Store**
+
+PNG · SVG · PDF · Source code · Metadata
+
+**Visual Reviewer**
+
+Check scientific correctness, layout and labels
+
+**Return artifact to calling agent**
+
+Insert into paper / LaTeX project
+
+Ví dụ Claude Code đang viết paper về Semantic Communication, nó nhận thấy cần architecture figure.
+
+Nó sẽ gọi một MCP tool:
+
+```
+generate_figure(    description="Multi-UAV semantic communication architecture",    reference_files=[        "paper/method.tex",        "architecture.json"    ],    style="IEEE academic",    output_format="svg",    output_path="paper/figures/architecture.svg")
+```
+
+Agent-Harness tạo một background task, trả về `task_id`. Coding agent có thể tiếp tục viết paper trong khi figure được xử lý.
+
+Khi figure hoàn thành, hệ thống phát event:
+
+```
+{
+  "event": "artifact.ready",
+  "task_id": "figure_001",
+  "artifact": {
+    "path": "paper/figures/architecture.svg",
+    "type": "image/svg+xml"
+  }
+}
+```
+
+Coding agent lấy artifact về, kiểm tra và insert vào LaTeX.
+
+Đây cũng là cách tận dụng Always-on architecture của Agent-Harness mà không cần LLM liên tục polling xem ảnh đã tạo xong chưa.
+
+## **2.2. Có thể dùng trực tiếp ChatGPT Web, Claude Web, Gemini Web không?**
+
+Về mặt kỹ thuật, browser automation có khả năng tương tác với các web app như nhập text, đính kèm file và tải artifact.
+
+Tuy nhiên, có một vấn đề quan trọng: khả năng kỹ thuật không đồng nghĩa với quyền tự động hóa dịch vụ.
+
+Mình đã kiểm tra điều khoản của các nhà cung cấp:
+
+- **ChatGPT:** Điều khoản dành cho người dùng cá nhân cấm tự động trích xuất dữ liệu hoặc output bằng chương trình.&#x20;
+
+  [image](https://www.google.com/s2/favicons?domain=https://openai.com\&sz=32)
+
+  OpenAI
+
+- **Claude:** Điều khoản hạn chế truy cập bằng bot, script hoặc phương thức tự động ngoài API và các trường hợp được cho phép rõ ràng.&#x20;
+
+  [image](https://www.google.com/s2/favicons?domain=https://ai.info\&sz=32)
+
+  AI.info+1
+
+- **Gemini:** Cần tuân thủ điều khoản Google và những giới hạn truy cập tự động của từng dịch vụ.&#x20;
+
+  [image](https://www.google.com/s2/favicons?domain=https://policies.google.com\&sz=32)
+
+  Google
+
+
+
+Do đó, mình không khuyến nghị biến các tài khoản subscription trên web thành một unofficial API thông qua browser automation chạy ngầm.
+
+Thay vào đó, External AI Tool Bridge nên có hai chế độ:
+
+| Mode                       | Hoạt động                                                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **API delegation**         | Agent gửi yêu cầu và nhận output tự động qua API được hỗ trợ                                                                                    |
+| **Human-assisted handoff** | Agent chuẩn bị prompt, mở AI web app; bạn gửi yêu cầu và export kết quả bằng chức năng chính thức; Aya tự import file từ thư mục được cấp quyền |
+
+Chế độ thứ hai vẫn tiết kiệm đáng kể thao tác. Bạn không cần tự tìm context trong repository, viết lại prompt, đổi tên ảnh, copy ảnh sang thư mục dự án và báo lại cho coding agent.
+
+Ngoài ra, OpenAI và Google đã cung cấp image generation qua API; Claude có thể tạo SVG/HTML visuals và export artifacts.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developers.openai.com\&sz=32)
+
+OpenAI API+2
+
+
+
+## **2.3. Riêng với figure dành cho paper, mình còn muốn làm tốt hơn thế**
+
+Mình nghĩ nên có một **Scientific Figure Skill** riêng.
+
+| Loại figure               | Engine ưu tiên                        |
+| ------------------------- | ------------------------------------- |
+| Model architecture        | SVG, TikZ, HTML render                |
+| System architecture       | SVG, Graphviz                         |
+| Experimental plots        | Matplotlib, PGFPlots                  |
+| Network topology          | SVG, Graphviz                         |
+| Conceptual illustration   | Image generation model                |
+| Graphical abstract        | Image generation + vector annotations |
+| Interactive visualization | HTML, JavaScript                      |
+
+Một agent tạo ảnh đẹp chưa chắc tạo ảnh đúng về mặt khoa học. Vì vậy, cần có thêm reviewer kiểm tra liệu các mũi tên, module, dimension, equations và labels có phản ánh đúng methodology không.
+
+Ví dụ:
+
+Read methodology from paper
+
+Create structured Figure Specification
+
+Design / Render Agent
+
+Image Generation Provider
+
+Scientific + Visual Review
+
+Fix incorrect labels or poor layout
+
+Export publication-ready figure
+
+Đặc biệt, ưu tiên vector SVG/PDF cho architecture diagram để figure không bị vỡ khi đưa vào paper IEEE.
+
+# **3. Xây dựng workflow kiểu n8n cho Aya**
+
+Cái này mình rất đồng ý. Thậm chí mình nghĩ nó nên trở thành một thành phần chính của Agent-Harness về lâu dài.
+
+Có một điểm khác biệt quan trọng:
+
+- **n8n truyền thống:** Người dùng thiết kế workflow, software thực thi.
+- **Autonomous agent:** LLM tự quyết định các bước tiếp theo.
+- **Aya Workflow Engine:** Người dùng hoặc LLM thiết kế workflow; deterministic engine thực thi; LLM chỉ can thiệp ở những node cần reasoning.
+
+Đây sẽ là một **hybrid agentic workflow engine**.
+
+## **3.1. Workflow tự động apply job**
+
+### **Job Application Workflow**
+
+Proposed workflow
+
+**Scheduled Trigger**
+
+Every morning / Manual trigger
+
+ATS APIs
+
+Job sources
+
+Saved posts
+
+**Normalize & Deduplicate**
+
+Deterministic · 0 LLM tokens
+
+**Eligibility & Profile Matching**
+
+Location · Seniority · Skills · Visa · Salary
+
+**AI Job Evaluation**
+
+Relevant jobs only
+
+**Low fit**
+
+Skip / Archive
+
+**High fit**
+
+Prepare application
+
+&#x20;**Tailor CV**
+
+&#x20;**Research company**
+
+**Detect Application Method**
+
+**ATS Form**
+
+Browser Harness
+
+Open application
+
+Autofill fields
+
+Upload tailored CV
+
+Validate answers
+
+Submission policy
+
+**Contact HR**
+
+Email / Messenger / Zalo
+
+Extract contact method
+
+Prepare tailored message
+
+Attach appropriate CV
+
+Notify user
+
+**Application Tracker**
+
+Receipts · Status · Follow-ups · Notifications
+
+Ví dụ, buổi sáng Aya tìm được 100 jobs. Không có lý do gì để 100 jobs đều được gửi vào LLM.
+
+Jobs discovered
+
+100
+
+After deduplication
+
+72
+
+Meet hard requirements
+
+35
+
+Selected after AI evaluation
+
+15
+
+Applications prepared
+
+10
+
+Require personal HR contact
+
+3
+
+Số liệu giả định minh họa cho một workflow lọc job nhiều tầng.
+
+Chỉ những job vượt qua deterministic filters mới cần sử dụng LLM để phân tích chuyên sâu và tailor CV.
+
+## **3.2. Mức độ tự động hóa do bạn quyết định**
+
+### **Career Agent — Autonomy Settings**
+
+Ví dụ cấu hình mà Aya có thể hỗ trợ
+
+**Level 1 — Assist**
+
+Gợi ý field, sửa CV khi được yêu cầu.
+
+**Level 2 — Prepare**
+
+Tự research, sửa CV, điền toàn bộ application.
+
+**Level 3 — Review & Submit**
+
+Tự chuẩn bị hồ sơ; người dùng xác nhận theo từng job hoặc batch.
+
+**Level 4 — Policy-based Autonomy**
+
+Cho phép nộp tự động trên portal hỗ trợ, trong phạm vi chính sách đã duyệt.
+
+Discover jobs
+
+Generate tailored CV
+
+Autofill entire application
+
+Automatic submission under approved policy
+
+Draft messages to HR
+
+Automatically message HR
+
+Mình nghĩ giai đoạn đầu nên dùng Level 3.
+
+Khi đã thu thập đủ dữ liệu về tỷ lệ autofill đúng, chất lượng CV, lỗi submit và độ ổn định của từng ATS thì mới bật Level 4 cho các portal cho phép tự động hóa.
+
+Các trường hợp liên quan tới khai báo pháp lý, visa, work authorization, salary, cam kết hợp đồng hoặc thông tin chưa xác minh vẫn phải pause khi cần.
+
+Đặc biệt, phải có cơ chế chống nộp trùng. Nếu website timeout ngay sau khi click Submit, Aya cần kiểm tra receipt hoặc application history trước khi retry, thay vì bấm Submit một lần nữa.
+
+# **4. Job trên Facebook, Messenger, Zalo và Email**
+
+Mình sẽ tạo một abstraction chung tên là `ApplicationChannel`.
+
+```
+class ApplicationChannel(Enum):    ATS_FORM = "ats_form"    EMAIL = "email"    MESSENGER = "messenger"    ZALO = "zalo"    LINKEDIN = "linkedin"    OTHER = "other"
+```
+
+Mọi job, dù đến từ đâu, đều có thể được biểu diễn chung:
+
+```
+{
+  "job_id": "job_001",
+  "source": "facebook_group",
+  "title": "AI Research Engineer",
+  "company": "Example Company",
+  "description": "...",
+  "application": {
+    "channel": "email",
+    "recipient": "from_verified_job_post",
+    "requires_cv": true,
+    "requires_cover_letter": false
+  }
+}
+```
+
+Với Facebook group, kể cả public hay private, mình sẽ ưu tiên chức năng **Save Job to Aya**.
+
+Bạn thấy một bài đăng tuyển dụng, chọn nội dung và lưu hoặc gửi sang Aya. Sau đó Aya xử lý phần còn lại:
+
+- Phân tích job description.
+- Extract thông tin tuyển dụng.
+- Kiểm tra job có phù hợp với bạn không.
+- Chuẩn bị CV theo job.
+- Soạn nội dung liên hệ.
+- Nhắc bạn nếu chưa gửi hoặc chưa có phản hồi.
+
+Meta hạn chế việc tự động thu thập dữ liệu khi chưa được cấp phép, kể cả nội dung có thể xem sau khi đăng nhập. Vì vậy không nên thiết kế background crawler quét hàng loạt các private Facebook groups.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://about.fb.com\&sz=32)
+
+about.fb.com+1
+
+
+
+## **Ví dụ notification mà Aya gửi cho bạn**
+
+**Aya**
+
+Career notification · Minh họa
+
+Tớ tìm được một job khá phù hợp với cậu. Họ cần kinh nghiệm LLM, RAG và autonomous agents, nhưng không có application portal mà yêu cầu liên hệ trực tiếp với HR.
+
+### **AI Agent Engineer**
+
+Example Company · Facebook group
+
+Profile match (minh họa)
+
+92%
+
+Tailored CV prepared
+
+Company information checked
+
+Contact message prepared
+
+Suggested message
+
+Chào anh/chị, em có đọc bài tuyển dụng AI Agent Engineer của công ty. Em có kinh nghiệm phát triển các hệ thống AI agent, RAG và multi-agent orchestration. Em muốn gửi CV để ứng tuyển và tìm hiểu thêm về vị trí này ạ.
+
+Attachment
+
+**Resume_AI_Agent_Engineer.pdf**
+
+Tailored from master CV
+
+Bạn chỉ cần xem và gửi. Đúng như ý bạn, việc chủ động liên hệ HR qua các kênh cá nhân nên giữ ở chế độ đề xuất thay vì tự gửi hàng loạt.
+
+# **5. Workflow Engine nên được xây như thế nào?**
+
+Đây là lúc mình thấy việc tách Agent-Harness ra khỏi Aya càng có ý nghĩa.
+
+Mình sẽ bổ sung vào Agent-Harness một **Declarative Workflow Engine** có các node types sau:
+
+| Node           | Chức năng                                 |
+| -------------- | ----------------------------------------- |
+| `Trigger`      | Schedule, webhook, manual, external event |
+| `Tool`         | Gọi deterministic function                |
+| `Agent`        | LLM reasoning và autonomous execution     |
+| `Browser`      | Tương tác với web                         |
+| `Condition`    | If/else                                   |
+| `ForEach`      | Xử lý nhiều items                         |
+| `Parallel`     | Chạy các task đồng thời                   |
+| `Join`         | Chờ và hợp nhất kết quả                   |
+| `Wait`         | Chờ event hoặc thời gian                  |
+| `Approval`     | Chờ người dùng                            |
+| `Artifact`     | Tạo, đọc, chuyển file                     |
+| `Subworkflow`  | Gọi workflow khác                         |
+| `Notification` | Gửi kết quả                               |
+| `Retry`        | Retry theo policy                         |
+
+n8n cũng có cơ chế Wait cho phép pause execution rồi resume với dữ liệu trước đó.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+&#x20;Agent-Harness nên có capability tương tự, nhưng tập trung hơn vào agent execution.
+
+
+
+Ví dụ một workflow có thể được mô tả bằng YAML:
+
+```
+name: daily_job_application
+
+trigger:
+  type: schedule
+  cron: "0 9 * * *"
+
+nodes:
+  - id: discover
+    type: tool
+    tool: career.discover_jobs
+
+  - id: filter
+    type: tool
+    tool: career.filter_jobs
+    depends_on: [discover]
+
+  - id: evaluate
+    type: agent
+    role: job_evaluator
+    depends_on: [filter]
+
+  - id: tailor_cv
+    type: agent
+    role: cv_tailor
+    depends_on: [evaluate]
+
+  - id: prepare_application
+    type: browser
+    skill: career.autofill
+    depends_on: [tailor_cv]
+
+  - id: review
+    type: approval
+    depends_on: [prepare_application]
+
+  - id: submit
+    type: browser
+    skill: career.submit
+    depends_on: [review]
+
+  - id: notify
+    type: notification
+    depends_on: [submit]
+```
+
+Sau này mới cần xây visual workflow editor bằng React Flow hoặc thư viện tương đương.
+
+Điều thú vị là Aya cũng có thể tự tạo YAML workflow này từ yêu cầu của bạn bằng natural language. Sau đó deterministic engine kiểm tra tính hợp lệ, permissions, dependency và budget trước khi chạy.
+
+Bạn không nhất thiết phải tự kéo thả từng node như n8n.
+
+# **6. Tối ưu token cho toàn bộ hệ thống**
+
+Mình sẽ đặt ra một nguyên tắc thiết kế:
+
+**LLM decides what to do. Software knows how to do it. Events decide when to do it.**
+
+| Operation                        | Cần gọi LLM? |
+| -------------------------------- | ------------ |
+| Scan form fields                 | Không        |
+| Fill tên, email, số điện thoại   | Không        |
+| Click nút đã biết                | Không        |
+| Upload CV đã tạo                 | Không        |
+| Theo dõi DOM changes             | Không        |
+| Chờ download hoàn thành          | Không        |
+| Schedule task                    | Không        |
+| Check task status                | Không        |
+| Deduplicate jobs                 | Không        |
+| Apply hard filters               | Không        |
+| Hiểu câu hỏi screening mới       | Có, khi cần  |
+| Phân tích JD                     | Có, khi cần  |
+| Tailor CV                        | Có           |
+| Tạo figure specification         | Có           |
+| Recovery từ tình huống chưa biết | Có           |
+
+Browser state changes, file creation, download completion, task completion và approval đều nên phát event.
+
+Ví dụ event:
+
+```
+job.discovered
+job.matched
+resume.generated
+browser.form.detected
+browser.form.completed
+browser.validation.failed
+application.submitted
+artifact.downloaded
+approval.received
+```
+
+Agent không cần liên tục gọi `get_status()`.
+
+Event dispatcher đánh thức agent hoặc workflow tương ứng khi có sự kiện thực sự cần xử lý.
+
+# **7. Kiến trúc tổng thể mà mình muốn Aya hướng tới**
+
+Sau tất cả các use case bạn vừa đề cập, mình sẽ điều chỉnh kiến trúc ecosystem thành thế này.
+
+# **AYA**
+
+Personal Autonomous AI Assistant
+
+Desktop · Voice · Live2D · Telegram · Browser
+
+**Domain Skills**
+
+Career
+
+Research
+
+Paper Figures
+
+University
+
+Shopping
+
+Coding
+
+## **Agent-Harness**
+
+General-purpose orchestration runtime
+
+**Agentic Workflow Engine**
+
+Static DAG + Dynamic planning + Subagents
+
+Agent Runtime
+
+Task Scheduler
+
+Event Bus
+
+Model Gateway
+
+Persistent State
+
+Approval Engine
+
+Artifact Store
+
+Token Accounting
+
+## **Capability Harnesses**
+
+Browser Harness
+
+DOM · Actions · Sessions
+
+Coding Harness
+
+Git · CI · Worktree
+
+Document Harness
+
+PDF · DOCX · Typst
+
+External AI Bridge
+
+Delegation · Artifacts
+
+Communication
+
+Email · Notifications
+
+Computer Use
+
+Native apps · OS
+
+**External Environment**
+
+Websites · APIs · Files · Models · Operating System
+
+Điểm hay là Claude Code và Codex cũng có thể sử dụng các capability harness này qua MCP, không bắt buộc phải thông qua giao diện Aya.
+
+Aya là personal assistant. Agent-Harness là runtime. Browser-Harness là capability. Các skills là nơi kết hợp chúng để giải quyết những bài toán cụ thể.
+
+# **8. Thứ tự phát triển mình khuyến nghị**
+
+Không nên xây workflow editor kiểu n8n ngay. Làm vậy rất dễ tốn nhiều tháng xây infrastructure mà chưa giải quyết được bài toán apply job của bạn.
+
+| Phase | Công việc                                    | Giá trị nhận được                       |
+| ----- | -------------------------------------------- | --------------------------------------- |
+| P1    | Browser companion + semantic perception      | Aya đọc được trang web hiện tại         |
+| P2    | Field mapping + autofill                     | Không phải điền thông tin lặp lại       |
+| P3    | Master CV + tailoring + artifact upload      | CV tự chỉnh theo từng job               |
+| P4    | Job discovery + ranking + tracker            | Tự research và quản lý jobs             |
+| P5    | Multi-step browser skills + MCP              | Coding agents có thể dùng browser tools |
+| P6    | External AI Bridge + Scientific Figure Skill | Delegate figure generation              |
+| P7    | Declarative workflow engine                  | Tự động hóa end-to-end                  |
+| P8    | Event-driven autonomous workflows            | Scheduled job application               |
+| P9    | Visual workflow editor                       | Trải nghiệm tương tự n8n                |
+
+Mình sẽ lấy ba use case để đánh giá xem Browser-Harness có thực sự general-purpose hay không:
+
+1. **Job application:** Form, dynamic fields, upload files, validation.
+2. **Scientific figure workflow:** External AI delegation, asynchronous results, artifact handling.
+3. **University assistant:** Đọc eClass, authentication, navigation, deadlines và notifications.
+
+Nếu cùng một browser runtime xử lý được ba bài toán rất khác nhau này mà không phải viết lại core, lúc đó mới nên tách Browser-Harness thành repository độc lập.
+
+Các sơ đồ, interface và workflow trên đều là kiến trúc đề xuất, chưa phải tính năng hiện có hay đã được kiểm thử trong Aya.
+
+**Về lâu dài, mình nghĩ Aya nên trở thành sự kết hợp giữa personal assistant, browser agent, multi-agent system và n8n, nhưng có memory dài hạn và hiểu rõ dữ liệu cá nhân của bạn.** Điểm khác biệt lớn nhất nên là khả năng hoàn thành công việc với ít LLM calls nhất có thể, thay vì cố gắng dùng LLM để điều khiển mọi thao tác nhỏ.
+
+Nhưng claude trên web thật sự tạo figure khá tốt. Mà tôi không muốn cứ tương tác qua lại thủ công giữa 2 con ai vậy. Vẫn thật sự cần con agent của tôi tương tác với con claude web đó đó!
+Hay đôi lúc muốn kiểm chứng, tôi muốn agent của tôi hỏi thẳng chat gpt web để check performance thì sao? Đúng không? Mà 2 cái này cũng là use case chính của chúng ta ngoài mấy cái liên quan tới job kia cơ mà? Về sau còn cả tìm trên facebook và tương tác phức tạp hơn nữa chứ!
+
+ờ, mới đầu nên làm plan cho mấy cái về việc tìm job, fill job, sửa cv các thứ đi đã, nhưng vẫn phải xét tới yếu tố scale lên về sau nhỉ (riêng cái facebook thì để sau, phát triển dần dần thôi, cái đó tôi thấy còn khó hơn là cái việc tương tác với chat gpt web và claude web ý).
+Bạn liệt kê lại tất cả những yêu cầu của tôi về cái này trước đi đã (cía job ý nhé) để tôi check xem đúng không, sau đó là lên lại plan chi tiết (tất nhiên agent của tôi cũng sẽ đánh giá và sửa trước khi bắt đầu làm).
+À, nói lại cả mấy cái cải tiến về cái harness cho aya và cái repo harness lúc nãy nữa nhé (thật ra là 1 nhưng ý là tách riêng thì cũng nên có 1 số cái riêng để tự chạy độc lập chứ không phải thêm feature riêng cho cái harness riêng, chúng luôn đi đôi).
+Đó, khá nhiều việc để cải tiến đó
+
+
+Được. Mình sẽ coi đây là một đợt **nâng cấp lớn cho toàn bộ hệ sinh thái Aya**, thay vì xây thêm một công cụ tìm việc độc lập rồi sau này mới tìm cách tích hợp.
+
+Có ba hướng công việc cần phát triển phối hợp với nhau:
+
+1. **Career Intelligence & Application Automation:** Tìm job, đánh giá job, chỉnh sửa CV, điền form và tự động ứng tuyển.
+2. **General-purpose Browser Harness:** Xây dựng khả năng tương tác với website có thể tái sử dụng cho các use case khác ngoài tuyển dụng.
+3. **Aya & Agent-Harness Upgrade:** Cải tiến agent loop, multi-agent orchestration, asynchronous execution, event-driven architecture và workflow automation.
+
+Trong giai đoạn đầu, chúng ta sẽ lấy **Career Agent làm use case chính để phát triển và kiểm chứng toàn bộ infrastructure mới**. Không cần triển khai Facebook, AI Web App integration hay giao diện workflow kiểu n8n ngay, nhưng kiến trúc không được giới hạn khả năng phát triển những thứ đó về sau.
+
+Mình sẽ chia nội dung thành hai phần: **Requirements Specification** để bạn kiểm tra xem mình đã hiểu đúng chưa, và **Implementation Plan** để coding agent của bạn review, phản biện và chỉnh sửa trước khi triển khai.
+
+# **PHẦN I — Tổng hợp toàn bộ yêu cầu**
+
+## **1. Job Discovery & Job Intelligence**
+
+**Mục tiêu:** Aya chủ động tìm, thu thập, phân tích và quản lý các cơ hội việc làm, giảm tối đa việc bạn phải truy cập từng website.
+
+| ID     | Yêu cầu                                                                                                        |
+| ------ | -------------------------------------------------------------------------------------------------------------- |
+| JOB-01 | Tìm kiếm job từ nhiều nguồn tuyển dụng khác nhau.                                                              |
+| JOB-02 | Hỗ trợ LinkedIn, Indeed, Jobright, Foorilla và các nguồn trung gian khi có phương thức truy cập phù hợp.       |
+| JOB-03 | Tìm được đường dẫn tuyển dụng chính thức của công ty, không chỉ đường dẫn aggregator.                          |
+| JOB-04 | Tích hợp trực tiếp với ATS như Greenhouse, Lever, Ashby, Workday khi khả dụng.                                 |
+| JOB-05 | Trích xuất JD, title, company, location, salary, requirements, responsibilities và application method.         |
+| JOB-06 | Chuẩn hóa job từ nhiều nguồn về một schema chung.                                                              |
+| JOB-07 | Deduplicate những job được đăng trên nhiều nền tảng.                                                           |
+| JOB-08 | Kiểm tra job còn mở, đã đóng hay chưa xác định được trạng thái.                                                |
+| JOB-09 | Lọc theo các tiêu chí do người dùng cấu hình: quốc gia, remote, ngành nghề, seniority, salary, visa, skills... |
+| JOB-10 | Đánh giá mức độ phù hợp giữa job và profile cá nhân, có giải thích lý do.                                      |
+| JOB-11 | Phân biệt hard requirements với preferred qualifications, tránh loại bỏ job một cách máy móc.                  |
+| JOB-12 | Research thêm về công ty và vị trí nếu job đủ tiềm năng.                                                       |
+| JOB-13 | Lưu job vào database để quản lý, so sánh, theo dõi và ứng tuyển sau.                                           |
+| JOB-14 | Cho phép người dùng tự mở một job bất kỳ rồi gửi job đó vào Aya thông qua extension.                           |
+| JOB-15 | Hỗ trợ tìm job theo yêu cầu trực tiếp hoặc chạy theo lịch định kỳ trong tương lai.                             |
+
+### **Yêu cầu đặc biệt về crawling**
+
+Bạn từng gặp vấn đề với Agent-Job-Crawler, nhất là raw HTML quá lớn, website có session riêng và Cloudflare.
+
+Vì vậy, hệ thống mới cần ưu tiên theo thứ tự:
+
+1. Official APIs hoặc public ATS endpoints.
+2. Search providers và các nguồn dữ liệu được hỗ trợ.
+3. Structured metadata trên website, chẳng hạn JSON-LD JobPosting.
+4. Semantic extraction từ rendered DOM trong browser.
+5. Vision hoặc screenshot khi những phương pháp trên không đủ.
+
+Không sử dụng raw HTML dump làm input mặc định cho LLM. Khi gặp CAPTCHA, login wall hoặc access restriction, hệ thống cần nhận diện và xử lý trạng thái đó, không liên tục retry hoặc tiêu tốn model calls.
+
+Các website không cho phép thu thập tự động sẽ cần phương thức truy cập được phép hoặc hỗ trợ capture do người dùng chủ động thực hiện.
+
+## **2. Chrome Extension & Job Autofill**
+
+Đây là một trong những tính năng bạn muốn sử dụng sớm nhất.
+
+| ID     | Yêu cầu                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------- |
+| EXT-01 | Extension hoạt động trong Chrome mà bạn sử dụng hằng ngày.                               |
+| EXT-02 | Có thể nhận diện trang tuyển dụng hoặc application form khi bạn mở trang được cấp quyền. |
+| EXT-03 | Scan các field, labels, options, required attributes và validation constraints.          |
+| EXT-04 | Khi hover, click hoặc focus vào field, hiển thị tùy chọn autofill phù hợp.               |
+| EXT-05 | Có nút điền từng field.                                                                  |
+| EXT-06 | Có nút autofill toàn bộ form.                                                            |
+| EXT-07 | Có side panel quản lý job, CV, screening questions và application.                       |
+| EXT-08 | Tự xác định field nào tương ứng với dữ liệu cá nhân nào.                                 |
+| EXT-09 | Hỗ trợ text, textarea, email, phone, radio, checkbox, dropdown, date và file upload.     |
+| EXT-10 | Hỗ trợ dynamic dropdown, autocomplete và custom UI controls.                             |
+| EXT-11 | Hỗ trợ multi-step forms, đặc biệt các hệ thống phức tạp như Workday.                     |
+| EXT-12 | Detect những field mới xuất hiện khi người dùng thay đổi lựa chọn hoặc chuyển bước.      |
+| EXT-13 | Kiểm tra field đã được điền thành công, phát hiện validation errors.                     |
+| EXT-14 | Không tự ghi đè dữ liệu người dùng đã nhập nếu chưa được phép.                           |
+| EXT-15 | Highlight các field chưa xử lý được hoặc cần xác nhận.                                   |
+| EXT-16 | Có khả năng học và tái sử dụng mapping của những form đã gặp.                            |
+| EXT-17 | Không gọi LLM mỗi lần người dùng hover, click hoặc nhập dữ liệu.                         |
+| EXT-18 | Tích hợp với Aya nhưng các browser primitives có thể được sử dụng độc lập.               |
+
+### **Trải nghiệm sử dụng mong muốn**
+
+**Aya Browser Companion**
+
+UI concept
+
+## **AI Engineer — Application**
+
+Email address \*
+
+Enter email address
+
+Autofill from verified profile
+
+Không cần gọi LLM
+
+Why are you interested in this position?
+
+Enter your answer...
+
+Generate tailored answer with Aya
+
+**Tailored resume ready**
+
+Generated for this specific job
+
+**Autofill application & upload CV**
+
+Bạn vẫn có thể sử dụng Chrome bình thường. Aya không cần chiếm toàn bộ browser, và không cần biến mọi thao tác của bạn thành một agent reasoning loop.
+
+## **3. Career Knowledge Base & Personal Profile**
+
+Aya cần có một nguồn dữ liệu nghề nghiệp chuẩn để sử dụng cho tất cả job applications.
+
+| ID      | Yêu cầu                                                                                                   |
+| ------- | --------------------------------------------------------------------------------------------------------- |
+| PROF-01 | Quản lý thông tin cá nhân và contact information.                                                         |
+| PROF-02 | Quản lý education, employment, internships và research experience.                                        |
+| PROF-03 | Quản lý publications, projects, achievements và technical skills.                                         |
+| PROF-04 | Quản lý work preferences, target roles, locations và salary expectations.                                 |
+| PROF-05 | Lưu thông tin work authorization và visa theo từng quốc gia nếu người dùng cung cấp.                      |
+| PROF-06 | Import dữ liệu từ Master CV và tài liệu được người dùng chọn.                                             |
+| PROF-07 | Có thể tận dụng Aya memory, GitHub, publication records và project documents để đề xuất cập nhật profile. |
+| PROF-08 | Mỗi career fact quan trọng cần có provenance hoặc trạng thái xác nhận.                                    |
+| PROF-09 | Không tự biến dữ liệu suy đoán thành verified personal facts.                                             |
+| PROF-10 | Dữ liệu cá nhân được giữ local theo triết lý của Aya.                                                     |
+| PROF-11 | Chỉ gửi dữ liệu cần thiết cho model hoặc website trong từng tác vụ.                                       |
+| PROF-12 | Có thể cập nhật một lần rồi tái sử dụng cho các application sau.                                          |
+
+Ví dụ Aya biết thông tin về kinh nghiệm nghiên cứu, các publication, Agent-Harness, Aya, hoặc software engineering của bạn. Nhưng trước khi sử dụng những thông tin này làm nội dung CV chính thức, chúng cần được kiểm tra và đưa vào Career Knowledge Base.
+
+## **4. Automatic CV Tailoring**
+
+Đây là tính năng bắt buộc, không phải extension bổ sung sau cùng.
+
+| ID    | Yêu cầu                                                                 |
+| ----- | ----------------------------------------------------------------------- |
+| CV-01 | Có một Master CV làm bản gốc.                                           |
+| CV-02 | LLM tự đọc và phân tích JD.                                             |
+| CV-03 | Truy xuất những kinh nghiệm, project và skills phù hợp nhất từ profile. |
+| CV-04 | Tự chỉnh summary, lựa chọn và sắp xếp nội dung CV theo từng job.        |
+| CV-05 | Viết lại bullet points theo hướng phù hợp với requirements của job.     |
+| CV-06 | Giữ nguyên tính chính xác của kinh nghiệm, số liệu và thành tích.       |
+| CV-07 | Không bịa thêm skills, qualifications hoặc employment history.          |
+| CV-08 | Ưu tiên giữ nguyên style và layout của Master CV.                       |
+| CV-09 | Tạo file CV riêng cho từng job mà không ghi đè bản gốc.                 |
+| CV-10 | Hỗ trợ export PDF và có thể hỗ trợ DOCX hoặc source template.           |
+| CV-11 | Kiểm tra overflow, font, số trang và khả năng trích xuất text.          |
+| CV-12 | Cho phép xem sự khác biệt giữa Master CV và tailored CV.                |
+| CV-13 | Generate cover letter khi job yêu cầu hoặc người dùng muốn.             |
+| CV-14 | Generate câu trả lời cho screening questions dựa trên career facts.     |
+| CV-15 | Tự upload đúng tailored CV vào đúng application form.                   |
+| CV-16 | Lưu lại chính xác phiên bản CV đã gửi cho từng công ty.                 |
+
+&#x20;**Master CV**
+
+&#x20;**Career Profile**
+
+**Job Description + LLM Tailoring**
+
+Select · Rewrite · Reorder · Verify
+
+Research Engineer
+
+Tailored PDF
+
+Agent Engineer
+
+Tailored PDF
+
+Software Engineer
+
+Tailored PDF
+
+**Automatic upload to the corresponding application**
+
+Điểm mình bổ sung vào yêu cầu này là **CV versioning và fact provenance**. Chúng rất quan trọng khi sau này bạn muốn tự động ứng tuyển nhiều job mà không kiểm tra thủ công từng chữ.
+
+Nếu Master CV hiện chỉ tồn tại dưới dạng PDF, hệ thống có thể cần tái tạo thành một editable template trước. Không nên hứa rằng mọi PDF tùy ý đều có thể được sửa mà giữ nguyên 100% layout.
+
+## **5. Application Automation & Tracking**
+
+| ID     | Yêu cầu                                                                                |
+| ------ | -------------------------------------------------------------------------------------- |
+| APP-01 | Aya có thể tự mở application portal từ job đã tìm được.                                |
+| APP-02 | Tự chuẩn bị CV, cover letter và screening answers.                                     |
+| APP-03 | Tự điền các field có thông tin đã xác nhận.                                            |
+| APP-04 | Tự upload các tài liệu cần thiết.                                                      |
+| APP-05 | Tự chuyển qua các bước trung gian của application.                                     |
+| APP-06 | Kiểm tra form trước khi submit.                                                        |
+| APP-07 | Giai đoạn đầu, người dùng có quyền review và xác nhận trước khi nộp.                   |
+| APP-08 | Về lâu dài, hỗ trợ tự submit trên các portal phù hợp theo policy được cấp quyền trước. |
+| APP-09 | Không submit nếu còn field quan trọng chưa xác minh.                                   |
+| APP-10 | Detect login requirement, CAPTCHA, timeout và các tình huống cần người dùng.           |
+| APP-11 | Có khả năng pause và resume application.                                               |
+| APP-12 | Không nộp trùng cùng một job.                                                          |
+| APP-13 | Lưu receipt hoặc confirmation khi ứng tuyển thành công.                                |
+| APP-14 | Theo dõi trạng thái application và những việc cần follow-up.                           |
+| APP-15 | Có notification khi hoàn thành, thất bại hoặc cần người dùng hỗ trợ.                   |
+
+### **Các mức độ tự động hóa**
+
+L1
+
+**Manual Assist**Bạn mở job và chọn từng field cần autofill.
+
+L2
+
+**Application Preparation**Aya tự sửa CV, chuẩn bị và điền toàn bộ form.
+
+L3
+
+**Review & Submit**Aya chuẩn bị hồ sơ; bạn xác nhận trước khi nộp.
+
+Initial target
+
+L4
+
+**Policy-based Auto Apply**Aya tự tìm, lọc, tailor CV và nộp trong phạm vi policy được duyệt.
+
+L4 là mục tiêu dài hạn của bạn. Không nên loại bỏ nó khỏi thiết kế chỉ vì MVP sẽ bắt đầu ở L1–L3.
+
+## **6. Các job yêu cầu liên hệ trực tiếp với HR**
+
+Bạn muốn hệ thống phân biệt application portal với những job yêu cầu liên hệ cá nhân.
+
+| ID    | Yêu cầu                                                                            |
+| ----- | ---------------------------------------------------------------------------------- |
+| HR-01 | Nhận diện job yêu cầu liên hệ qua email, Messenger, Zalo, LinkedIn hoặc kênh khác. |
+| HR-02 | Trích xuất thông tin liên hệ được cung cấp trong job post.                         |
+| HR-03 | Phân tích job và tạo tailored CV như bình thường.                                  |
+| HR-04 | Soạn trước tin nhắn hoặc email phù hợp.                                            |
+| HR-05 | Đề xuất cách liên hệ và thông báo cho người dùng.                                  |
+| HR-06 | Không chủ động gửi hàng loạt tin nhắn hoặc email cho HR.                           |
+| HR-07 | Lưu những job này vào một danh sách riêng cần personal outreach.                   |
+
+Riêng việc tự tìm job trên Facebook public/private groups, tự navigate feed, đọc comments và tương tác với Messenger sẽ để sang giai đoạn sau.
+
+Tuy nhiên, data model hiện tại vẫn cần hỗ trợ những application channels đó, để sau này thêm nguồn Facebook mà không phải thiết kế lại toàn bộ Career Agent.
+
+## **7. Workflow Automation dài hạn — tương tự n8n**
+
+Đây là mục tiêu mở rộng sau khi các capability cơ bản đã hoạt động ổn định.
+
+| ID    | Yêu cầu                                                                                   |
+| ----- | ----------------------------------------------------------------------------------------- |
+| WF-01 | Hỗ trợ workflows nhiều bước.                                                              |
+| WF-02 | Trigger bằng schedule, manual request hoặc external event.                                |
+| WF-03 | Kết hợp deterministic tools, LLM agents và browser actions.                               |
+| WF-04 | Có condition, branching, loop và parallel execution.                                      |
+| WF-05 | Cho phép task chờ approval, browser event hoặc external result mà không gọi LLM liên tục. |
+| WF-06 | Có checkpoint và khả năng resume sau restart.                                             |
+| WF-07 | Cho phép người dùng định nghĩa workflow bằng natural language.                            |
+| WF-08 | Có thể lưu workflow dưới dạng YAML/JSON hoặc representation tương đương.                  |
+| WF-09 | Về lâu dài, có visual workflow editor giống n8n.                                          |
+| WF-10 | Một workflow có thể gọi các workflow khác hoặc delegate cho subagents.                    |
+
+Workflow apply job hoàn chỉnh mà bạn mong muốn:
+
+Scheduled Job Discovery
+
+Normalize · Deduplicate · Filter
+
+Job Matching & Evaluation
+
+Prepare Tailored CV & Answers
+
+Determine Application Channel
+
+**ATS Portal**
+
+Open → Autofill → Upload → Validate → Submit under policy
+
+**Contact HR**
+
+Prepare CV → Draft message → Notify user
+
+**Application Tracker & Follow-up**
+
+## **8. Non-functional requirements**
+
+Đây là các yêu cầu xuyên suốt mà mình rút ra từ những điều bạn nhấn mạnh trong cả cuộc thảo luận.
+
+| ID     | Yêu cầu                                                                      |
+| ------ | ---------------------------------------------------------------------------- |
+| NFR-01 | Token-efficient: không gọi LLM cho những tác vụ deterministic.               |
+| NFR-02 | Không gửi raw HTML hoặc full screenshot vào model theo mặc định.             |
+| NFR-03 | Batch actions và batch reasoning thay vì từng thao tác nhỏ.                  |
+| NFR-04 | Có semantic snapshots và incremental state changes.                          |
+| NFR-05 | Tận dụng cache, reusable mapping và procedural memory.                       |
+| NFR-06 | Có usage accounting, budgets và model routing.                               |
+| NFR-07 | Tương thích async execution, streaming và event-driven architecture của Aya. |
+| NFR-08 | Local-first đối với profile, CV, application history và browser permissions. |
+| NFR-09 | Có audit trail cho mọi side effect quan trọng.                               |
+| NFR-10 | Có human-in-the-loop và policy-based autonomy.                               |
+| NFR-11 | Không phụ thuộc vào một ATS, website hoặc model provider duy nhất.           |
+| NFR-12 | Có khả năng mở rộng sang general browser interaction.                        |
+| NFR-13 | Có thể được sử dụng từ Aya, MCP clients, Claude Code và Codex.               |
+| NFR-14 | Có unit tests, integration tests, regression tests và acceptance evaluation. |
+| NFR-15 | Không làm mất hoặc giảm chất lượng những capability hiện có của Aya.         |
+
+# **PHẦN II — Kiến trúc tổng thể và cải tiến Harness**
+
+## **9. Thống nhất lại mối quan hệ giữa Aya và Agent-Harness**
+
+Điểm này mình hiểu lại theo ý bạn:
+
+**Aya và Agent-Harness không phải hai sản phẩm agent độc lập đang cạnh tranh về feature.** Chúng là hai phần của cùng một hệ sinh thái.
+
+Agent-Harness được tách ra vì infrastructure đã phát triển vượt khỏi phạm vi ban đầu của Aya. Nó cần có CLI, MCP, standalone configuration và khả năng chạy độc lập, nhưng core agent capabilities vẫn phải được phát triển đồng bộ với nhu cầu của Aya.
+
+Không nên phát triển một agent runtime tốt trong Aya, một runtime khác trong Agent-Harness, rồi duy trì hai codebase cùng giải quyết một bài toán.
+
+# **Aya — Application Layer**
+
+Trải nghiệm người dùng, dữ liệu cá nhân và domain intelligence
+
+Desktop / Live2D / Voice
+
+Personal Assistant
+
+Career Intelligence
+
+Deep Research
+
+Document RAG
+
+Personal Memory
+
+Shared SDK · Events · Runtime contracts
+
+## **Agent-Harness — Shared Infrastructure**
+
+**Agentic Orchestration Runtime**
+
+Supervisor · Task Graph · Subagents · Workflow Engine
+
+Async Agent Loop
+
+Model Providers
+
+Task Scheduler
+
+Persistent State
+
+Event Engine
+
+Permissions & Approvals
+
+Artifact Management
+
+Usage & Evaluation
+
+Standalone entry points
+
+&#x20;CLI
+
+&#x20;MCP
+
+&#x20;API
+
+&#x20;SDK
+
+## **Capability Layer**
+
+Browser Harness
+
+Perception · Actions · Sessions
+
+Coding Harness
+
+Git · Worktrees · CI
+
+Document Tools
+
+PDF · DOCX · CV rendering
+
+External AI Bridge
+
+Future delegation
+
+Communication
+
+Email · Notifications
+
+Computer Use
+
+Native application tools
+
+**External Environment**
+
+Websites · Files · APIs · Models · OS
+
+### **Phân định ownership giữa các repo**
+
+| Thành phần                                  | Nơi sở hữu chính                     |
+| ------------------------------------------- | ------------------------------------ |
+| General-purpose agent loop                  | Agent-Harness                        |
+| Dynamic multi-agent orchestration           | Agent-Harness                        |
+| Scheduler, task graph, events               | Agent-Harness                        |
+| Generic permission, approval, budget engine | Agent-Harness                        |
+| Model adapters và usage accounting          | Agent-Harness                        |
+| Standalone CLI, MCP, coding pipeline        | Agent-Harness                        |
+| Browser primitives và browser runtime       | Browser-Harness module/package       |
+| Chrome Extension                            | Browser-Harness companion            |
+| Career Knowledge Base                       | Aya Career domain                    |
+| Job discovery và matching logic             | Aya Career domain                    |
+| CV tailoring và application skills          | Aya Career domain                    |
+| Document RAG và evidence validation         | Aya                                  |
+| Deep Research domain logic                  | Aya                                  |
+| Personal long-term memory                   | Aya, sử dụng runtime contracts chung |
+| Live2D, voice, desktop UI                   | Aya                                  |
+
+Browser-Harness có thể bắt đầu dưới dạng package có boundary rõ ràng trong một repo hiện tại. Việc tạo repo riêng ngay hay extract sau nên được quyết định dựa trên dependency graph và kết quả review của coding agent.
+
+Điều bắt buộc là Browser-Harness **không phụ thuộc vào personal data model của Aya**, để Claude Code, Codex hoặc các application khác cũng có thể sử dụng được.
+
+## **10. Những cải tiến cần thực hiện đối với Agent-Harness**
+
+Ở lần review trước, Agent-Harness riêng có một coding pipeline tốt, nhưng orchestration còn khá cố định. Aya lại có những capability nâng cao hơn trong Deep Research và task execution.
+
+Mình muốn tận dụng những gì tốt nhất từ cả hai.
+
+### **10.1. Dynamic Multi-Agent Orchestration**
+
+Pipeline hiện tại của Agent-Harness chủ yếu là:
+
+Existing coding pipeline
+
+Plan
+
+Review
+
+Execute
+
+Test
+
+Review
+
+Bounded fix rounds
+
+Cần giữ workflow này vì nó phù hợp với những coding tasks đã có quy trình rõ ràng.
+
+Nhưng bổ sung thêm một execution mode động:
+
+Proposed dynamic orchestration
+
+**User Goal / Event**
+
+**Supervisor Agent**
+
+Decompose · Delegate · Evaluate · Replan
+
+**Task Graph & Deterministic Scheduler**
+
+Dependencies · Resources · Budget · Queue
+
+Agent A
+
+Research
+
+Agent B
+
+Reasoning
+
+Agent C
+
+Execution
+
+**Shared Task State & Artifacts**
+
+Structured results · Messages · Checkpoints
+
+Supervisor awakened when reasoning is required
+
+| ID    | Harness improvement                                         |
+| ----- | ----------------------------------------------------------- |
+| AH-01 | Generic Agent, Task, Event, Tool và Artifact interfaces.    |
+| AH-02 | Dynamic task decomposition.                                 |
+| AH-03 | Task dependency graph với khả năng thêm task trong runtime. |
+| AH-04 | Supervisor–worker delegation.                               |
+| AH-05 | Parallel agent execution có giới hạn concurrency.           |
+| AH-06 | Structured inter-agent communication.                       |
+| AH-07 | Fan-out, fan-in và result aggregation.                      |
+| AH-08 | Reflection, verification và dynamic replanning.             |
+| AH-09 | Cancellation, timeout, retry và failure propagation.        |
+| AH-10 | Shared budgets và child task budgets.                       |
+
+Không nhất thiết mọi agent đều phải có khả năng tự gọi mọi agent khác. Hierarchical delegation và structured task messages sẽ dễ kiểm soát hơn một hệ thống swarm tự do.
+
+### **10.2. Async Runtime & Event-driven Execution**
+
+Đây là nơi cần học từ Aya.
+
+Trong Aya đã có asynchronous task worker, lease renewal, SSE streaming và parallel research workers. Agent-Harness cần tiến tới một runtime chung đủ mạnh để Aya có thể sử dụng mà không mất những tính năng đó.
+
+| ID    | Harness improvement                                   |
+| ----- | ----------------------------------------------------- |
+| AH-11 | Async-first execution interfaces.                     |
+| AH-12 | Persistent task state và checkpoints.                 |
+| AH-13 | Lease ownership, heartbeat và recovery sau restart.   |
+| AH-14 | Durable events, timers và deferred approvals.         |
+| AH-15 | Event deduplication và idempotency contracts.         |
+| AH-16 | Worker concurrency và resource scheduling.            |
+| AH-17 | Foreground chat priority khi có background tasks.     |
+| AH-18 | Provider quota backoff và rate-limit coordination.    |
+| AH-19 | Streaming progress, tool results và execution traces. |
+| AH-20 | Async waiting không tiêu thụ LLM inference.           |
+
+Ví dụ trong Career Agent, khi website đang upload CV:
+
+```
+# Không cần agent suy luận trong lúc chờ.await workflow.wait_for(    event="browser.upload.completed",    correlation_id=application_id)
+```
+
+Trong thời gian đó, Aya vẫn có thể tiếp tục chat với bạn hoặc xử lý task khác.
+
+### **10.3. Agent Loop, Context & Token Optimization**
+
+| ID    | Harness improvement                                            |
+| ----- | -------------------------------------------------------------- |
+| AH-21 | Context isolation giữa agent và subagent.                      |
+| AH-22 | Truy xuất context theo nhu cầu thay vì truyền toàn bộ history. |
+| AH-23 | Artifact references thay cho raw tool outputs lớn.             |
+| AH-24 | Stable prompt prefixes và provider caching.                    |
+| AH-25 | Deterministic action batching.                                 |
+| AH-26 | Adaptive model routing theo độ khó và capability.              |
+| AH-27 | Context compaction giữ lại durable facts và task state.        |
+| AH-28 | Usage tracking theo workflow, task, agent và model.            |
+| AH-29 | Stop conditions để tránh vòng lặp không có tiến triển.         |
+| AH-30 | Skill replay và procedural memory.                             |
+
+Điểm cần đặc biệt lưu ý là không xây một multi-agent system mà Supervisor lại phải gọi LLM sau mỗi thao tác nhỏ của worker.
+
+Supervisor chỉ cần reasoning khi có kết quả đáng kể, conflict, failure hoặc quyết định mới. Scheduler thông thường xử lý những state transition còn lại.
+
+### **10.4. Reliability & Safety**
+
+Trong lần đọc code Agent-Harness trước, mình còn thấy một số điểm đáng đưa vào backlog review:
+
+- Kiểm tra verdict có thực sự hợp lệ với schema hay không; không chỉ parse thành công JSON rồi mặc định kết quả đáng tin.
+- Không xem kết quả rỗng hoặc reviewer call thất bại là review thành công.
+- Kiểm tra executor failure, test configuration bị thiếu và trường hợp không tạo ra thay đổi nào.
+- Kiểm soát ngân sách trước model call, không chỉ kiểm tra tổng usage sau khi đã thực thi.
+- Bảo đảm lease recovery, retries và side effects không dẫn đến thực thi trùng.
+- Phân biệt Git worktree isolation với OS-level security sandbox.
+- Tăng cường test cho cancellation, crash recovery, concurrent writes và approval race conditions.
+
+Đây là những điểm cần coding agent kiểm tra lại trên version hiện tại, không phải khẳng định tất cả vẫn còn là bug.
+
+### **10.5. Standalone capability của Agent-Harness**
+
+Agent-Harness vẫn cần tự hoạt động mà không cần cài Aya.
+
+Ví dụ:
+
+```
+ah chat
+ah do "Implement a new feature"
+ah serve
+ah mcp
+ah usage
+```
+
+Về sau có thể bổ sung:
+
+```
+ah workflow run career.yaml
+ah workflow status <run_id>
+ah workflow cancel <run_id>
+
+ah agent run <agent_definition>
+ah events list
+ah artifacts list
+```
+
+Đây là standalone interfaces cho cùng một shared runtime, **không phải một tập feature agent khác chỉ tồn tại riêng trong Agent-Harness**.
+
+Aya sử dụng Python SDK hoặc service interface của runtime đó. CLI và MCP là những cách sử dụng khác.
+
+## **11. Những cải tiến cần thực hiện đối với Aya**
+
+| ID     | Aya improvement                                                                                |
+| ------ | ---------------------------------------------------------------------------------------------- |
+| AYA-01 | Tích hợp shared Agent-Harness runtime theo từng capability.                                    |
+| AYA-02 | Giảm duplication giữa các task stores, schedulers và agent loops khi contracts đã tương đương. |
+| AYA-03 | Giữ nguyên async, streaming, notification và foreground scheduling hiện có.                    |
+| AYA-04 | Giữ nguyên chất lượng document RAG, memory và evidence grounding.                              |
+| AYA-05 | Generalize orchestration patterns từ Deep Research sang shared runtime.                        |
+| AYA-06 | Giữ research-specific evidence cards, coverage và synthesis logic ở domain layer.              |
+| AYA-07 | Hoàn thiện Deep Research synthesis và claim verification nếu các phần này chưa hoàn thành.     |
+| AYA-08 | Refactor các module quá lớn thành responsibility boundaries rõ ràng.                           |
+| AYA-09 | Bổ sung Career Workspace.                                                                      |
+| AYA-10 | Bổ sung Chrome Extension integration.                                                          |
+| AYA-11 | Thêm task/artifact/application status vào UI và notification system.                           |
+| AYA-12 | Cho phép Aya tạo và chạy reusable workflows trong tương lai.                                   |
+| AYA-13 | Sử dụng chung tracing và token accounting với Agent-Harness.                                   |
+| AYA-14 | Chạy regression gates trước và sau mỗi bước migration.                                         |
+
+Không cần dừng toàn bộ phát triển Career Agent để rewrite Aya. Phương pháp phù hợp hơn là **incremental migration**: thêm abstraction, tích hợp một capability, kiểm chứng parity, sau đó mới bỏ implementation cũ.
+
+# **PHẦN III — Detailed Implementation Plan**
+
+## **12. Chiến lược triển khai**
+
+Mình không muốn dự án bị rơi vào tình trạng dành vài tháng để xây general-purpose framework, nhưng cuối cùng vẫn chưa thể autofill một job application đơn giản.
+
+Do đó, chúng ta sẽ phát triển theo **vertical slices**: mỗi giai đoạn phải mang lại một capability sử dụng được thực tế, đồng thời cải thiện infrastructure cần thiết cho capability đó.
+
+### **Development workstreams**
+
+Thứ tự triển khai tương đối, không phải cam kết thời gian.
+
+Harness
+
+Browser
+
+Career
+
+## **Phase 0 — Architecture Audit & Specification**
+
+Foundation
+
+**Mục tiêu:** Xác định chính xác những gì đã có, những gì cần tái sử dụng và những gì thực sự cần viết mới.
+
+| Work package | Công việc                                                                      |
+| ------------ | ------------------------------------------------------------------------------ |
+| P0.1         | Audit latest Aya source code, architecture và dependencies.                    |
+| P0.2         | Audit latest Agent-Harness source code và stable library API.                  |
+| P0.3         | Kiểm tra mức độ integration thực tế giữa hai repo.                             |
+| P0.4         | Xác định duplicate responsibilities và migration candidates.                   |
+| P0.5         | Review Agent-Job-Crawler, chỉ chọn những module đáng tái sử dụng.              |
+| P0.6         | Đánh giá Playwright, CDP, Chrome Extension và các browser harness open-source. |
+| P0.7         | Xác định security model, permissions và threat model.                          |
+| P0.8         | Định nghĩa shared interfaces, schemas và package boundaries.                   |
+| P0.9         | Xây dựng baseline evaluation trước khi sửa hệ thống hiện có.                   |
+
+Tài liệu đầu ra nên bao gồm:
+
+```
+docs/
+├── architecture/
+│   ├── CURRENT-STATE.md
+│   ├── TARGET-ARCHITECTURE.md
+│   ├── REPOSITORY-BOUNDARIES.md
+│   └── MIGRATION-PLAN.md
+├── career/
+│   ├── REQUIREMENTS.md
+│   ├── DATA-MODELS.md
+│   └── ROADMAP.md
+├── browser/
+│   ├── BROWSER-RUNTIME.md
+│   ├── EXTENSION-DESIGN.md
+│   └── SECURITY-MODEL.md
+└── evaluation/
+    └── ACCEPTANCE-CRITERIA.md
+```
+
+**Exit gate:** Coding agent review xong architecture, có dependency diagram, xác định rõ reuse/modify/create, và không còn ambiguity lớn về module ownership.
+
+Không bắt đầu mass implementation trước khi hoàn thành bước này.
+
+## **Phase 1 — Shared Contracts & Browser Foundation**
+
+**Mục tiêu:** Tạo browser runtime tối thiểu nhưng tổng quát, cho phép Aya và các MCP clients tương tác với browser.
+
+### **1.1. Browser Driver Abstraction**
+
+Định nghĩa interface chung, không hardcode mọi thứ vào Playwright:
+
+```
+class BrowserDriver(Protocol):    async def open(self, url): ...    async def tabs(self): ...    async def activate(self, tab_id): ...    async def observe(self, request): ...    async def execute(self, actions): ...    async def wait_for(self, condition): ...    async def upload(self, field, artifact): ...    async def download(self, target): ...    async def screenshot(self, region=None): ...
+```
+
+Backend có thể triển khai các drivers khác nhau:
+
+| Driver            | Vai trò                                   |
+| ----------------- | ----------------------------------------- |
+| Extension driver  | Tương tác với browser thật của người dùng |
+| Playwright driver | Automation, testing và isolated browser   |
+| CDP adapter       | Browser primitives nâng cao khi cần       |
+| Mock driver       | Unit tests và workflow simulation         |
+
+MVP chỉ cần extension driver và một testing driver hoạt động tốt. Không cần triển khai mọi backend cùng lúc.
+
+### **1.2. Chrome Extension**
+
+Sử dụng TypeScript và Manifest V3, với các thành phần:
+
+```
+extension/
+├── background/
+├── content/
+│   ├── perception/
+│   ├── actions/
+│   ├── observers/
+│   └── field_suggestions/
+├── sidepanel/
+├── permissions/
+└── bridge/
+```
+
+Bridge kết nối extension với local runtime thông qua cơ chế được xác thực, ví dụ Native Messaging hoặc authenticated localhost API.
+
+Cần kiểm tra origin, tab ownership, command authorization và permission scope. Không expose một local endpoint cho phép website bất kỳ ra lệnh cho Aya.
+
+### **1.3. Shared runtime contracts**
+
+Chỉ triển khai những abstraction Agent-Harness cần để hỗ trợ browser:
+
+```
+Task
+Event
+ToolCall
+ToolResult
+ArtifactRef
+ApprovalRequest
+ExecutionContext
+Budget
+```
+
+**Exit gate:** Một MCP client hoặc Aya có thể yêu cầu extension mở trang được cấp quyền, quan sát trạng thái, click, fill và nhận kết quả. Tất cả các thao tác đã xác định không cần LLM calls.
+
+## **Phase 2 — Semantic Perception & Smart Autofill**
+
+Đây là phase đầu tiên trực tiếp giải quyết việc bạn phải điền thông tin lặp lại.
+
+### **2.1. Semantic Browser Perception**
+
+**Rendered DOM + Accessibility Data**
+
+Visibility filtering
+
+Label resolution
+
+Interactive detection
+
+Form grouping
+
+Element identity
+
+State tracking
+
+**Semantic Page State**
+
+Compact · Versioned · Actionable
+
+Schema phải biểu diễn được những thứ sau:
+
+```
+interface SemanticElement {
+    ref: string;
+    role: string;
+    label: string;
+    inputType?: string;
+    required?: boolean;
+    options?: Option[];
+    constraints?: Constraints;
+    section?: string;
+    visible: boolean;
+    editable: boolean;
+    frameId?: string;
+    stateVersion: number;
+}
+```
+
+Driver giữ element handles và locators ở local. Agent chỉ nhìn thấy compact references.
+
+Các observation modes có thể mở rộng:
+
+```
+form
+interactive
+content
+conversation
+feed
+table
+visual
+diff
+```
+
+Trong MVP, ưu tiên `form`, `interactive`, `content` và `diff`. Các mode còn lại chưa cần hoàn thiện nhưng không được làm hỏng abstraction.
+
+### **2.2. Deterministic Form Resolver**
+
+1
+
+HTML semantics & autocomplete
+
+0 LLM tokens
+
+2
+
+ATS-specific mapping
+
+0 LLM tokens
+
+3
+
+Verified mapping cache
+
+0 LLM tokens
+
+4
+
+Local semantic candidates
+
+Optional local inference
+
+5
+
+Batch LLM resolution
+
+Unresolved fields only
+
+6
+
+Human confirmation
+
+Ambiguous or sensitive fields
+
+Mapping cache cần có scope, version, field signature, context, profile key và verification status.
+
+Ví dụ cùng một chữ `Name` nhưng trong hai section khác nhau có thể mang ý nghĩa hoàn toàn khác:
+
+```
+Applicant information → Name
+Education → University name
+Emergency contact → Name
+```
+
+Không được mapping chỉ dựa trên string similarity.
+
+### **2.3. Action Execution**
+
+Hỗ trợ batch operations:
+
+```
+interface BrowserActionBatch {
+    tabId: string;
+    expectedOrigin: string;
+    expectedStateVersion: number;
+    actions: BrowserAction[];
+    stopOnError: boolean;
+}
+```
+
+Mỗi action phải kiểm tra precondition trước khi thực hiện và postcondition sau khi thực hiện.
+
+Nếu DOM thay đổi, element reference cũ phải được resolve lại hoặc bị từ chối thay vì click nhầm.
+
+**Exit gate:** Extension nhận diện, gợi ý và autofill thành công các form chuẩn, custom dropdown và dynamic forms trên test fixtures; không gọi LLM khi hover hoặc điền các field đã biết.
+
+## **Phase 3 — Career Profile & Automatic CV Generation**
+
+Phase này có thể phát triển song song với Browser Foundation.
+
+### **3.1. Career data model**
+
+```
+CareerProfile
+├── Identity
+├── Contact
+├── Education[]
+├── Employment[]
+├── ResearchExperience[]
+├── Publications[]
+├── Projects[]
+├── Skills[]
+├── Achievements[]
+├── WorkAuthorization[]
+├── JobPreferences
+└── VerifiedFacts[]
+```
+
+Ví dụ một verified fact:
+
+```
+{
+  "id": "fact_001",
+  "entity": "project_aya",
+  "claim": "Implemented persistent agent task execution",
+  "evidence_refs": ["verified_project_record"],
+  "verification_status": "verified",
+  "allowed_use": ["resume", "screening_answer"]
+}
+```
+
+Career profile có thể sử dụng Aya personal memory làm nguồn đề xuất thông tin, nhưng không nên dùng memory thô làm dữ liệu điền application trực tiếp.
+
+### **3.2. Master CV Template**
+
+Nghiên cứu ba hướng:
+
+| Format | Đặc điểm                                            |
+| ------ | --------------------------------------------------- |
+| Typst  | Dễ tạo template động, render tự động                |
+| LaTeX  | Phù hợp academic CV, kiểm soát layout tốt           |
+| DOCX   | Dễ chỉnh sửa thủ công và tương thích nhiều ứng dụng |
+
+Chọn format phù hợp với Master CV hiện có của bạn, thay vì cố hỗ trợ tất cả ngay.
+
+### **3.3. CV Tailoring Pipeline**
+
+**Parse job requirements**Structured Job Requirements
+
+**Retrieve relevant career facts**Evidence-backed Candidate Context
+
+**Generate structured CV patch**LLM reasoning
+
+**Validate claims**Reject unsupported facts
+
+**Render CV**Deterministic template engine
+
+**Inspect PDF & layout**Page count · Overflow · Text extraction
+
+**Register application artifact**Job-bound and versioned
+
+Artifact metadata cần liên kết CV với application cụ thể:
+
+```
+{
+  "artifact_id": "resume_123",
+  "application_id": "app_456",
+  "job_id": "job_789",
+  "profile_version": 3,
+  "template_version": 2,
+  "verified_fact_ids": ["fact_001"],
+  "mime_type": "application/pdf",
+  "checksum": "sha256:..."
+}
+```
+
+Điều này giúp ngăn trường hợp Aya đang xử lý nhiều jobs song song rồi upload nhầm CV của công ty A sang công ty B.
+
+**Exit gate:** Cho một Master CV, career profile và JD, Aya có thể tự tạo một bản CV phù hợp, giữ nguyên bản gốc, có diff, có provenance, kiểm tra layout và upload được file mới thông qua Browser Harness.
+
+## **Phase 4 — Job Discovery & Intelligence**
+
+### **4.1. Tái sử dụng Agent-Job-Crawler**
+
+| Module cũ                       | Quyết định đề xuất                    |
+| ------------------------------- | ------------------------------------- |
+| Greenhouse connector            | Reuse/refactor                        |
+| Lever connector                 | Reuse/refactor                        |
+| Ashby connector                 | Reuse/refactor                        |
+| Job normalization               | Reuse/refactor                        |
+| Content hash / deduplication    | Reuse và cải thiện                    |
+| Heuristic prefilter             | Cải tiến thành configurable filters   |
+| Raw HTML extraction             | Thay thế bằng semantic extraction     |
+| Reverse-engineered private APIs | Không dùng làm core dependency        |
+| Dashboard cũ                    | Không cần reuse nếu Aya UI đã đáp ứng |
+| Jobright/Foorilla logic         | Review và thay thế phần không ổn định |
+
+Không migrate toàn bộ repo cũ.
+
+### **4.2. Job discovery interfaces**
+
+```
+class JobSource(Protocol):    async def discover(self, query, cursor=None): ...    async def get_job(self, external_id): ...    async def resolve_application(self, job): ...    async def check_status(self, job): ...
+```
+
+Source có thể là API, search provider, browser capture hoặc dữ liệu do người dùng import.
+
+### **4.3. Intelligence pipeline**
+
+Discover jobs
+
+1000
+
+Normalize & deduplicate
+
+700
+
+Hard eligibility filters
+
+200
+
+Semantic relevance ranking
+
+70
+
+LLM detailed evaluation
+
+30
+
+Shortlisted for application
+
+15
+
+Ví dụ giả định minh họa chiến lược giảm model calls bằng filtering nhiều tầng.
+
+Job scoring nên có các thành phần:
+
+| Criterion            | Ý nghĩa                                         |
+| -------------------- | ----------------------------------------------- |
+| Eligibility          | Điều kiện bắt buộc có đáp ứng không?            |
+| Skill alignment      | Kỹ năng thực tế phù hợp đến đâu?                |
+| Experience alignment | Seniority và kinh nghiệm có tương thích không?  |
+| Career alignment     | Job có phù hợp định hướng của người dùng không? |
+| Preferences          | Salary, location, remote, working conditions    |
+| Missing information  | Những gì chưa xác minh được                     |
+
+Không nên chỉ tạo ra một con số AI match score kiểu 93% mà không có explanation.
+
+**Exit gate:** Aya có thể lấy jobs từ những nguồn hỗ trợ, xác định canonical application links, lưu job, loại duplicate, lọc và đưa ra shortlist giải thích được.
+
+## **Phase 5 — Career Application Engine**
+
+Đây là phase tích hợp tất cả những capability đã có thành một sản phẩm sử dụng được end-to-end.
+
+### **5.1. ATS Adapters**
+
+Thứ tự đề xuất:
+
+| Priority | ATS                     |
+| -------- | ----------------------- |
+| P0       | Greenhouse              |
+| P0       | Lever                   |
+| P1       | Ashby                   |
+| P2       | Workday                 |
+| P2       | SmartRecruiters         |
+| P3       | Custom employer portals |
+
+Các ATS adapters phải dùng chung Browser Harness primitives, không tự phát triển một browser runtime riêng.
+
+### **5.2. Application State Machine**
+
+DISCOVERED
+
+Job saved
+
+EVALUATED
+
+Fit & eligibility checked
+
+PREPARING
+
+CV and answers generated
+
+FILLING
+
+Browser interaction
+
+VALIDATING
+
+Field and artifact checks
+
+READY_TO_SUBMIT
+
+Application fully prepared
+
+WAITING_APPROVAL
+
+POLICY_AUTHORIZED
+
+**SUBMITTING**
+
+&#x20;**SUBMITTED**Receipt verified
+
+&#x20;**SUBMISSION_UNKNOWN**Reconcile before retry
+
+Additional states: WAITING_USER · BLOCKED · FAILED · PAUSED · CANCELLED · OUTREACH_REQUIRED.
+
+Một application chỉ được đánh dấu `SUBMITTED` nếu có bằng chứng phù hợp, chẳng hạn confirmation page hoặc receipt.
+
+Không được đánh dấu thành công chỉ vì click nút Submit không báo lỗi.
+
+### **5.3. Career Workspace**
+
+**Aya Career Workspace**
+
+UI concept
+
+Discovered
+
+# **124**
+
+Shortlisted
+
+# **18**
+
+Submitted
+
+# **7**
+
+AI Agent Engineer
+
+Company A
+
+Ready to submit
+
+ML Research Engineer
+
+Company B
+
+Tailoring CV
+
+Software Engineer
+
+Company C
+
+Needs visa information
+
+Research Intern
+
+Company D
+
+Contact HR
+
+Số liệu và công ty giả định để minh họa giao diện.
+
+**Exit gate:** Từ một job URL, Aya có thể tự đọc JD, đánh giá, tailor CV, điền form, upload tài liệu, xác nhận các trường còn thiếu và đưa application đến trạng thái ready-to-submit.
+
+Đây là mốc **Career Agent MVP hoàn chỉnh**.
+
+## **Phase 6 — Multi-Agent Execution & Reusable Workflows**
+
+Tại thời điểm này, chúng ta đã có đủ capability thực tế để đánh giá abstraction của Agent-Harness.
+
+### **6.1. Multi-agent coordination**
+
+Một job application có thể được chia thành nhiều tasks.
+
+**Career Supervisor**
+
+Evaluate shortlisted job
+
+Company Research
+
+CV Tailoring
+
+Eligibility Check
+
+**Join & Validate Results**
+
+**Browser Application Worker**
+
+Exclusive ownership of application tab
+
+**Application Review / Submission**
+
+Không bắt buộc một job phải có nhiều LLM agents. Job đơn giản có thể đi theo deterministic workflow hoặc một model call, còn job phức tạp mới sử dụng parallel reasoning.
+
+Cần resource locks cho browser tabs, application IDs, CV artifacts và các side effects. Không để hai worker cùng fill một form.
+
+### **6.2. Declarative Workflow Engine**
+
+Agent-Harness hỗ trợ các node cơ bản:
+
+| Node type       | Chức năng               |
+| --------------- | ----------------------- |
+| Trigger         | Schedule, manual, event |
+| Tool            | Deterministic function  |
+| Agent           | LLM reasoning           |
+| Browser         | Browser actions         |
+| Condition       | Branching               |
+| ForEach         | Iterate items           |
+| Parallel / Join | Concurrent tasks        |
+| Wait            | Suspend until event     |
+| Approval        | Human decision          |
+| Artifact        | File input/output       |
+| Subworkflow     | Reusable workflows      |
+| Notification    | Delivery                |
+
+Một workflow ví dụ, ở dạng YAML khái niệm:
+
+```
+name: daily_career_workflow
+
+trigger:
+  type: schedule
+  cron: "0 9 * * *"
+  timezone: Asia/Seoul
+
+nodes:
+  - id: discover
+    type: tool
+    tool: career.discover_jobs
+
+  - id: shortlist
+    type: tool
+    tool: career.filter_and_rank
+    depends_on: [discover]
+
+  - id: applications
+    type: foreach
+    items_from: shortlist.jobs
+    max_concurrency: 2
+
+    workflow:
+      - id: evaluate
+        type: agent
+        skill: career.evaluate_job
+
+      - id: prepare
+        type: tool
+        tool: career.prepare_application
+        depends_on: [evaluate]
+
+      - id: route
+        type: condition
+        expression: application.channel
+
+        cases:
+          ats:
+            workflow: ats_application
+
+          email:
+            workflow: prepare_hr_outreach
+
+          messenger:
+            workflow: prepare_hr_outreach
+
+          zalo:
+            workflow: prepare_hr_outreach
+
+  - id: report
+    type: notification
+    depends_on: [applications]
+```
+
+Đây chưa phải syntax đã tồn tại trong Agent-Harness. Coding agent cần xây schema, validation và execution semantics thực sự trước khi hỗ trợ workflows dạng này.
+
+**Exit gate:** Workflow có thể chạy nhiều job, xử lý từng job độc lập, pause/resume, retry các bước an toàn và không làm hỏng foreground chat.
+
+## **Phase 7 — Policy-based Autonomous Applications**
+
+Giai đoạn cuối của Career Automation.
+
+Aya có thể nhận chính sách ứng tuyển do người dùng định nghĩa:
+
+```
+application_policy:
+
+  mode: autonomous
+
+  eligibility:
+    require_verified_work_authorization: true
+    require_verified_candidate_facts: true
+    reject_closed_jobs: true
+    reject_duplicates: true
+
+  submission:
+    supported_and_permitted_portals_only: true
+    require_validated_resume: true
+    require_all_mandatory_fields: true
+    verify_submission_receipt: true
+
+  limits:
+    max_applications_per_day: 10
+
+  pause_on:
+    - captcha
+    - unexpected_login
+    - unknown_legal_declaration
+    - unverified_screening_answer
+    - ambiguous_submission_status
+    - unexpected_domain
+
+  hr_outreach:
+    draft_only: true
+```
+
+Giới hạn 10 applications/ngày chỉ là giá trị minh họa, không phải yêu cầu bạn đã đặt ra.
+
+Cần hỗ trợ dry-run, approval scope, audit trail và kill switch.
+
+**Exit gate:** Aya có khả năng chạy job discovery, tailoring và submission workflow tự động trong phạm vi được cho phép, với những application ngoài policy được chuyển về waiting-user queue.
+
+# **PHẦN IV — Thiết kế để scale về sau**
+
+## **13. General-purpose Browser Harness không được chỉ hiểu job forms**
+
+Dù giai đoạn đầu tập trung tuyển dụng, Browser Harness cần có những abstraction chung từ đầu.
+
+| Capability           | Career use case        | Future use case                  |
+| -------------------- | ---------------------- | -------------------------------- |
+| Session management   | ATS login              | AI web apps, eClass              |
+| Semantic observation | Job forms              | Conversations, posts, dashboards |
+| Dynamic state        | Conditional fields     | Streaming chat, infinite feed    |
+| Batch actions        | Autofill               | General navigation               |
+| Artifact upload      | CV                     | Paper, code, dataset             |
+| Artifact download    | Receipts               | Figures, SVG, PDF                |
+| Event waiting        | Upload completion      | AI generation completion         |
+| Skill replay         | Repeated applications  | Repeated web workflows           |
+| Policy engine        | Application submission | Other external side effects      |
+
+Những capability này cần general-purpose. Tuy nhiên, ATS-specific knowledge, CV generation và career profile không nên bị đưa xuống Browser Harness core.
+
+## **14. Future use cases được giữ trong roadmap**
+
+| Use case                     | Phạm vi                                                        |
+| ---------------------------- | -------------------------------------------------------------- |
+| AI Web App interaction       | External AI delegation, multi-turn sessions, artifact handling |
+| Scientific Figure Generation | Claude visuals, image generation, scientific verification      |
+| Independent AI Review        | Cross-model research evaluation và feedback                    |
+| Facebook                     | Post capture, job extraction và các interaction được phép      |
+| University Assistant         | eClass, assignments và deadlines                               |
+| Game Price Monitoring        | Price extraction, regional availability và notifications       |
+| General Web Automation       | Arbitrary browser tasks                                        |
+| n8n-like Visual Builder      | Visual workflows và natural-language workflow creation         |
+
+AI Web App interaction vẫn là use case chính để kiểm chứng khả năng mở rộng của Browser Harness, chỉ là **không nằm trong đợt triển khai Career MVP này**. Phương thức tự động hóa cụ thể sẽ cần tuân theo quyền truy cập và điều khoản của từng dịch vụ.
+
+Riêng Facebook để sau vì feed structure, private groups, multimodal posts và permissions khiến nó phức tạp hơn nhiều so với một trang application thông thường.
+
+## **15. Token efficiency — nguyên tắc thiết kế bắt buộc**
+
+Toàn bộ hệ thống nên tuân thủ một nguyên tắc:
+
+**Deterministic execution whenever possible. Selective reasoning whenever necessary. Event-driven waiting everywhere appropriate.**
+
+| Operation                      | LLM calls mong muốn          |
+| ------------------------------ | ---------------------------- |
+| Scan browser form              | 0                            |
+| Hover/focus field              | 0                            |
+| Map field đã biết              | 0                            |
+| Autofill standard fields       | 0                            |
+| Upload CV                      | 0                            |
+| Detect DOM changes             | 0                            |
+| Wait for website               | 0                            |
+| Check validation attributes    | 0                            |
+| Normalize/deduplicate job      | 0                            |
+| Apply hard filters             | 0                            |
+| LLM field mapping              | Một batch khi cần            |
+| Job analysis                   | Một batch phù hợp            |
+| CV tailoring                   | Có giới hạn                  |
+| Unknown browser state recovery | Khi cần                      |
+| Dynamic replanning             | Khi có thông tin mới đáng kể |
+
+### **Browser token efficiency simulator**
+
+Mô phỏng riêng input context cho thao tác form, chưa tính JD analysis, CV tailoring, system prompt và output tokens.
+
+Jobs discovered
+
+200
+
+Shortlist ratio
+
+15%
+
+Fields per application
+
+40
+
+Deterministic field coverage
+
+90%
+
+Naive snapshot size
+
+4,000 tokens
+
+Shortlisted jobs
+
+# **30**
+
+Unresolved fields / job
+
+# **4**
+
+Naive: LLM observes after every field
+
+# **4,800,000 tokens**
+
+Proposed: batch unresolved fields
+
+# **42,000 tokens**
+
+Giảm browser observation input ước tính
+
+# **99.1%**
+
+Chỉ là mô hình minh họa với 800 token batch context và 150 token mỗi unresolved field; không phải benchmark. Một browser agent hiện đại cũng có thể batch và cache, nên cần so sánh thực nghiệm với baseline hợp lý hơn.
+
+Hệ thống phải đo cả tổng số model calls, cached tokens, output tokens, latency, retry costs, local processing và quota usage. Không chỉ nhìn vào kích thước semantic snapshot.
+
+# **PHẦN V — Evaluation, Security & Release Gates**
+
+## **16. Evaluation Strategy**
+
+Đây là phần mình muốn giữ lại tinh thần phát triển hiện tại của Aya: **feature chỉ được coi là hoàn thành khi có bằng chứng hoạt động đúng**, không chỉ vì coding agent nói đã xong.
+
+### **Browser benchmark**
+
+Xây bộ test websites giả lập những tình huống thực tế:
+
+| Test category    | Nội dung                                      |
+| ---------------- | --------------------------------------------- |
+| Standard forms   | Labels, text, email, phone, radio             |
+| Dynamic forms    | Conditional fields, rerender                  |
+| Complex controls | Custom selects, autocomplete                  |
+| Multi-step forms | Back, next, validation                        |
+| Nested DOM       | iframe, Shadow DOM                            |
+| File handling    | Upload/download, wrong file, expired artifact |
+| Browser failures | Navigation, closed tabs, timeout              |
+| Security         | Prompt injection, malicious page instructions |
+| Recovery         | Restart, reconnect, stale references          |
+| Permissions      | Cross-origin actions, unauthorized submit     |
+
+### **Career benchmark**
+
+Kiểm tra job extraction accuracy, canonical link resolution, deduplication, eligibility decisions, profile mapping, CV factual correctness, screening answer accuracy, layout quality và application completion.
+
+Các benchmark nên có ATS templates hoặc form variants chưa được sử dụng trong quá trình viết adapters.
+
+### **Harness benchmark**
+
+Kiểm tra parallel execution, dependency ordering, event deduplication, budget enforcement, task recovery, lease expiry, cancellation, context isolation, approval resumption và foreground responsiveness.
+
+## **17. Acceptance Targets**
+
+Đây là các mục tiêu đề xuất để coding agent thảo luận và điều chỉnh, chưa phải kết quả đo được.
+
+| Metric                                       | Target ban đầu     |
+| -------------------------------------------- | ------------------ |
+| Standard field mapping precision             | ≥98%               |
+| Autofill coverage trên ATS được hỗ trợ       | ≥90%               |
+| LLM calls cho form chỉ có standard fields    | 0                  |
+| LLM calls cho field mapping thông thường     | 0–2 mỗi form stage |
+| Unauthorized submissions trong test suite    | 0                  |
+| CV fabricated facts trong test suite         | 0                  |
+| Wrong-job CV uploads                         | 0                  |
+| Duplicate submissions                        | 0                  |
+| LLM polling calls trong event waiting        | 0                  |
+| Browser actions có thể trace                 | 100%               |
+| Master CV bị ghi đè ngoài ý muốn             | 0                  |
+| Recovery scenarios vượt qua acceptance suite | 100%               |
+| Existing Aya regression gates                | Pass               |
+| Existing Agent-Harness regression gates      | Pass               |
+
+Precision và coverage cần được đo riêng. Nếu engine tự fill 100% fields nhưng sai 20% thì đó không phải một kết quả tốt.
+
+Ưu tiên **điền đúng và biết khi nào không nên điền** hơn là cố đạt coverage tuyệt đối.
+
+## **18. Security Requirements**
+
+Vì hệ thống có quyền truy cập browser, CV, dữ liệu cá nhân và external actions nên cần nghiêm túc hơn một chatbot thông thường.
+
+| Risk                         | Control                                                 |
+| ---------------------------- | ------------------------------------------------------- |
+| Website prompt injection     | Treat page content as untrusted data                    |
+| CV hoặc profile data leakage | Data minimization, local storage, redaction             |
+| Cross-tab mistakes           | Tab ownership, origin checks                            |
+| Stale DOM references         | State versioning, revalidation                          |
+| Accidental submission        | Explicit permission policy                              |
+| Duplicate side effects       | Idempotency, receipt reconciliation                     |
+| Malicious file access        | Artifact allowlist, path validation                     |
+| Credential exposure          | Không đưa passwords, cookies hoặc OTP vào model context |
+| Runaway agents               | Turn, time, cost và tool budgets                        |
+| CAPTCHA/access restrictions  | Pause, supported alternative hoặc user intervention     |
+| HR spam                      | Draft-only policy                                       |
+| Irrecoverable migration      | Backup, schema migration test, rollback                 |
+
+Mặc dù Browser Harness có khả năng tương tác với browser thật, quyền được đọc một trang không mặc nhiên đồng nghĩa với quyền tự động gửi dữ liệu hoặc thực thi mọi hành động trên trang đó.
+
+# **PHẦN VI — Review và triển khai bằng chính multi-agent harness**
+
+## **19. Quy trình coding agents nên sử dụng**
+
+Mình muốn bạn đưa bản plan này cho head agent, sau đó sử dụng chính Agent-Harness để đánh giá và triển khai.
+
+**Requirements + Draft Architecture**
+
+&#x20;**Codebase Auditor**Inspect both repositories
+
+&#x20;**Architecture Reviewer**Challenge abstractions
+
+&#x20;**Browser Specialist**Validate driver design
+
+&#x20;**Security Reviewer**Permissions & side effects
+
+**Head Agent reconciles findings**
+
+Revised plan · Decisions · Dependencies
+
+**Implementation by work package**
+
+Isolated worktrees · Tests · Review
+
+**Integration & Acceptance Gates**
+
+## **20. Prompt gửi cho head coding agent**
+
+Mình soạn prompt tiếng Anh để bạn có thể đưa trực tiếp cho Claude Code hoặc Codex cùng với requirements và plan phía trên.
+
+# Aya Ecosystem Upgrade — Architecture Review and Implementation Planning
+
+We are planning a coordinated upgrade of Aya (`vutl/My-Agent`) and its extracted shared infrastructure, Agent-Harness (`vutl/Agent-Harness`).
+
+The repositories are parts of the same ecosystem. Agent-Harness must remain independently usable through its CLI, SDK, MCP server, and service interfaces, while shared agent capabilities should evolve together with Aya. Avoid maintaining divergent implementations of the same generic runtime functionality.
+
+## Primary Product Objective
+
+The first vertical use case is a comprehensive Career Intelligence and Application Automation system:
+
+- Multi-source job discovery, extraction, normalization, deduplication, filtering, and evaluation.
+- Direct employer and ATS integrations.
+- A Chrome companion extension capable of semantic page observation, contextual field suggestions, full-form autofill, multi-step navigation, validation, and file uploads.
+- A verified career knowledge base and master CV.
+- Evidence-grounded, job-specific CV tailoring, cover letters, and screening answers.
+- Correct application-specific artifact uploads.
+- Application tracking, approvals, recovery, and eventual policy-authorized autonomous submissions.
+- Draft-only personal HR outreach through email, Messenger, Zalo, and similar channels.
+
+Facebook automation and external AI web application delegation are deferred implementation targets, but the browser architecture must not prevent them.
+
+## Architecture Objectives
+
+Develop reusable browser capabilities rather than a job-specific crawler or autofill engine.
+
+Preserve general browser primitives, semantic observations, incremental state updates, session management, event-based waiting, batch execution, artifact handling, permission controls, and reusable skills.
+
+Improve shared Agent-Harness infrastructure where justified by concrete requirements:
+
+- Async agent execution.
+- Persistent tasks and durable events.
+- Dynamic task graphs and bounded supervisor-worker delegation.
+- Parallel execution and resource ownership.
+- Structured communication, checkpoints, cancellation, and recovery.
+- Shared budgets, context isolation, observability, and usage accounting.
+- Declarative workflows containing deterministic tools, browser actions, and optional LLM reasoning.
+
+Preserve Aya's existing document intelligence, retrieval quality, memory, streaming, research capabilities, and foreground responsiveness.
+
+## Your Task — Review Before Implementation
+
+Do not start broad implementation immediately.
+
+1. Inspect the latest actual source code, tests, dependencies, and commit history of both repositories.
+2. Identify existing capabilities, duplicated responsibilities, architectural gaps, and reusable components.
+3. Inspect the archived `vutl/Agent-Job-Crawler` repository and identify reusable public ATS connectors, normalization, and deduplication logic.
+4. Critically review the provided requirements and proposed architecture. Do not assume every recommendation is correct.
+5. Compare viable browser integration approaches and determine the smallest reliable implementation.
+6. Identify unnecessary abstractions, overengineering, security risks, concurrency hazards, migration risks, and unsupported assumptions.
+7. Propose clear package ownership, interfaces, data contracts, and dependency direction.
+8. Produce a revised implementation plan organized into independently testable work packages, with explicit dependencies and acceptance criteria.
+9. Define an evaluation strategy, baseline measurements, regression gates, and rollback procedures.
+10. Submit the revised plan and unresolved architecture decisions for review before major implementation.
+
+## Engineering Constraints
+
+- Prefer deterministic execution over unnecessary LLM inference.
+- Never invoke an LLM merely because a browser element was clicked, focused, or mutated.
+- Avoid raw HTML and full screenshots as default model context.
+- Use compact semantic representations, batch actions, cached mappings, and artifact references.
+- Enforce domain permissions, privacy boundaries, approval requirements, and external service restrictions.
+- Do not bypass CAPTCHA or access restrictions.
+- Do not fabricate candidate qualifications or achievements.
+- Do not permit unauthorized application submissions or automatic personal HR outreach.
+- Preserve and verify existing Aya functionality throughout migration.
+- Avoid premature repository splitting or generalization without validated interfaces.
+- Use incremental vertical slices rather than attempting a complete framework rewrite.
+
+The Career Agent must become usable early. The shared infrastructure should grow in response to demonstrated needs, while maintaining compatibility with future general-purpose browser and workflow automation use cases.
+
+The supplied requirements and roadmap are a proposal, not an implementation mandate. Challenge them, justify architectural decisions, and distinguish verified repository facts from assumptions.
+
+# **PHẦN VII — Master checklist**
+
+Bạn có thể dùng checklist này để kiểm tra phạm vi lớn trước khi chuyển cho agent.
+
+### **Requirements review**
+
+0/36 confirmed
+
+**Career Intelligence**
+
+Multi-source job discovery và official application links
+
+Job extraction, normalization và deduplication
+
+Configurable filters và explainable job matching
+
+Company research và job tracker
+
+Scheduled discovery về lâu dài
+
+**Browser & Extension**
+
+Chrome extension hoạt động trên browser người dùng
+
+Contextual autofill khi focus, click hoặc hover field
+
+Autofill toàn form và multi-step forms
+
+Semantic DOM, incremental observations và batch actions
+
+Upload/download, session management và recovery
+
+Không phụ thuộc vào cấu trúc job website
+
+**CV & Career Profile**
+
+Verified career knowledge base
+
+Master CV và template engine
+
+Job-specific CV tailoring
+
+Cover letter và screening answers
+
+Fact verification, layout checks và CV versioning
+
+Tự upload đúng CV theo application
+
+**Application Automation**
+
+Manual assist và automatic preparation
+
+Review-and-submit workflow
+
+Policy-based autonomous submission về lâu dài
+
+Duplicate prevention và receipt verification
+
+HR outreach chỉ đề xuất và soạn draft
+
+Persistent application state và notifications
+
+**Shared Agent-Harness**
+
+Aya và Agent-Harness dùng chung runtime contracts
+
+Async agent loop và event-driven waiting
+
+Dynamic task graph và multi-agent delegation
+
+Parallel workers, checkpoints và cancellation
+
+Context isolation, budgets và token accounting
+
+Standalone CLI, MCP, SDK và service
+
+Incremental migration không phá Aya hiện tại
+
+**Future Scalability**
+
+External AI web app capability được xét trong architecture
+
+Facebook integration được trì hoãn
+
+Declarative workflow engine
+
+Natural-language workflow generation
+
+n8n-like visual editor về lâu dài
+
+General-purpose web interaction ngoài career domain
+
+&#x20;Copy reviewed checklistGửi kết quả review
+
+## **21. Thứ tự ưu tiên cuối cùng của mình**
+
+| Priority | Công việc                                                    |
+| -------- | ------------------------------------------------------------ |
+| **P0**   | Review architecture hiện tại của cả hai repo                 |
+| **P0**   | Thống nhất shared runtime contracts                          |
+| **P0**   | Browser foundation và Chrome Extension                       |
+| **P0**   | Career profile, Master CV và CV tailoring                    |
+| **P0**   | Semantic form extraction và autofill                         |
+| **P1**   | Job discovery và intelligence                                |
+| **P1**   | ATS adapters và end-to-end application preparation           |
+| **P1**   | Async, persistence và event integration cần cho Career Agent |
+| **P2**   | Generalized multi-agent orchestration                        |
+| **P2**   | Declarative workflow engine                                  |
+| **P2**   | Policy-based automatic application                           |
+| **P3**   | External AI delegation                                       |
+| **P3**   | Facebook và social platform integration                      |
+| **P3**   | Visual workflow builder                                      |
+
+**Milestone quan trọng nhất trước mắt:** Bạn mở một job bất kỳ trên ATS được hỗ trợ, Aya đọc JD, tự lấy dữ liệu cá nhân, sửa Master CV, điền form, upload đúng CV đã sửa và chuẩn bị hồ sơ hoàn chỉnh để bạn submit.
+
+Khi hoàn thành milestone này, chúng ta không chỉ có một phiên bản Jobright Extension cá nhân hóa, mà còn có browser infrastructure, career data infrastructure và agent execution infrastructure đã được kiểm chứng thông qua một bài toán thực tế.
+
+### **Những điểm cần xác nhận trước khi chốt plan**
+
+Bản plan này dựa trên các yêu cầu bạn vừa đưa ra và những lần mình đã đọc [Aya](https://github.com/vutl/My-Agent?utm_source=chatgpt.com), [Agent-Harness](https://github.com/vutl/Agent-Harness?utm_source=chatgpt.com) và [Agent-Job-Crawler](https://github.com/vutl/Agent-Job-Crawler?utm_source=chatgpt.com). Mình chưa audit lại những commit mới nhất trong lượt này, cũng chưa chạy test độc lập.
+
+Các quyết định như format Master CV, số repo, browser driver chính, giới hạn applications/ngày, mức concurrency, thứ tự ATS và acceptance thresholds là đề xuất của mình, chưa phải yêu cầu cố định của bạn.
+
+Mình muốn coding agent đặc biệt phản biện những quyết định đó trước khi bắt đầu code.
+
+**Điều cần tránh nhất là overengineering:** phát triển harness để giải quyết nhu cầu thực tế của Aya, chứ không phát triển Aya chỉ để chứng minh harness có nhiều feature. Hai repo luôn đi đôi, cùng chia sẻ core capability, nhưng mỗi repo có responsibility và cách sử dụng riêng.
+
