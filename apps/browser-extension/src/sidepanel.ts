@@ -347,8 +347,7 @@ async function runQuestions() {
   for (const question of [...questions, ...unread]) {
     const answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: unread.includes(question) ? "options_unavailable" : "evidence_missing" };
     let result: ChoiceResult = { ok: false, reason: "none" };
-    const needsConfirmation = answer.kind === "guess" && answer.source;
-    if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length && !needsConfirmation) {
+    if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length) {
       result = await send<ChoiceResult>({ type: "choose", question, answer: answer.answer, context });
     }
     rows.push({ question, answer, outcome: result.ok ? "Applied and verified" : result.reason === "none" ? "You choose" : `Kept current value (${result.reason})` });
@@ -371,7 +370,7 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
     const currentAnswer = (row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ");
     if (row.answer.kind === "guess") {
       const guess = document.createElement("span"); guess.textContent = `Aya’s guess: ${row.answer.answer.join(", ")}`
-        + (row.answer.source ? " " : ` · ${row.outcome} `); detail.append(guess);
+        + (row.outcome === "Applied and verified" ? " · Applied and verified " : ` · ${row.outcome} `); detail.append(guess);
       const compatibility = document.createElement("span"); compatibility.className = "compatibility"; compatibility.textContent = "Aya’s guess — check";
       detail.append(compatibility);
       if (row.answer.source && REASONS[row.answer.reason]) {
@@ -464,7 +463,7 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
     }
     box.append(label, detail);
     if (row.answer.kind === "guess" && row.answer.source) {
-      confirmControl = document.createElement("button"); confirmControl.textContent = "Apply and save";
+      confirmControl = document.createElement("button"); confirmControl.textContent = "Correct — save";
       confirmControl.addEventListener("click", () => applyAnswer(row.answer.answer));
       box.append(confirmControl);
     }

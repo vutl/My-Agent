@@ -87,8 +87,11 @@ for (const [reason, prefix] of [
   const check = questions.children.find((group) => group.dataset.group === "Check these");
   assert.equal(check.children[0].textContent, "Check these (1)");
   assert.ok(nodes(check).some((node) => node.textContent === `${prefix}: “${source}”`));
-  assert.ok(!panel.messages.some((message) => message.type === "choose"));
-  await nodes(check).find((node) => node.visible && node.textContent === "Apply and save").click();
-  assert.deepEqual(panel.order, ["write", "save"]);
+  // The guess is applied to the page at once (never submitted); confirming only saves it for next time.
+  assert.ok(panel.messages.some((message) => message.type === "choose"));
+  assert.ok(nodes(check).some((node) => /Aya’s guess: yes · Applied and verified/.test(node.textContent)));
+  assert.ok(!panel.order.includes("save"));
+  await nodes(check).find((node) => node.visible && node.textContent === "Correct — save").click();
+  assert.equal(panel.order.at(-1), "save");
   assert.equal(questions.children.find((group) => group.dataset.group === "Filled").children[0].textContent, "Filled (1)");
 });
