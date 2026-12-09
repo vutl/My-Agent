@@ -19,7 +19,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: chromiumPath(), headless: true }); });
 after(async () => { await browser?.close(); });
 for (const file of files) {
-  test(`ordered static question corpus: ${file}`, async () => {
+  test(`ordered static form corpus: ${file}`, async () => {
     const page = await browser.newPage();
     try {
       await blockExternal(page);
@@ -30,8 +30,13 @@ for (const file of files) {
       }));
       await page.goto("https://corpus.invalid/form");
       await page.evaluate((source) => (0, eval)(source), readFileSync(join(ROOT, "dist/content.js"), "utf8"));
+      const expected = JSON.parse(readFileSync(file, "utf8"));
+      if (!Array.isArray(expected)) {
+        const scan = await page.evaluate(() => window.__ayaForm.handle({ type: "scan" }));
+        assert.deepEqual(scan.fields.map(({ id, kind, key, disabled }) => ({ id, kind, key, disabled })), expected.fields);
+      }
       const result = await page.evaluate(() => window.__ayaForm.handle({ type: "scan-questions" }));
-      assert.deepEqual(result.map(({ question, kind, options }) => ({ question, kind, options })), JSON.parse(readFileSync(file, "utf8")));
+      assert.deepEqual(result.map(({ question, kind, options }) => ({ question, kind, options })), Array.isArray(expected) ? expected : expected.questions);
     } finally { await page.close(); }
   });
 }

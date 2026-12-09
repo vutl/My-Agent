@@ -247,3 +247,70 @@ test("fresh micro1 Fill applies facts/saved/guesses; Q3 inline readback precedes
   assert.equal(saved, true);
   await panel.close(); await page.close();
 });
+
+test("one Fill applies saved State then discovers and applies the newly revealed City question", async () => {
+  const page = await context.newPage();
+  const panelRequests = [];
+  try {
+    await page.goto(`${srv.base}/fixtures/dependent-location.html`);
+    const panel = await panelFor(page);
+    try {
+      await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+      await panel.route("**/browser/answers", async (route) => {
+        const { questions } = route.request().postDataJSON();
+        panelRequests.push(questions.map((q) => q.question));
+        await route.fulfill({ json: { answers: questions.map((q) => ({ ref: q.ref,
+          kind: "saved", answer: q.question === "State" ? ["North Province"] : ["River City"] })) } });
+      });
+      await panel.click("#fill-all");
+      await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
+      assert.equal(await page.inputValue("#state"), "North Province");
+      assert.equal(await page.inputValue("#city"), "River City");
+      assert.deepEqual(panelRequests, [["State"], ["Which city would you work in?"]]);
+      assert.match(await panel.textContent("#status"), /Questions: Filled 2 of 2 questions/);
+      assert.equal(await panel.locator('[data-group="Filled"] .question').count(), 2);
+      assert.equal(await page.evaluate(() => window.__submitCount), 0);
+    } finally { await panel.close(); }
+  } finally { await page.close(); }
+});
+
+test("details Fill counts an equal LinkedIn as already set, preserves ownership, and uploads through Resume", async () => {
+  const page = await context.newPage();
+  try {
+    await page.goto(`${srv.base}/fixtures/micro1-details.html`);
+    const url = "https://www.linkedin.com/in/alex-example/";
+    const input = page.getByPlaceholder("Enter your LinkedIn URL");
+    await input.fill(url);
+    await page.evaluate(() => {
+      window.__writes = 0; window.__submitCount = 0;
+      document.querySelector('input[placeholder*="LinkedIn"]').addEventListener("input", () => window.__writes++);
+      document.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); window.__submitCount++; });
+    });
+    const panel = await panelFor(page);
+    try {
+      await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+      const auditStart = srv.audit.length;
+      await panel.click("#fill-all");
+      await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
+      const status = await panel.textContent("#status");
+      assert.match(status, /Filled 2 of 2 fields/);
+      assert.match(status, /Already set: LinkedIn/);
+      assert.doesNotMatch(status, /LinkedIn \(user_value\)/);
+      const event = srv.audit.slice(auditStart).find((e) => e.key === "linkedin");
+      assert.equal(event.outcome, "filled"); assert.equal(event.reason, "already_set");
+      assert.equal(await input.inputValue(), url);
+      assert.equal(await page.evaluate(() => window.__writes), 0, "equal value must not dispatch write events");
+      assert.equal(await page.$eval("#file", (input) => input.files[0]?.name), "Alex_Example_CV.pdf");
+      assert.equal(await panel.locator('[data-group="Needs you"] .field > .label', { hasText: /^file$/i }).count(), 0);
+      assert.equal(await page.evaluate(() => window.__submitCount), 0);
+
+      // Matching is an observation, never permission to replace that user's value on a later Fill.
+      await panel.route("**/browser/profile-values?*", (route) => route.fulfill({ json: { values: { linkedin: "https://linkedin.example/another" } } }));
+      await panel.click("#fill-all");
+      await panel.waitForFunction(() => !document.getElementById("fill-all").disabled);
+      assert.match(await panel.textContent("#status"), /LinkedIn \(user_value\)/);
+      assert.equal(await input.inputValue(), url);
+      assert.equal(await page.evaluate(() => window.__writes), 0);
+    } finally { await panel.close(); }
+  } finally { await page.close(); }
+});

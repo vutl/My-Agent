@@ -51,24 +51,34 @@ export function matchOption(options: { value: string; label: string }[], wanted:
 export class Actor {
   constructor(private registry: Registry) {}
 
-  private precondition(ref: string): { controls: Control[]; label: string } | string {
+  private precondition(ref: string, inspectUserValue = false): { controls: Control[]; label: string } | string {
     const controls = this.registry.targets.get(ref);
     if (!controls?.length) return "stale_ref";
     if (!controls.every((control) => control.isConnected)) return "stale_ref";
     if (!controls.some((control) => visible(control))) return "not_visible";
     if (controls.every((control) => control.disabled || (control as HTMLInputElement).readOnly)) return "disabled";
     const owner = this.registry.owner(controls[0], controls.length > 1 || ["radio", "checkbox"].includes((controls[0] as HTMLInputElement).type) ? controls as HTMLInputElement[] : undefined);
-    if (owner === "user") return "user_value";
+    if (owner === "user" && !inspectUserValue) return "user_value";
     return { controls, label: labelOf(controls[0]) };
   }
 
   async fill(action: FillAction): Promise<ActionResult> {
     const base = { ref: action.ref, key: action.key, label: "" };
-    const ready = this.precondition(action.ref);
+    const ready = this.precondition(action.ref, true);
     if (typeof ready === "string") return { ...base, action: "fill", outcome: "skipped", reason: ready };
     base.label = ready.label;
     if (!action.value) return { ...base, action: "fill", outcome: "skipped", reason: "no_value" };
     const control = ready.controls[0];
+    const group = ready.controls.length > 1 || ["radio", "checkbox"].includes((control as HTMLInputElement).type)
+      ? ready.controls as HTMLInputElement[] : undefined;
+    // Compare the live value, never the truncated scan preview. An equal user value needs no
+    // events or ownership claim; a subsequent different value must still be protected.
+    const index = control instanceof HTMLSelectElement
+      ? matchOption(Array.from(control.options).map((o) => ({ value: o.value, label: o.text })), action.value) : -1;
+    const alreadySet = control instanceof HTMLSelectElement ? index >= 0 && control.selectedIndex === index && control.selectedOptions.length === 1 && !selectIsEmpty(control)
+      : !group && !["file", "checkbox", "radio"].includes((control as HTMLInputElement).type) && control.value === action.value;
+    if (alreadySet) return this.after(control, { ...base, action: "fill", outcome: "filled", reason: "already_set" });
+    if (this.registry.owner(control, group) === "user") return { ...base, action: "fill", outcome: "skipped", reason: "user_value" };
     if (control instanceof HTMLSelectElement) return this.select(control, action.value, base);
     const input = control as HTMLInputElement;
     if (input.type === "radio") return this.radio(ready.controls as HTMLInputElement[], action.value, base);

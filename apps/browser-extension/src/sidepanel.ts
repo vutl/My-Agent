@@ -163,7 +163,7 @@ function render() {
       row.append(button);
     }
     const outcome = flatOutcomes.get(field.ref);
-    if (outcome && outcome.outcome !== "filled") detail.textContent += ` · ${REASONS[outcome.reason || ""] || outcome.reason || outcome.error || outcome.outcome}`;
+    if (outcome && (outcome.outcome !== "filled" || outcome.reason === "already_set")) detail.textContent += ` · ${REASONS[outcome.reason || ""] || outcome.reason || outcome.error || outcome.outcome}`;
     flatRows.push({ ref: field.ref, node: row, group: field.owner === "empty" || !!field.error || outcome?.outcome === "failed" ? "Needs you" : "Filled" });
   }
   renderGroups();
@@ -175,10 +175,12 @@ async function doScan(): Promise<Scan> {
   renderDocuments(`${scan.title} ${scan.url}`);
   const keys = [...new Set(scan.fields.map((field) => field.key).filter((key): key is string => !!key && !FILE_KEYS.has(key)))];
   values = bridge ? await bridge.values(keys) : {};
+  checkRun();
   render();
   await highlight();
   if (bridge) {
     desired ??= await bridge.entries();
+    checkRun();
     sectionPlan = await send<Plan>({ type: "plan-sections", desired });
     renderSections();
   }
@@ -247,6 +249,7 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 const REASONS: Record<string, string> = {
+  already_set: "already set",
   options_unavailable: "options could not be safely read; answer on the page",
   invalid_value: "answer does not meet the field’s limits",
   user_value: "your value is protected; edit it on the page",
@@ -256,9 +259,9 @@ const REASONS: Record<string, string> = {
 };
 
 async function runSections() {
-  if (!bridge || !desired || !sectionPlan?.adapter) return;
+  if (!bridge || !desired || !sectionPlan?.adapter) return false;
   const ids = sectionPlan.items.filter((item) => (item.auto && item.action !== "ok") || confirmedIds.has(item.id)).map((item) => item.id);
-  if (!ids.length) return;
+  if (!ids.length) return false;
   $("progress").hidden = false;
   const { results } = await send<{ results: ItemResult[] }>({ type: "apply-sections", desired, ids, confirmed: [...confirmedIds] });
   $("progress").hidden = true;
@@ -269,6 +272,7 @@ async function runSections() {
     return { action, url: scan?.url || "", key: item?.section, label: item?.label, outcome: result.outcome,
              reason: result.fields.filter((field) => !field.ok).map((field) => `${field.field}:${field.reason}`).join(" ") };
   }));
+  checkRun();
   const failed = results.filter((result) => result.outcome === "failed" || result.outcome === "partial");
   phaseRows = failed.map((result) => {
     const node = document.createElement("div"); node.className = "field";
@@ -281,6 +285,7 @@ async function runSections() {
     (failed.length ? ` Check: ${failed.map((r) => `${byId.get(r.id)?.label} (${r.fields.filter((f) => !f.ok).map(why).join(", ")})`).join("; ")}` : "");
   status(sectionStatus, failed.length ? "info" : "ok");
   await doScan();
+  return results.some((result) => result.outcome === "done" || result.fields.some((field) => field.ok));
 }
 
 async function highlight() {
@@ -290,12 +295,12 @@ async function highlight() {
 }
 
 async function run(fields: Field[]) {
-  if (!bridge) return status("Pair with Aya first.", "error");
-  // Fields the user already filled are reported, not sent: the content script would refuse them anyway.
-  const results: ActionResult[] = fields.filter((field) => field.key && field.owner === "user")
+  if (!bridge) { status("Pair with Aya first.", "error"); return false; }
+  // Text/select values are compared against the live DOM by the actor. Files remain protected.
+  const results: ActionResult[] = fields.filter((field) => field.key && field.owner === "user" && (FILE_KEYS.has(field.key) || !values[field.key]))
     .map((field) => ({ ref: field.ref, key: field.key!, label: field.label, action: field.key === "resume" ? "upload" : "fill",
       outcome: "skipped", reason: "user_value" }));
-  const fills = fields.filter((field) => field.key && !FILE_KEYS.has(field.key) && values[field.key] && field.owner !== "user")
+  const fills = fields.filter((field) => field.key && !FILE_KEYS.has(field.key) && values[field.key])
     .map((field) => ({ ref: field.ref, key: field.key!, value: values[field.key!] }));
   if (fills.length) results.push(...(await send<{ results: ActionResult[] }>({ type: "fill", actions: fills })).results);
   const resumeField = fields.find((field) => field.key === "resume" && field.owner !== "user");
@@ -303,6 +308,7 @@ async function run(fields: Field[]) {
   const documentId = ($("cv") as HTMLSelectElement).value;
   if (resumeField && documentId) {
     const file = await bridge.document(documentId);
+    checkRun();
     sha256 = file.sha256;
     const reply = await send<{ results: ActionResult[] }>({
       type: "upload", ref: resumeField.ref, data: file.data, filename: file.filename, mime: "application/pdf",
@@ -316,39 +322,48 @@ async function run(fields: Field[]) {
     reason: result.reason || result.error, document: result.action === "upload" ? documentId : undefined,
     sha256: result.action === "upload" ? sha256 : undefined,
   })));
-  const filled = results.filter((result) => result.outcome === "filled").length;
-  const skipped = results.filter((result) => result.outcome !== "filled");
-  fieldStatus = (results.length ? `Filled ${filled} of ${results.length} fields.` : "") +
+  checkRun();
+  const allResults = [...flatOutcomes.values()];
+  const filled = allResults.filter((result) => result.outcome === "filled").length;
+  const alreadySet = allResults.filter((result) => result.outcome === "filled" && result.reason === "already_set");
+  const skipped = allResults.filter((result) => result.outcome !== "filled");
+  fieldStatus = (allResults.length ? `Filled ${filled} of ${allResults.length} fields.` : "") +
+    (alreadySet.length ? ` Already set: ${alreadySet.map((r) => r.label || r.key).join(", ")}.` : "") +
     (skipped.length ? ` Skipped: ${skipped.map((r) => `${r.label || r.key} (${r.reason || r.error || r.outcome})${REASONS[r.reason || ""] ? `: ${REASONS[r.reason || ""]}` : ""}`).join(", ")}` : "");
   status(fieldStatus || "Fields checked.",
     skipped.length ? "info" : "ok");
   await doScan();
+  return results.some((result) => result.outcome === "filled" && result.reason !== "already_set");
 }
 
 interface QuestionRow { question: Question; answer: Answer; outcome: string; }
-async function runQuestions() {
-  if (!bridge) return;
+async function runQuestions(seen = new Set<string>(), rows: QuestionRow[] = []) {
+  if (!bridge) return false;
   const context = await send<PageContext>({ type: "job-context" });
   const discovered = await send<Question[]>({ type: "scan-questions" });
   const questions: Question[] = [];
   const unread: Question[] = [];
   for (const question of discovered) {
+    if (seen.has(question.ref)) continue;
+    seen.add(question.ref);
     const fresh = await send<Question | null>({ type: "read-options", ref: question.ref });
     if (fresh) questions.push({ ...fresh, fieldRefs: question.fieldRefs });
     else unread.push(question);
   }
   const answers = questions.length ? await bridge.answers(context, questions) : [];
   checkRun();
-  const rows: QuestionRow[] = [];
-  questionFields = new Set([...questions, ...unread].flatMap((q) => q.fieldRefs || []));
+  let changed = false;
+  for (const ref of [...questions, ...unread].flatMap((q) => q.fieldRefs || [])) questionFields.add(ref);
   for (const question of [...questions, ...unread]) {
     const answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: unread.includes(question) ? "options_unavailable" : "evidence_missing" };
     let result: ChoiceResult = { ok: false, reason: "none" };
     if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length) {
       result = await send<ChoiceResult>({ type: "choose", question, answer: answer.answer, context });
+      changed ||= result.ok && JSON.stringify(question.current.slice().sort()) !== JSON.stringify(answer.answer.slice().sort());
     }
     rows.push({ question, answer, outcome: result.ok ? "Applied and verified" : result.reason === "none" ? "You choose" : `Kept current value (${result.reason})` });
     await bridge.audit([{ action: "answer", ref: question.ref, outcome: result.ok ? "filled" : "skipped", reason: result.reason }]);
+    checkRun();
   }
   renderQuestions(context, rows);
   const applied = rows.filter((r) => r.outcome === "Applied and verified").length;
@@ -357,6 +372,12 @@ async function runQuestions() {
     ? `Questions: Filled ${applied} of ${rows.length} questions.` + (needYou ? ` ${needYou} need you.` : "")
     : "Questions: No screening questions found.";
   status([fieldStatus, sectionStatus, questionSentence].filter(Boolean).join(" "));
+  return changed;
+}
+
+function sourceChip(detail: HTMLElement, text: string) {
+  const chip = document.createElement("span"); chip.className = "source-tag"; chip.textContent = text;
+  detail.append(document.createTextNode(" "), chip);
 }
 function renderQuestions(context: PageContext, rows: QuestionRow[]) {
   questionRows = [];
@@ -372,9 +393,7 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       detail.append(compatibility);
     } else if (currentAnswer) {
       const value = document.createElement("span"); value.textContent = currentAnswer; detail.append(value);
-      const source = document.createElement("span"); source.className = "source-tag";
-      source.textContent = row.answer.kind === "fact" ? "fact" : row.answer.kind === "saved" ? "saved" : "your value";
-      if (source.textContent) detail.append(source);
+      sourceChip(detail, row.answer.kind === "fact" ? "fact" : row.answer.kind === "saved" ? "saved" : "your value");
       if (row.outcome === "Applied and verified") { const applied = document.createElement("span"); applied.textContent = " · Applied and verified"; detail.append(applied); }
     } else {
       const hints: Record<string, string> = {
@@ -408,10 +427,12 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
         checkRun();
         if (!saved.saved) throw new Error("Aya did not confirm the save");
         row.answer.kind = "saved"; row.answer.reason = "confirmed";
-        detail.textContent = `${answer.join(", ")} · Applied and verified · ${saved.applicable ? "Saved for this context" : "Saved; confirmation required next time"}`;
-        const savedTag = document.createElement("span"); savedTag.className = "source-tag"; savedTag.textContent = "saved"; detail.append(savedTag);
+        const savedText = saved.applicable ? "Saved for this context" : "Saved; confirmation required next time";
+        const appliedText = `${answer.join(", ")} · Applied and verified`;
+        detail.textContent = appliedText;
+        sourceChip(detail, savedText);
         renderedRow.group = "Filled";
-        status(detail.textContent, "ok"); renderGroups();
+        status(`${appliedText} · ${savedText}`, "ok"); renderGroups();
       } catch (error) { status(`Applied and verified, but saving failed: ${(error as Error).message}`, "error"); }
     });
     if (row.question.kind === "text") {
@@ -505,12 +526,20 @@ $("fill-all").addEventListener("click", () => exclusive(async () => {
   flatOutcomes.clear(); flatRows = []; questionRows = []; questionFields.clear(); phaseRows = []; fieldStatus = ""; sectionStatus = "";
   $("questions").replaceChildren();
   status("Filling fields…");
-  const current = await doScan();
-  await run(current.fields);
-  await runSections();
-  $("progress").hidden = false;
-  $("progress-label").textContent = "Answering questions…";
-  await runQuestions();
+  const seenFields = new Set<string>(), seenQuestions = new Set<string>();
+  const rows: QuestionRow[] = [];
+  for (let pass = 0; pass < 3; pass++) {
+    checkRun();
+    const current = await doScan();
+    const fresh = current.fields.filter((field) => !field.disabled && !seenFields.has(field.ref));
+    for (const field of fresh) seenFields.add(field.ref);
+    let changed = await run(fresh);
+    if (pass === 0) changed = await runSections() || changed;
+    $("progress").hidden = false;
+    $("progress-label").textContent = "Answering questions…";
+    changed = await runQuestions(seenQuestions, rows) || changed;
+    if (!changed) break;
+  }
 }));
 $("apply-sections").addEventListener("click", () => exclusive(runSections));
 $("cancel").addEventListener("click", () => {

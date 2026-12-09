@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Engineer application</title></head><body>
+<h1>Engineer application</h1>
+<form id="application">
+  <div><label for="state">State</label><select id="state"><option value="">Choose…</option><option>North Province</option></select></div>
+  <div id="city-row" hidden><label for="city">Which city would you work in?</label><select id="city" disabled><option value="">Choose…</option><option>River City</option></select></div>
+  <button type="submit">Submit</button>
+</form>
+<script>
+window.__submitCount = 0;
+document.getElementById('application').addEventListener('submit', (event) => { event.preventDefault(); window.__submitCount++; });
+document.getElementById('state').addEventListener('change', () => {
+  document.getElementById('city-row').hidden = false;
+  document.getElementById('city').disabled = false;
+});
+</script>
+</body></html>
