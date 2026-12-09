@@ -1,5 +1,10 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-09 — Career S3c merged
+
+2026-12-09 — Career S3c accepted and merged (0e98f99): generic question text (preceding label blocks, numbering stripped), ARIA + react-select comboboxes, text/number questions, one-click Fill (no Scan), ask-once answers saved per question, availability rule from study_mode, paired `POST /browser/snapshot` into data/career/form-corpus, cleaner panel. Real micro1 DOM fixture + real react-select with the page's own options; extension **85/85**, backend **3261 passed / 10 skipped**; Codex review approve; semi-live run with the real backend (:7777) on the micro1 DOM: 8/8 questions found, Q2 = Yes (availability), 7 personal facts under Needs you.
+Not verified: the logged-in live micro1 page; the snapshot button in the user's Chrome.
+
 ## 2026-12-09 — S3b follow-up (browser acceptance pending)
 
 - Checked all seven round-1 findings. Completed UD trigger/dropdown/option selectors and the supplied
@@ -1191,5 +1196,3 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/00-STATUS-befor
 
 - 2026-12-08 — S3b review fixes: affirmative country-bound authorization, Formily/UD widgets, URL-derived job/city context, self-ID fact invalidation, agreement surveys, corrected proficiency candidates and fallback application identity. Backend 107 passed/1 skipped; typecheck/build and 7 in-process extension tests pass. Browser tests remain blocked by localhost EPERM (33 startup failures); unsandboxed approval rejected. No submission/commit or production data writes.
 
-- 2026-12-09 — Career S3c implementation in worktree: generic ordered/text questions, shared react-select context/ownership guards, grouped Fill, exact unclassified remembrance and private paired snapshots. Backend 158 passed; extension typecheck/build and 24 in-process checks passed. Acceptance pending: registry/network and outside-sandbox browser approvals rejected; regenerate extension lockfile and run real-widget/browser/private corpus gates. No production writes or commit.
-- 2026-12-09 — S3c final verification: backend **159 passed** (including third-party scope preservation); full direct extension run **24 passed / 50 failed at sandbox listener/browser startup**. Acceptance remains pending; npm test cannot bundle missing react-select and the lockfile still needs registry-backed regeneration.

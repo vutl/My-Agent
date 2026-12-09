@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-09 — Career S3c accepted and merged (0e98f99): generic question text (preceding label blocks, numbering stripped), ARIA + react-select comboboxes, text/number questions, one-click Fill (no Scan), ask-once answers saved per question, availability rule from study_mode, paired `POST /browser/snapshot` into data/career/form-corpus, cleaner panel. Real micro1 DOM fixture + real react-select with the page's own options; extension **85/85**, backend **3261 passed / 10 skipped**; Codex review approve; semi-live run with the real backend (:7777) on the micro1 DOM: 8/8 questions found, Q2 = Yes (availability), 7 personal facts under Needs you.
 - 2026-12-09 S3b follow-up: completed exact UD selectors/fixture and ordered language candidates;
   moved Cancel outside section progress so delayed answer requests remain cancellable. New unit
   regressions failed before the fixes and pass afterward. Backend 15 + 92 passed, 1 geography skip;
@@ -544,5 +545,3 @@ Older entries (before 2026-10-13): `docs/archive/handoff-history/04-DONE-before-
 
 - 2026-12-08 — S3b review mechanisms and regressions added for negative/uncertain authorization, exact UD class structure, job_post_detail/city_info, general self-ID phrasing, subjective agreement surveys, all language levels and fallback saved scopes. Backend 107 passed/1 skipped; extension typecheck/build and 7 in-process checks pass; Graphify updated. Browser fixture acceptance remains unverified.
 
-- 2026-12-09 — Career S3c implementation in worktree: generic ordered/text questions, shared react-select context/ownership guards, grouped Fill, exact unclassified remembrance and private paired snapshots. Backend 158 passed; extension typecheck/build and 24 in-process checks passed. Acceptance pending: registry/network and outside-sandbox browser approvals rejected; regenerate extension lockfile and run real-widget/browser/private corpus gates. No production writes or commit.
-- 2026-12-09 — S3c final verification: backend **159 passed** (including third-party scope preservation); full direct extension run **24 passed / 50 failed at sandbox listener/browser startup**. Acceptance remains pending; npm test cannot bundle missing react-select and the lockfile still needs registry-backed regeneration.
