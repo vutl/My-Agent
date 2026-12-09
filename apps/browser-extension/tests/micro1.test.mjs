@@ -36,6 +36,21 @@ test("unchanged capture yields all eight complete questions in document order", 
   assert.deepEqual((await call({ type: "read-options", ref: scan[0].ref })).options, []);
 });
 
+test("live React labels split into text nodes (\"Q\", \"2\", \".\") still give the plain question", async () => {
+  // Seen on the live site 2026-12-09: a saved capture merges these nodes, the live DOM does not.
+  await page.evaluate(() => {
+    for (const label of document.querySelectorAll("form label")) {
+      const first = label.firstChild;
+      const match = first?.nodeType === Node.TEXT_NODE && /^\s*Q(\d+)\.\s*$/.exec(first.textContent);
+      if (!match) continue;
+      first.replaceWith(document.createTextNode("Q"), document.createTextNode(match[1]), document.createTextNode("."));
+    }
+  });
+  const scan = await call({ type: "scan-questions" });
+  assert.deepEqual(scan.map(({ question, kind, options }) => ({ question, kind, options })),
+    JSON.parse(readFileSync(join(ROOT, "fixtures/micro1.expect.json"))));
+});
+
 test("numeric text is constrained, verified, and remains protected after a user edit", async () => {
   const q = await read(0), context = await call({ type: "job-context" });
   for (const answer of ["1000", "NaN", "", "1.5", " "]) {

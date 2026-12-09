@@ -421,7 +421,13 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       button.addEventListener("click", () => applyAnswer([input.value])); editor.append(input, button);
     } else {
       const chosen = new Set(row.answer.answer);
-      for (const option of row.question.options) {
+      if (!row.question.multi && row.question.options.length > 8) {
+        // Long lists (provinces, districts…) read better as a dropdown than as a wall of buttons.
+        const select = document.createElement("select"); select.setAttribute("aria-label", "Your answer");
+        select.append(new Option("Choose…", ""), ...row.question.options.map((option) => new Option(option, option, false, chosen.has(option))));
+        select.addEventListener("change", () => { if (select.value) applyAnswer([select.value]); });
+        editor.append(select);
+      } else for (const option of row.question.options) {
         const button = document.createElement("button"); button.textContent = option;
         if (chosen.has(option)) { button.setAttribute("aria-pressed", "true"); button.classList.add("selected"); }
         if (row.question.multi) {
@@ -439,7 +445,8 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       }
     }
     let changeControl: HTMLButtonElement | null = null;
-    if (row.answer.kind === "guess") {
+    // Answered rows (guesses, filled values) keep their controls folded behind Change.
+    if (row.answer.kind === "guess" || renderedRow.group === "Filled") {
       editor.hidden = true;
       const change = document.createElement("button"); change.textContent = "Change";
       change.addEventListener("click", () => { editor.hidden = !editor.hidden; }); changeControl = change;

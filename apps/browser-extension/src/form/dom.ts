@@ -20,8 +20,13 @@ export function textOf(node: Node | null, announcements = widgetAnnouncementNode
   if (SKIP_TEXT.has(element.tagName) || element.getAttribute("aria-hidden") === "true") return "";
   // Hidden hints inside a label ("No location found") are not part of what the user reads.
   if ((element as HTMLElement).hidden || (element.isConnected && getComputedStyle(element).display === "none")) return "";
-  let out = "";
-  for (const child of Array.from(element.childNodes)) out += " " + textOf(child, announcements);
+  // Adjacent text nodes are one run of text (React renders `Q{n}.` as "Q", "2", "."): join them without a space.
+  let out = "", previousText = false;
+  for (const child of Array.from(element.childNodes)) {
+    const isText = child.nodeType === Node.TEXT_NODE;
+    out += (isText && previousText ? "" : " ") + textOf(child, announcements);
+    previousText = isText;
+  }
   return out;
 }
 
@@ -101,7 +106,7 @@ export function nearbyText(element: Element): string {
 
 /** Keep the complete question; only an anchored question number is presentation. */
 export function questionText(value: string): string {
-  return value.replace(/\s+/g, " ").trim().replace(/^(?:Q(?:uestion)?\s*)?\d+[.)：:]\s*/i, "").trim().slice(0, 4000);
+  return value.replace(/\s+/g, " ").trim().replace(/^(?:Q(?:uestion)?\s*)?\d+\s*[.)：:]\s*/i, "").replace(/\s*[:：]$/, "").trim().slice(0, 4000);
 }
 
 export function optionLabel(element: Element): string {
