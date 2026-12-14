@@ -25,9 +25,9 @@ from app.agents.research_report_math import typst_string as s
 from app.career.profile import Fact, Profile
 
 SECTION_TITLES = {
-    "summary": "Interest & Objective", "publications": "Publications", "education": "Education",
-    "experience": "Work Experience", "projects": "Projects", "certifications": "Certifications",
-    "skills": "Skills",
+    "summary": "Summary", "publications": "Publications", "education": "Education",
+    "experience": "Experience", "research": "Research Experience", "projects": "Projects",
+    "certifications": "Certifications", "skills": "Technical Skills",
 }
 FONT = ("Times New Roman", "Libertinus Serif")
 
@@ -97,7 +97,7 @@ def resolve(profile: Profile, plan: CVPlan) -> dict:
     def project_content(project, project_plan):
         bullets = project_plan.bullets if project_plan and project_plan.bullets is not None else _bullets(project.bullets)
         return dict(name=project.name, role=project.role, dates=_dates(project.start, project.end),
-                    summary=project.summary, bullets=bullets)
+                    summary=project.summary, url=project.url, bullets=bullets)
 
     experience = []
     for job_plan in (plan.experience if plan.experience is not None else [JobPlan(id=j) for j in jobs]):
@@ -107,7 +107,7 @@ def resolve(profile: Profile, plan: CVPlan) -> dict:
         projects = {p.id: p for p in job.projects if p.status != "suggested"}
         chosen = job_plan.projects if job_plan.projects is not None else [ProjectPlan(id=p) for p in projects]
         experience.append(dict(
-            org=job.org, role=job.role, dates=_dates(job.start, job.end), summary=job.summary,
+            org=job.org, kind=job.kind, role=job.role, dates=_dates(job.start, job.end), summary=job.summary,
             bullets=job_plan.bullets if job_plan.bullets is not None else _bullets(job.bullets),
             projects=[project_content(projects[p.id], p) for p in chosen if p.id in projects]))
     project_plans = plan.projects if plan.projects is not None else [ProjectPlan(id=p) for p in standalone]
@@ -205,6 +205,14 @@ def typst_source(content: dict, *, compact: bool = False) -> str:
         return ("#bullets(" + ", ".join(rich(b.text, [p for i in b.fact_ids for p in emphasis.get(i, [])])
                                         for b in items) + ")\n") if items else ""
 
+    def project_role(project, *, include_dates=False):
+        detail = " · ".join(filter(None, [project["role"], project["dates"] if include_dates else ""]))
+        parts = [f"#{s(detail)}"] if detail else []
+        if project["url"]:
+            label = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", project["url"]).rstrip("/")
+            parts.append(f"#link({s(project['url'])}, {s(label)})")
+        return "#role([" + '#" | "'.join(parts) + "])" if parts else ""
+
     for section in content["order"]:
         if section == "summary" and content["summary"]:
             out.append(f'#section("{SECTION_TITLES[section]}")\n#{rich(content["summary"].text)}')
@@ -215,7 +223,7 @@ def typst_source(content: dict, *, compact: bool = False) -> str:
                 head += [f"#{s(p.title)}"] if p.title else []
                 head += [f"#strong({s(p.venue)})"] if p.venue else []
                 line = '#" - "'.join(head) + (f'#" "#emph({s(p.date)})' if p.date else "")
-                out.append(f"#bullets([{line}" + (f" \\ #{rich(p.summary)}" if p.summary else "") + "])")
+                out.append(f"#par[{line}]")
         elif section == "education" and content["education"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
             for e in content["education"]:
@@ -223,9 +231,11 @@ def typst_source(content: dict, *, compact: bool = False) -> str:
                 if e.degree:
                     out.append(f"#role({s(e.degree)})")
                 out.append(bullets(_bullets(e.notes)))
-        elif section == "experience" and content["experience"]:
+        elif section in ("experience", "research") and any(
+            job["kind"] == ("work" if section == "experience" else "research") for job in content["experience"]
+        ):
             out.append(f'#section("{SECTION_TITLES[section]}")')
-            for job in content["experience"]:
+            for job in (j for j in content["experience"] if j["kind"] == ("work" if section == "experience" else "research")):
                 out.append(f"#entry({s(job['org'])}, {s(job['dates'])})")
                 if job["role"]:
                     out.append(f"#role({s(job['role'])})")
@@ -234,9 +244,7 @@ def typst_source(content: dict, *, compact: bool = False) -> str:
                 out.append(bullets(job["bullets"]))
                 for project in job["projects"]:
                     out.append(f"#project({s(project['name'])})")
-                    if project["role"] or project["dates"]:
-                        detail = " · ".join(filter(None, [project["role"], project["dates"]]))
-                        out.append(f"#role({s(detail)})")
+                    out.append(project_role(project, include_dates=True))
                     if project["summary"]:
                         out.append(f"#block(above: 0.4em, below: 0.4em, {rich(project['summary'])})")
                     out.append(bullets(project["bullets"]))
@@ -244,18 +252,17 @@ def typst_source(content: dict, *, compact: bool = False) -> str:
             out.append(f'#section("{SECTION_TITLES[section]}")')
             for project in content["projects"]:
                 out.append(f"#entry({s(project['name'])}, {s(project['dates'])})")
-                if project["role"]:
-                    out.append(f"#role({s(project['role'])})")
+                out.append(project_role(project))
                 if project["summary"]:
                     out.append(f"#block(above: 0.4em, below: 0.4em, {rich(project['summary'])})")
                 out.append(bullets(project["bullets"]))
         elif section == "certifications" and content["certifications"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
-            out.append(bullets(_bullets(content["certifications"])))
+            out.append("#par[" + '#" | "'.join(rich(c.text, c.emphasis)[1:-1] for c in content["certifications"]) + "]")
         elif section == "skills" and content["skills"]:
             out.append(f'#section("{SECTION_TITLES[section]}")')
             for group, items in content["skills"].items():
-                out.append(f'#bullets([#strong({s(group)}): #{s(", ".join(items))}])')
+                out.append(f'#par[#strong({s(group)}): #{s(", ".join(items))}]')
     return "\n".join(out) + "\n"
 
 
