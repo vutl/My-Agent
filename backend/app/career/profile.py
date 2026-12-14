@@ -99,6 +99,7 @@ class Project(BaseModel):
 class Experience(BaseModel):
     id: str
     org: str
+    kind: Literal["work", "research"] = "work"
     role: str = ""
     start: str = ""
     end: str = ""
@@ -165,7 +166,7 @@ class Profile(BaseModel):
     preferences: dict[str, str] = Field(default_factory=dict)
     questions: list[Question] = Field(default_factory=list)
     section_order: list[str] = Field(default_factory=lambda: [
-        "summary", "publications", "education", "experience", "projects", "certifications", "skills"])
+        "summary", "education", "skills", "experience", "research", "projects", "publications", "certifications"])
 
     @model_validator(mode="after")
     def _unique_ids(self):

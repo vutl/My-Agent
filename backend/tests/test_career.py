@@ -103,6 +103,49 @@ def test_cv_preamble_has_readable_spacing_and_semantic_hanging_bullets():
     assert 'grid(' not in source and 'table(' not in source
 
 
+def test_standard_sections_order_kinds_and_project_links():
+    profile = make_profile(
+        experience=[
+            dict(id="r1", org="Research One", kind="research"),
+            dict(id="w1", org="Work One", projects=[dict(id="nested", name="Nested", role="Lead",
+                                                          url="https://example.com/nested/")]),
+            dict(id="r2", org="Research Two", kind="research"),
+        ],
+        projects=[dict(id="side", name="Side", role="Developer", url="http://example.com/side/")],
+    )
+    assert profile.experience[1].kind == "work"
+    with pytest.raises(ValueError):
+        make_profile(experience=[dict(id="bad", org="Bad", kind="other")])
+    plan = CVPlan(experience=[{"id": "r2"}, {"id": "w1"}, {"id": "r1"}])
+    source = typst_source(resolve(profile, plan))
+    headings = ['#section("' + title + '")' for title in (
+        "Summary", "Education", "Technical Skills", "Experience", "Research Experience",
+        "Projects", "Publications", "Certifications")]
+    assert [source.index(h) for h in headings] == sorted(source.index(h) for h in headings)
+    assert source.index('"Work One"') < source.index('"Research Two"') < source.index('"Research One"')
+    assert '#role([#"Lead"#" | "#link("https://example.com/nested/", "example.com/nested")])' in source
+    assert '#role([#"Developer"#" | "#link("http://example.com/side/", "example.com/side")])' in source
+    profile.section_order = ["research", "unknown", "experience"]
+    explicit = typst_source(resolve(profile, plan))
+    assert explicit.index('"Research Experience"') < explicit.index('"Experience"')
+    assert '#section("Summary")' not in explicit and "unknown" not in explicit
+
+
+@needs_typst
+def test_publications_skills_and_certifications_are_paragraphs(tmp_path):
+    profile = make_profile()
+    profile.publications[0].summary = "Private publication summary for tailoring"
+    profile.certifications[0].emphasis = ["TOEIC 935"]
+    rendered = render(profile, CVPlan(), tmp_path / "out")
+    source = rendered.source.read_text()
+    assert '#par[#strong("First Author")#" - "#"A Paper"#" - "#strong("Conf 2026")#" "#emph("3/2026")]' in source
+    assert '#par[#strong("Coding"): #"Python, PyTorch, SQL"]' in source
+    assert '#par[#strong("TOEIC 935")#": 2026"#" | "#"French DELF B1: 2021"]' in source
+    assert "Private publication summary for tailoring" not in source + rendered.text
+    assert "First Author - A Paper - Conf 2026 3/2026" in " ".join(rendered.text.split())
+    assert profile.publications[0].summary == "Private publication summary for tailoring"
+
+
 @needs_typst
 @pytest.mark.parametrize("extra_bullets", [0, 14])
 def test_long_master_cv_fits_two_pages_without_removing_content(tmp_path, extra_bullets):
