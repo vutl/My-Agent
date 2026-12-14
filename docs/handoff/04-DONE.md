@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-11-18)
+- 2026-12-15 — CV renderer: standard resume structure (Summary, Education, Technical Skills, Experience, Research Experience, Projects with repo links, one-line Publications and Certifications). Master CV re-rendered from the user's AI Engineer wording; 2 pages, nothing trimmed.
 - 2026-12-09 — S3d merged (City filled after State on live micro1); S3e sourced guesses applied immediately, confirm only saves.
 - 2026-12-09 — Career S3e adds ordered option matching, ranked reuse of confirmed answers, and model
   guesses with validated evidence indices. Saved or profile evidence is displayed before confirmation.
