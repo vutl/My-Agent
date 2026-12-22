@@ -126,3 +126,19 @@ def test_profile_entries_normalise_dates_degrees_and_split_internships(tmp_path)
     assert data["internship"][0]["title"] == "AI Engineer Internship" and data["internship"][0]["end"] == "2023-05"
     assert [(item["language"], item["level"]) for item in entries(profile)["language"]] == [("English", "B2"), ("French", "B1")]
     assert entries(profile)["language"][0]["proficiency_candidates"][0] == "Professional working"
+
+
+def test_answer_routes_accept_the_reasoning_contract_and_reject_unknown_keys(tmp_path):
+    _, client, auth = setup(tmp_path)
+    question = dict(ref="q1", question="Anything else? (optional)", kind="text", input="textarea", options=[],
+                    helper="0/2000", placeholder="Optional", required=False, max_length=2000)
+    batch = dict(url="https://jobs.example/apply", job=dict(description="About us"), questions=[question],
+                 features=["reasoning"], answered=[dict(question="Earlier question", answer=["[draft]"])])
+    for route, body in [("/browser/answers", dict(batch, features=[])), ("/browser/answers/save", dict(
+            url=batch["url"], question=question, answer=["Text"], remember="application"))]:
+        assert client.post(route, json=body).status_code == 401
+        assert client.post(route, json=dict(body, unexpected=True), headers=auth).status_code == 422
+    assert client.post("/browser/answers", json=dict(batch, features=[]), headers=auth).json()["answers"][0]["kind"] == "none"
+    saved = client.post("/browser/answers/save", headers=auth, json=dict(url=batch["url"], question=question, answer=["Text"],
+                                                                         remember="application")).json()
+    assert saved == dict(saved=False, applicable=False, reason="no_job_identity")
