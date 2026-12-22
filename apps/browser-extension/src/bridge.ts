@@ -51,7 +51,7 @@ function legacyContext(context: PageContext): PageContext {
 
 /** An HTTP failure from Aya; `status` lets callers tell a contract mismatch (422) from other errors. */
 export class BridgeError extends Error {
-  constructor(message: string, readonly status: number) { super(message); this.name = "BridgeError"; }
+  constructor(message: string, readonly status: number, readonly detail?: unknown) { super(message); this.name = "BridgeError"; }
 }
 function detailText(detail: unknown): string {
   if (typeof detail === "string") return detail;
@@ -60,7 +60,25 @@ function detailText(detail: unknown): string {
     : JSON.stringify(item)).join("; ");
   return detail === undefined || detail === null ? "" : JSON.stringify(detail);
 }
-const isContractError = (error: unknown) => error instanceof BridgeError && error.status === 422;
+/**
+ * An older backend rejecting the newer shape: a 422 whose detail names unknown keys or unknown literal
+ * values. Value errors (the answer budget, a too-long answer) are real failures and are not retried.
+ */
+const isContractError = (error: unknown) => error instanceof BridgeError && error.status === 422 && Array.isArray(error.detail)
+  && error.detail.some((item) => item && typeof item === "object" && ["extra_forbidden", "literal_error"].includes((item as { type?: unknown }).type as string));
+
+/** Keys the backend fills with defaults before it measures the body (model_dump_json writes them all). */
+const JOB_DEFAULTS = { posting_id: "", title: "", company: "", country: "", city: "", location: "", text: "", description: "" };
+const QUESTION_DEFAULTS = { input: null, placeholder: "", helper: "", max_length: null, min_length: null, step: null, min: null, max: null, required: null };
+/** Python writes whole floats as "3.0" where JS writes "3": a few characters per numeric key. */
+const FLOAT_SLACK = 12;
+/** The body's length as the backend counts it, with every default field written out. */
+export function backendSize(body: { job?: object; questions?: object[]; answered?: object[] } & Record<string, unknown>): number {
+  const full = { ...body, job: { ...JOB_DEFAULTS, ...(body.job || {}) },
+    questions: (body.questions || []).map((q) => ({ ...QUESTION_DEFAULTS, ...q })),
+    answered: (body.answered || []).map((item) => ({ section: "", ...item })) };
+  return JSON.stringify(full).length + FLOAT_SLACK * (body.questions || []).length;
+}
 
 export interface Settings {
   backend: string;
@@ -96,13 +114,14 @@ export class Bridge {
       headers: { ...(init.headers || {}), Authorization: `Bearer ${this.settings.token}` },
     });
     if (!response.ok) {
-      let detail = `${response.status}`;
+      let detail = `${response.status}`, raw: unknown;
       try {
-        detail = detailText((await response.json()).detail) || detail;
+        raw = (await response.json()).detail;
+        detail = detailText(raw) || detail;
       } catch {
         /* not JSON */
       }
-      throw new BridgeError(detail, response.status);
+      throw new BridgeError(detail, response.status, raw);
     }
     return response;
   }
@@ -127,14 +146,15 @@ export class Bridge {
 
   /**
    * Asks Aya for answers with the reasoning contract. `answered` is trimmed first (oldest out) when the
-   * body nears the backend budget. A 422 (an older backend) is retried once in the old shape.
+   * body, measured as the backend measures it, nears the budget. A contract 422 (an older backend that
+   * rejects the new keys) is retried once in the old shape; other errors, the budget included, are raised.
    */
   async answers(context: PageContext, questions: Question[], answered: Answered[] = []): Promise<Answer[]> {
     const wire = questions.map(wireQuestion);
     let earlier = answered.slice(-ANSWERED_MAX).map((item) => ({ question: cut(item.question), section: cut(item.section),
       answer: item.answer.slice(0, 100).map((value) => cut(value)) }));
     const body = () => ({ ...context, questions: wire, features: [...FEATURES], ...(earlier.length ? { answered: earlier } : {}) });
-    while (earlier.length && JSON.stringify(body()).length > ANSWER_BUDGET * 0.95) earlier = earlier.slice(1);
+    while (earlier.length && backendSize(body()) > ANSWER_BUDGET * 0.95) earlier = earlier.slice(1);
     try {
       return (await (await this.post("/browser/answers", body())).json()).answers;
     } catch (error) {
@@ -145,7 +165,8 @@ export class Bridge {
 
   /**
    * Saves a confirmed answer. "application" keeps it to this job (drafts, volatile answers). An older
-   * backend (422) gets the old shape; there an application save omits `remember`, which keeps job scope.
+   * backend (contract 422) gets the old shape; there an application save omits `remember`, which keeps job
+   * scope. A value 422 (the answer itself is rejected) is raised as is.
    */
   async saveAnswer(context: PageContext, question: Question, answer: string[], remember: Remember = "question"): Promise<SaveResult> {
     try {

@@ -4,7 +4,9 @@
  */
 
 import { Answer, Answered, Bridge, DocumentInfo, loadSettings, Remember, saveSettings } from "./bridge";
-import { answerCap, DRAFT_PREVIEW, TEXTAREA_MAX } from "./form/limits";
+import { answerCap, DRAFT_PREVIEW } from "./form/limits";
+import { sameJob } from "./form/job";
+import { sensitiveText } from "./form/sensitive";
 import type { ActionResult, Field, Scan } from "./form/types";
 import type { ChoiceResult, PageContext, Question } from "./form/questions";
 import type { Snapshot } from "./form/snapshot";
@@ -349,13 +351,18 @@ const NO_JOB_IDENTITY = "Aya can’t tell which job this is (no posting id, or t
 
 /**
  * Earlier passes' answers, sent as read-only context. Text the user typed on the page stays out (only
- * choices are read from the page); long text and drafts go as a marker only, never their text.
+ * choices are read from the page); long text and drafts go as a marker only, never their text. Rule
+ * answers (`fact`: authorization, self-identification…) stay out, since Aya already holds the profile, and
+ * so does any row about a sensitive topic (self-ID, visas, pay, age…), whoever answered it.
  */
 function answeredContext(rows: QuestionRow[]): Answered[] {
   return rows.flatMap((row) => {
+    if (row.answer.kind === "fact") return [];
     const applied = row.outcome === APPLIED;
     const value = applied ? row.answer.answer : row.question.kind === "choice" ? row.question.current : [];
     if (!value.length || value.every((v) => !v.trim())) return [];
+    const q = row.question;
+    if (sensitiveText(q.question, q.section, q.helper, q.placeholder, ...q.options, ...value)) return [];
     const marker = applied && !!row.answer.draft || row.question.input === "textarea";
     return [{ question: row.question.question, section: row.question.section, answer: marker ? ["[draft]"] : value }];
   });
@@ -492,7 +499,7 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       if (!bridge) return;
       if (!answer.length || answer.some((a) => !a.trim())) return status("Enter an answer first.");
       const freshContext = await send<PageContext>({ type: "job-context" });
-      if (JSON.stringify(freshContext) !== JSON.stringify(context)) throw new Error("Application changed; press Fill again.");
+      if (!sameJob(freshContext, context)) throw new Error("Application changed; press Fill again.");
       const fresh = await send<Question | null>({ type: "read-options", ref: row.question.ref });
       if (!fresh || !sameQuestion(fresh, row.question)) throw new Error("Question changed; press Fill again.");
       const expectedCurrent = row.outcome === APPLIED ? row.answer.answer : row.question.current;
@@ -520,11 +527,14 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
     const keepDraft = () => exclusive(async () => {
       if (!bridge) return;
       const freshContext = await send<PageContext>({ type: "job-context" });
-      if (JSON.stringify(freshContext) !== JSON.stringify(context)) throw new Error("Application changed; press Fill again.");
+      if (!sameJob(freshContext, context)) throw new Error("Application changed; press Fill again.");
       const fresh = await send<Question | null>({ type: "read-options", ref: row.question.ref });
       if (!fresh || !sameQuestion(fresh, row.question)) throw new Error("Question changed; press Fill again.");
       const value = fresh.current[0] || "";
-      if (fresh.current.length !== 1 || !value.trim() || value.length > TEXTAREA_MAX) return status("The field is empty or too long to save; edit it on the page.", "error");
+      if (fresh.current.length !== 1 || !value.trim()) return status("The field is empty; write your answer on the page first.", "error");
+      // The same cap Aya applies on save: the input type's cap, lowered by the field's own limit.
+      const cap = Math.min(answerCap(fresh.input), fresh.maxLength ?? Infinity);
+      if (value.length > cap) return status(`The field holds ${value.length} characters; Aya can save at most ${cap} here. Shorten it on the page.`, "error");
       const result = await bridge.saveAnswer(context, fresh, [value], "application");
       checkRun();
       await bridge.audit([{ action: "answer", ref: fresh.ref, outcome: result.saved ? "filled" : "failed", reason: result.saved ? "verified" : "none", ...answerAudit(row.answer) }]);

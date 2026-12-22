@@ -1,6 +1,7 @@
 /** Independent question handles. Page strings are data; choices always use exact option labels. */
 import { helperText, optionLabel, privateText, questionLabel, rendered, requiredMark, sectionOf, titleNear, visible } from "./dom";
 import { answerCap } from "./limits";
+import { sameJob } from "./job";
 import { errorOf, Registry } from "./scan";
 import { encode, owned, remember } from "./ownership";
 import { closePopups, COMBOS, comboFamily, comboHasUncommittedInput, comboMultiple, comboOptions, comboRoot, comboSelections, fillText, openCombo, press, sleep, waitFor, widgetContextExclusions } from "./widgets";
@@ -63,6 +64,8 @@ function usable(element: HTMLElement): boolean {
 function textInput(root: HTMLElement): "text" | "number" | "textarea" {
   return root instanceof HTMLTextAreaElement ? "textarea" : (root as HTMLInputElement).type === "number" ? "number" : "text";
 }
+/** Wire value for step="any": not a whole number, so the backend accepts decimal answers. */
+export const ANY_STEP = 0.000001;
 const attrNumber = (element: Element, name: string) => {
   const raw = element.getAttribute(name);
   const value = raw === null || raw.trim() === "" ? NaN : Number(raw);
@@ -78,7 +81,8 @@ function textLimits(control: HTMLInputElement | HTMLTextAreaElement): Partial<Qu
   if (control.minLength > 0 && (out.maxLength === undefined || control.minLength <= out.maxLength)) out.minLength = Math.min(control.minLength, cap);
   if (control instanceof HTMLInputElement && control.type === "number") {
     for (const name of ["step", "min", "max"] as const) {
-      const value = attrNumber(control, name);
+      // step="any" allows any decimal: sent as a tiny non-integer step (a missing step means whole numbers).
+      const value = name === "step" && /^\s*any\s*$/i.test(control.getAttribute("step") || "") ? ANY_STEP : attrNumber(control, name);
       if (value !== undefined && (name !== "step" || value > 0)) out[name] = value;
     }
   }
@@ -182,8 +186,8 @@ export class Questions {
     const fail = (reason: string): ChoiceResult => ({ ok: false, reason });
     if (!target || this.blocked) return fail("stale");
     const epoch = this.epoch;
-    const freshContext = await jobContext();
-    if (JSON.stringify(freshContext) !== JSON.stringify(page)) return fail("stale");
+    // Same job, not the same page text: a live counter next to a field Aya just wrote must not stale the rest.
+    if (!sameJob(await jobContext(), page)) return fail("stale");
     const initial = selections(target);
     let expectedCurrent = initial;
     // Helper text is not compared: counters change while the user types.

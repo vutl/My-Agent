@@ -208,8 +208,7 @@ test("the first request asks for reasoning; pass 2 sends earlier answers as cont
   assert.deepEqual(second.questions.map((q) => q.ref), ["q4"]);
   assert.deepEqual(second.answered, [
     { question: "Why do you want to join?", section: "Questions", answer: ["[draft]"] },
-    { question: "Which plan are you on?", section: "", answer: ["Plus"] },
-  ]);
+  ], "rule answers (facts) stay out: Aya already holds the profile");
 });
 
 test("the text editor is a textarea for long answers and takes maxLength from the question", async () => {
@@ -243,7 +242,58 @@ test("answered context leaves out text the user typed on the page but keeps page
   { discover: (current) => current.get("q7").length ? [typed, chosen, fact, late] : [typed, chosen, fact] });
   assert.deepEqual(panel.answerBodies[1].answered, [
     { question: "Which plan are you on?", section: "", answer: ["Free"] },
-    { question: "Can you travel?", section: "", answer: ["Yes"] },
   ]);
   assert.ok(!JSON.stringify(panel.answerBodies).includes("private typed value"));
+});
+
+test("answered context never carries self-ID, authorization, sponsorship or pay rows, whoever answered them", async () => {
+  const gender = { ref: "q10", kind: "choice", question: "Gender", section: "Voluntary self-identification", options: ["Female", "Male", "Decline"], current: ["Female"], multi: false };
+  const disability = { ref: "q11", kind: "choice", question: "Do you have a condition?", section: "", options: ["Yes, I have a disability", "No"], current: ["Yes, I have a disability"], multi: false };
+  const sponsor = { ref: "q12", kind: "choice", question: "Will you require sponsorship?", section: "", options: ["Yes", "No"], current: [], multi: false };
+  const pay = { ref: "q13", kind: "choice", question: "Expected range", section: "", options: ["$100k-$120k", "$120k-$140k"], current: ["$120k-$140k"], helper: "Annual salary", multi: false };
+  const okRow = { ...plan, current: ["Free"] };
+  const late = { ref: "q4", kind: "choice", question: "Which tier next?", section: "", options: ["Free", "Plus"], current: [], multi: false };
+  const all = [gender, disability, sponsor, pay, okRow];
+  const panel = await reasoningPanel(all, (questions) => questions.map((q) => q.ref === "q12"
+    ? { ref: "q12", answer: ["Yes"], kind: "guess", reason: "inferred_from_profile" } : { ref: q.ref, answer: [], kind: "none", reason: "evidence_missing" }),
+  { discover: (current) => current.get("q12").length ? [...all, late] : all });
+  assert.equal(panel.answerBodies.length, 2);
+  assert.deepEqual(panel.answerBodies[1].answered, [{ question: "Which plan are you on?", section: "", answer: ["Free"] }]);
+  const sent = JSON.stringify(panel.answerBodies[1].answered);
+  for (const word of ["Female", "disability", "sponsorship", "120k"]) assert.ok(!sent.includes(word), word);
+});
+
+test("Looks good refuses a draft longer than the field's cap without calling Aya", async () => {
+  const headline = { ref: "q5", kind: "text", input: "text", question: "Tell us about yourself", section: "", options: [], current: [], multi: false };
+  const panel = await reasoningPanel([headline], [{ ...draftAnswer, ref: "q5", answer: ["A short draft from the profile."] }]);
+  panel.current.set("q5", ["x".repeat(700)]);
+  await button(group(panel, "Check these"), "Looks good — save for this job").click();
+  assert.equal(panel.saveRequests.length, 0, "nothing is sent");
+  assert.match(panel.elements.get("status").textContent, /holds 700 characters; Aya can save at most 500/);
+  const limited = { ...essay, maxLength: 300 };
+  const second = await reasoningPanel([limited], [draftAnswer]);
+  second.current.set("q1", ["y".repeat(301)]);
+  await button(group(second, "Check these"), "Looks good — save for this job").click();
+  assert.equal(second.saveRequests.length, 0);
+  assert.match(second.elements.get("status").textContent, /at most 300/);
+});
+
+test("a live counter changing the page text does not block Looks good when the job has an identity", async () => {
+  const panel = panelHarness({ immediateAnswers: true, sections: false, questions: [essay], answers: [draftAnswer] });
+  panel.page.job.posting_id = "123"; panel.page.job.text = "Application Why do you want to join? 0/3000";
+  await panel.connected.promise; await panel.elements.get("fill-all").click();
+  panel.page.job.text = "Application Why do you want to join? 455/3000 Looks great";
+  panel.current.set("q1", ["My edited draft."]);
+  await button(group(panel, "Check these"), "Looks good — save for this job").click();
+  assert.deepEqual(panel.saveRequests.at(-1)?.answer, ["My edited draft."]);
+  assert.match(panel.elements.get("status").textContent, /Draft saved for this job/);
+});
+
+test("without a posting id or company the page text is the identity, but a counter change alone is not a new job", async () => {
+  const panel = panelHarness({ immediateAnswers: true, sections: false, questions: [essay], answers: [draftAnswer] });
+  panel.page.job.text = "Application 0/3000";
+  await panel.connected.promise; await panel.elements.get("fill-all").click();
+  panel.page.job.text = "Application 120/3000";
+  await button(group(panel, "Check these"), "Looks good — save for this job").click();
+  assert.equal(panel.saveRequests.length, 1);
 });

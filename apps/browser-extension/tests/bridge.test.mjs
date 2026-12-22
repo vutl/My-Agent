@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { contractErrors } from "./helpers.mjs";
 
 const { outputFiles } = await build({ entryPoints: ["src/bridge.ts"], bundle: true, format: "esm", write: false });
-const { Bridge, BridgeError, wireQuestion } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`);
+const { Bridge, BridgeError, backendSize, wireQuestion } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`);
 
 const context = { url: "https://jobs.example/apply", job: { title: "Engineer", company: "Example Labs", text: "Apply", description: "Build things." } };
 const textarea = { ref: "q1", kind: "text", input: "textarea", question: "Why this team?", section: "", options: [], multi: false, current: [],
@@ -14,12 +14,12 @@ const choice = { ref: "q2", kind: "choice", question: "Plan?", section: "", opti
 const plain = { ref: "q3", kind: "text", input: "text", question: "Headline", section: "", options: [], multi: false, current: [] };
 
 /** A fake backend: `contract` decides which bodies it accepts; every request is recorded. */
-function backend({ contract = "reasoning", status } = {}) {
+function backend({ contract = "reasoning", status, detail } = {}) {
   const calls = [];
   globalThis.fetch = async (url, init) => {
     const path = new URL(url).pathname, body = JSON.parse(init.body);
     calls.push({ path, body });
-    if (status) return { ok: false, status, json: async () => ({ detail: [{ loc: ["body", "x"], msg: "broken" }] }) };
+    if (status) return { ok: false, status, json: async () => ({ detail: detail || [{ loc: ["body", "x"], msg: "broken" }] }) };
     const errors = contractErrors(contract, path, body);
     if (errors.length) return { ok: false, status: 422, json: async () => ({ detail: errors }) };
     return { ok: true, status: 200, json: async () => path.endsWith("/save") ? { saved: true, applicable: true } : { answers: [] } };
@@ -91,4 +91,40 @@ test("other failures are not retried and carry their status and a readable detai
   const calls = backend({ status: 500 });
   await assert.rejects(bridge().answers(context, [plain]), (error) => error instanceof BridgeError && error.status === 500 && error.message === "body.x: broken");
   assert.equal(calls.length, 1);
+});
+
+test("a value 422 (the answer budget) is raised, not retried in the old shape that would drop drafts and suggestions", async () => {
+  const calls = backend({ status: 422, detail: [{ type: "value_error", loc: ["body"], msg: "Value error, form exceeds answer budget" }] });
+  await assert.rejects(bridge().answers(context, [textarea, plain], [{ question: "Plan?", section: "", answer: ["Plus"] }]),
+    (error) => error instanceof BridgeError && error.status === 422 && /answer budget/.test(error.message));
+  assert.equal(calls.length, 1);
+});
+
+test("a save whose value is rejected (422 too long) is raised, not retried without remember", async () => {
+  const calls = backend({ status: 422, detail: [{ type: "string_too_long", loc: ["body", "answer", 0], msg: "String should have at most 500 characters" }] });
+  await assert.rejects(bridge().saveAnswer(context, plain, ["x".repeat(700)], "application"), (error) => error.status === 422 && /at most 500/.test(error.message));
+  assert.equal(calls.length, 1);
+});
+
+/** The backend's own measure, written independently: model_dump_json() writes every default field. */
+function pythonDumpLength(body) {
+  const job = { posting_id: "", title: "", company: "", country: "", city: "", location: "", text: "", description: "", ...body.job };
+  const questions = body.questions.map((q) => ({ ref: q.ref, question: q.question, section: q.section ?? "", kind: q.kind, input: q.input ?? null,
+    options: q.options, multi: q.multi, placeholder: q.placeholder ?? "", helper: q.helper ?? "", max_length: q.max_length ?? null,
+    min_length: q.min_length ?? null, step: q.step ?? null, min: q.min ?? null, max: q.max ?? null, required: q.required ?? null }));
+  const answered = (body.answered || []).map((a) => ({ question: a.question, section: a.section ?? "", answer: a.answer }));
+  return JSON.stringify({ url: body.url, job, questions, features: body.features || [], answered }).length;
+}
+
+test("answered is trimmed against the body as the backend measures it (every default field written out)", async () => {
+  const calls = backend();
+  const questions = Array.from({ length: 60 }, (_, i) => ({ ref: `q${i}`, kind: "choice", question: `Pick ${i}?`, section: "", options: ["A", "B"], multi: false, current: [] }));
+  const big = { ...context, job: { ...context.job, text: "t".repeat(2000), description: "d".repeat(4000) } };
+  const answered = Array.from({ length: 60 }, (_, i) => ({ question: `Q${i} ${"x".repeat(450)}`, section: "s".repeat(400), answer: Array(3).fill("y".repeat(480)) }));
+  await bridge().answers(big, questions, answered);
+  const sent = calls[0].body;
+  assert.ok(sent.answered?.length, "some context still fits");
+  assert.ok(sent.answered.length < 60, "the estimate must have trimmed");
+  assert.ok(pythonDumpLength(sent) <= 95000, `backend would count ${pythonDumpLength(sent)}`);
+  assert.ok(backendSize(sent) >= pythonDumpLength(sent), "the estimate never undercounts");
 });

@@ -216,7 +216,7 @@ test("a textarea question carries its placeholder, limits, helper, counter, requ
   assert.equal(q.kind, "text"); assert.equal(q.input, "textarea");
   assert.equal(q.placeholder, "Tell us briefly");
   assert.equal(q.maxLength, 300);
-  assert.equal(q.helper, "Max 300 words 0/300");
+  assert.equal(q.helper, "Max 300 words\n0/300", "one hint per line, the counter alone on its line");
   assert.equal(q.required, true);
   assert.equal(q.section, "Motivation");
   const huge = scan.find((item) => item.question === "Favourite quote");
@@ -283,4 +283,53 @@ test("job description is plain text from the posting, without markup, contacts o
   assert.equal(result.job.description, "Build retrieval systems. Python Write to [email] Evaluation from 2020-01 - 2024-03 work. Call [phone].");
   assert.ok(result.job.text.length <= 2000);
   assert.deepEqual(images, []);
+});
+
+test("a live counter updated by the site after a draft is written does not stale the next question", async () => {
+  await page.evaluate(() => {
+    const div = document.createElement("div");
+    div.innerHTML = `<div class="field"><label for="why-live">Why are you interested in this role?</label>
+        <textarea id="why-live" style="width:300px;height:80px"></textarea><div class="live-counter">0/3000</div></div>
+      <div class="field"><label for="py-years">Years of Python experience</label><input id="py-years" type="number" min="0" max="50" step="1"></div>`;
+    document.body.append(div);
+    const area = document.getElementById("why-live");
+    area.addEventListener("input", () => { area.parentElement.querySelector(".live-counter").textContent = `${area.value.length}/3000`; });
+  });
+  const context = await call({ type: "job-context" });
+  assert.match(context.job.text, /0\/3000/);
+  const why = await find("Why are you interested in this role?");
+  const years = await find("Years of Python experience");
+  assert.deepEqual(await call({ type: "choose", question: why, answer: ["I enjoy building evaluation tools."], context }), { ok: true, reason: "verified" });
+  assert.match((await call({ type: "job-context" })).job.text, /34\/3000/, "the site's counter changed the page text");
+  assert.deepEqual(await call({ type: "choose", question: years, answer: ["3"], context }), { ok: true, reason: "verified" });
+  assert.equal(await page.inputValue("#py-years"), "3");
+});
+
+test("step=any is sent as a decimal step; a missing step stays whole-number only", async () => {
+  await page.evaluate(() => {
+    const div = document.createElement("div");
+    div.innerHTML = `<div><label for="gpa">GPA</label><input id="gpa" type="number" step="any"></div>
+      <div><label for="count">Number of papers</label><input id="count" type="number"></div>`;
+    document.body.append(div);
+  });
+  const scan = await call({ type: "scan-questions" });
+  const gpa = scan.find((q) => q.question === "GPA"), count = scan.find((q) => q.question === "Number of papers");
+  assert.ok(gpa.step > 0 && !Number.isInteger(gpa.step), `step ${gpa.step}`);
+  assert.equal(count.step, undefined);
+  const context = await call({ type: "job-context" });
+  assert.deepEqual(await call({ type: "choose", question: gpa, answer: ["3.8"], context }), { ok: true, reason: "verified" });
+});
+
+test("a counter next to another hint stays on its own line, so it still reads as a limit without maxlength", async () => {
+  await page.evaluate(() => {
+    const div = document.createElement("div");
+    div.innerHTML = `<div class="field"><label for="pitch">Your pitch</label><p>Keep it relevant to the role</p>
+      <textarea id="pitch" style="width:300px;height:80px"></textarea><span>0/1000</span></div>`;
+    document.body.append(div);
+  });
+  const q = (await call({ type: "scan-questions" })).find((item) => item.question === "Your pitch");
+  assert.equal(q.maxLength, undefined, "no maxlength attribute");
+  assert.equal(q.helper, "Keep it relevant to the role\n0/1000");
+  // The backend's rule (draft_guard.limits_for): a line split on \n | · that is only a counter is a limit.
+  assert.ok(q.helper.split(/[\n|·]/).some((line) => /^\s*\d+\s*\/\s*\d+\s*$/.test(line)));
 });

@@ -303,7 +303,8 @@ export function helperText(controls: HTMLElement[], label: string, error = "", o
     }
   }
   for (const chunk of fieldChunks(controls, anchor, announcements)) add(chunk);
-  return privateText(parts.join(" ")).slice(0, 500);
+  // One hint per line, so a counter ("0/1000") stays on a line of its own where the backend reads it as a limit.
+  return privateText(parts.join("\n")).slice(0, 500);
 }
 
 /** Whether the page marks the field as required (attribute, ARIA, or a visible star / "(required)" mark on its label). */
