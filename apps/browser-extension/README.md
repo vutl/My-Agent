@@ -35,6 +35,9 @@ Open an application form, then in the side panel:
   bounded text/number input; multiple choices have toggles and an explicit apply action.
 - **Check these** contains Aya's guesses with **Change**. **Filled** starts collapsed. Inline answers
   are written through the normal ownership guards and saved only after committed-value readback.
+- Long-form drafts are labelled **Draft — check before submitting**, with a preview, Aya's reason and
+  sources. **Looks good — save for this job** saves what the field holds now, for this job only.
+  Unsure answers (`suggest`) are never written during Fill: they wait in **Needs you** with **Apply**.
 - **Send page to Aya** captures immediately or after three seconds. Cancel remains available, and
   navigation cancels the capture. Delayed capture leaves open page menus untouched.
 
@@ -174,6 +177,22 @@ distinguish open search text from committed selections, and protect nonempty use
 Weekly-hours answers require both an affirmative, unconditional commitment question and explicit
 affirmative availability; negative/compound questions and missing, negated, conflicting or insufficient
 evidence stay unanswered and never reach the subjective model.
+
+## S3f — Screening answers that reason (extension side)
+
+Questions now carry `input` (`text`/`number`/`textarea`), and for text kinds only the placeholder and
+the field's own limits (`maxlength` clamped to 500, or 5,000 for textareas; `minlength`; number
+`step`/`min`/`max`). Any kind may carry `helper` (aria-describedby targets except widget placeholders,
+live regions and reported errors, plus short wrapper text and counters, ≤500) and `required: true`
+(attribute, ARIA, or a star/"(required)" mark on its label). The job context gains `description`, the
+JobPosting description as plain text from an inert document (≤4,000); `text` is unchanged. Contact
+redaction keeps dates and year ranges. Each answers request sends `features: ["reasoning"]` and the
+earlier passes' answers as read-only `answered` context (drafts and long text only as `[draft]`); a
+Fill makes one answers call per pass that finds new questions. A 422 from an older backend is retried
+once in the old shape. Drafts and volatile answers are saved with `remember: "application"`; a save
+refused for lack of a job identity is reported. Audit events add `draft` and `confidence`, never the
+answer text. Contenteditable rich-text editors are out of scope for S3f (no corpus examples): they are
+not discovered as questions.
 
 Captures go only to the paired `/browser/snapshot` endpoint, never to a model. The extension clones
 the DOM, removes scripts/noscripts/iframes, clears style blocks over 200 kB and password/hidden/file

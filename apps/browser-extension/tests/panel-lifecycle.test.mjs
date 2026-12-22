@@ -114,3 +114,136 @@ test("reused saved answers have a separate source chip with text spacing", async
   assert.match(detail.textContent, /Plus saved/);
   assert.equal(detail.children.find((node) => node.className === "source-tag").textContent, "saved");
 });
+
+const group = (panel, name) => panel.elements.get("questions").children.find((g) => g.dataset.group === name);
+const button = (root, text) => nodes(root).find((node) => node.tag === "button" && node.textContent === text);
+const essay = { ref: "q1", kind: "text", input: "textarea", question: "Why do you want to join?", section: "Questions", options: [], current: [], multi: false };
+const plan = { ref: "q2", kind: "choice", question: "Which plan are you on?", section: "", options: ["Free", "Plus"], current: [], multi: false };
+const years = { ref: "q3", kind: "text", input: "number", question: "Years of experience", section: "", options: [], current: [], multi: false };
+const draftText = "I built retrieval evaluation tools in my research group. ".repeat(8).trim();
+const draftAnswer = { ref: "q1", answer: [draftText], kind: "guess", draft: true, confidence: "confident", reason: "drafted_from_profile",
+  why: "Based on your research projects.", sources: [{ type: "profile", label: "Project Alpha" }] };
+async function reasoningPanel(questions, answers, extra = {}) {
+  const panel = panelHarness({ immediateAnswers: true, sections: false, questions, answers, ...extra });
+  await panel.connected.promise; await panel.elements.get("fill-all").click();
+  return panel;
+}
+
+test("a draft is written but not saved during Fill; its row shows chip, preview, why and source; Looks good saves the current value for this job", async () => {
+  const panel = await reasoningPanel([essay], [draftAnswer]);
+  assert.equal(panel.order.join(","), "write", "applied once, never saved during Fill");
+  const check = group(panel, "Check these");
+  assert.equal(check.children[0].textContent, "Check these (1)");
+  assert.ok(nodes(check).some((node) => node.className === "draft" && node.textContent === "Draft — check before submitting"));
+  const body = nodes(check).find((node) => node.className === "draft-text");
+  assert.equal(body.textContent, `${draftText.slice(0, 200)}…`);
+  await button(check, "Show more").click();
+  assert.equal(body.textContent, draftText);
+  assert.ok(button(check, "Show less"));
+  assert.ok(nodes(check).some((node) => node.className === "why" && node.textContent === "Based on your research projects."));
+  assert.ok(nodes(check).some((node) => node.className === "source" && node.textContent === "Drafted from your profile: “Project Alpha”"));
+  assert.match(panel.elements.get("status").textContent, /Filled 1 of 1 questions\. 1 draft to check\./);
+  const event = panel.audits.find((e) => e.action === "answer");
+  assert.equal(event.draft, true); assert.equal(event.confidence, "confident");
+  assert.ok(!JSON.stringify(panel.audits).includes("retrieval"), "audit never carries answer text");
+  panel.current.set("q1", ["My edited draft."]);
+  await button(check, "Looks good — save for this job").click();
+  assert.equal(panel.order.join(","), "write,save", "Looks good saves without writing again");
+  assert.deepEqual(panel.saveRequests.at(-1).answer, ["My edited draft."]);
+  assert.equal(panel.saveRequests.at(-1).remember, "application");
+  assert.equal(panel.saveRequests.at(-1).question.input, "textarea");
+  assert.equal(group(panel, "Filled").children[0].textContent, "Filled (1)");
+  assert.match(panel.elements.get("status").textContent, /Draft saved for this job/);
+});
+
+test("a suggestion is not written during Fill, waits in Needs you, and Apply writes then saves", async () => {
+  const panel = await reasoningPanel([plan], [{ ref: "q2", answer: ["Plus"], kind: "suggest", confidence: "unsure", reason: "inferred_from_profile",
+    why: "Your profile mentions a paid plan." }]);
+  assert.ok(!panel.messages.some((m) => m.type === "choose"), "suggestions are never auto-applied");
+  const needs = group(panel, "Needs you");
+  assert.equal(needs.children[0].textContent, "Needs you (1)");
+  assert.ok(nodes(needs).some((node) => node.textContent === "Aya suggests: Plus"));
+  assert.ok(nodes(needs).some((node) => node.className === "why" && node.textContent === "Your profile mentions a paid plan."));
+  assert.equal(button(needs, "Plus")["aria-pressed"], "true", "the editor pre-highlights the suggestion");
+  assert.match(panel.elements.get("status").textContent, /Filled 0 of 1 questions\. 1 need you\./);
+  await button(needs, "Apply").click();
+  assert.equal(panel.order.join(","), "write,save");
+  assert.deepEqual(panel.messages.filter((m) => m.type === "choose").at(-1).answer, ["Plus"]);
+  assert.equal(panel.saveRequests.at(-1).remember, "question");
+  assert.equal(group(panel, "Filled").children[0].textContent, "Filled (1)");
+});
+
+test("a volatile guess is confirmed with application scope; non-volatile with question scope", async () => {
+  const panel = await reasoningPanel([years, plan], [
+    { ref: "q3", answer: ["3"], kind: "guess", confidence: "confident", volatile: true, reason: "derived_from_profile", sources: [{ type: "derived", label: "Work and research years" }] },
+    { ref: "q2", answer: ["Plus"], kind: "guess", confidence: "confident", reason: "inferred_from_profile" },
+  ]);
+  const check = group(panel, "Check these");
+  assert.ok(nodes(check).some((node) => node.textContent === "Worked out from your profile: “Work and research years”"));
+  const rows = check.children.slice(1);
+  await button(rows[0], "Correct — save").click();
+  assert.equal(panel.saveRequests.at(-1).remember, "application");
+  await button(rows[1], "Correct — save").click();
+  assert.equal(panel.saveRequests.at(-1).remember, "question");
+});
+
+test("status counts suggestions and unanswered rows as need-you and reports drafts", async () => {
+  const panel = await reasoningPanel([essay, plan, years], [draftAnswer,
+    { ref: "q2", answer: ["Free"], kind: "suggest", reason: "inferred_from_profile" },
+    { ref: "q3", answer: [], kind: "none", reason: "draft_unsupported" }]);
+  assert.match(panel.elements.get("status").textContent, /Questions: Filled 1 of 3 questions\. 1 draft to check\. 2 need you\./);
+  assert.ok(nodes(group(panel, "Needs you")).some((node) => /write it yourself/.test(node.textContent)));
+});
+
+test("the first request asks for reasoning; pass 2 sends earlier answers as context, drafts as a marker", async () => {
+  const late = { ref: "q4", kind: "choice", question: "Which tier next?", section: "", options: ["Free", "Plus"], current: [], multi: false };
+  const panel = await reasoningPanel([essay, plan, late], (questions) => questions.map((q) => q.ref === "q1" ? draftAnswer
+    : q.ref === "q2" ? { ref: "q2", answer: ["Plus"], kind: "fact", reason: "fixture" } : { ref: q.ref, answer: [], kind: "none", reason: "evidence_missing" }),
+  { discover: (current) => current.get("q2").length ? [essay, plan, late] : [essay, plan] });
+  assert.equal(panel.answerBodies.length, 2);
+  const [first, second] = panel.answerBodies;
+  assert.deepEqual(first.features, ["reasoning"]);
+  assert.equal(first.answered, undefined);
+  assert.equal(first.questions[0].input, "textarea");
+  assert.deepEqual(second.questions.map((q) => q.ref), ["q4"]);
+  assert.deepEqual(second.answered, [
+    { question: "Why do you want to join?", section: "Questions", answer: ["[draft]"] },
+    { question: "Which plan are you on?", section: "", answer: ["Plus"] },
+  ]);
+});
+
+test("the text editor is a textarea for long answers and takes maxLength from the question", async () => {
+  const limited = { ...essay, maxLength: 300 };
+  const headline = { ref: "q5", kind: "text", input: "text", question: "Headline", section: "", options: [], current: [], multi: false };
+  const panel = await reasoningPanel([limited, headline, { ...essay, ref: "q6", question: "Anything else?" }], (questions) =>
+    questions.map((q) => ({ ref: q.ref, answer: [], kind: "none", reason: "evidence_missing" })));
+  const needs = group(panel, "Needs you");
+  const editors = nodes(needs).filter((node) => node["aria-label"] === "Your answer");
+  assert.deepEqual(editors.map((node) => [node.tag, node.maxLength]), [["textarea", 300], ["input", 500], ["textarea", 5000]]);
+  const counter = nodes(needs).find((node) => node.className === "counter");
+  editors[0].value = "abc"; editors[0].listeners.get("input")();
+  assert.equal(counter.textContent, "3/300");
+});
+
+test("a save refused for lack of a job identity is reported and the row stays where it was", async () => {
+  const panel = await reasoningPanel([plan], [{ ref: "q2", answer: ["Plus"], kind: "suggest", reason: "inferred_from_profile" }],
+    { saveResult: { saved: false, applicable: false, reason: "no_job_identity" } });
+  await button(group(panel, "Needs you"), "Apply").click();
+  assert.match(panel.elements.get("status").textContent, /saving failed: Aya can’t tell which job this is/);
+  assert.equal(group(panel, "Filled").children.length, 1, "nothing is reported as saved");
+});
+
+test("answered context leaves out text the user typed on the page but keeps page choices", async () => {
+  const typed = { ...years, current: ["private typed value"] };
+  const chosen = { ...plan, current: ["Free"] };
+  const late = { ref: "q4", kind: "choice", question: "Which tier next?", section: "", options: ["Free", "Plus"], current: [], multi: false };
+  const fact = { ref: "q7", kind: "choice", question: "Can you travel?", section: "", options: ["Yes", "No"], current: [], multi: false };
+  const panel = await reasoningPanel([typed, chosen, fact, late], (questions) => questions.map((q) => q.ref === "q7"
+    ? { ref: "q7", answer: ["Yes"], kind: "fact", reason: "fixture" } : { ref: q.ref, answer: [], kind: "none", reason: "evidence_missing" }),
+  { discover: (current) => current.get("q7").length ? [typed, chosen, fact, late] : [typed, chosen, fact] });
+  assert.deepEqual(panel.answerBodies[1].answered, [
+    { question: "Which plan are you on?", section: "", answer: ["Free"] },
+    { question: "Can you travel?", section: "", answer: ["Yes"] },
+  ]);
+  assert.ok(!JSON.stringify(panel.answerBodies).includes("private typed value"));
+});

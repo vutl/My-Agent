@@ -49,12 +49,12 @@ export function panelHarness(options = {}) {
   const questions = options.questions || [question];
   const current = new Map(questions.map((q) => [q.ref, q.current]));
   const discovered = () => options.discover ? options.discover(current) : questions;
-  const answerRequests = [];
+  const answerRequests = [], answerBodies = [], saveRequests = [];
   const page = { url: "https://jobs.example/jobs/123/apply", job: { title: "Engineer", text: "Application" } };
   runInNewContext(script, {
     document: {
       getElementById: (id) => elements.get(id), body: new Element(),
-      createElement: () => new Element(), createTextNode: (textContent) => Object.assign(new Element(), { textContent }),
+      createElement: (tag) => Object.assign(new Element(), { tag }), createTextNode: (textContent) => Object.assign(new Element(), { textContent }),
     },
     setTimeout, TextEncoder,
     location: { search: "?tab=7" }, URLSearchParams, crypto: { randomUUID: () => "test-run" },
@@ -94,15 +94,15 @@ export function panelHarness(options = {}) {
           audits.push(...JSON.parse(init.body).events);
           return { ok: true };
         case "/browser/answers": {
-          const data = JSON.parse(init.body); answerRequests.push(data.questions);
+          const data = JSON.parse(init.body); answerRequests.push(data.questions); answerBodies.push(data);
           if (!options.holdAnswersAt || answerRequests.length === options.holdAnswersAt) arrived.resolve();
           if (!options.immediateAnswers && (!options.holdAnswersAt || answerRequests.length === options.holdAnswersAt)) await held.promise;
           return { ok: true, json: async () => ({ answers: typeof options.answers === "function" ? options.answers(data.questions)
             : options.answers || [{ ref: "q1", answer: ["Yes"], kind: "fact" }] }) };
         }
         case "/browser/answers/save":
-          order.push("save");
-          return { ok: !options.saveError, json: async () => options.saveError ? { detail: "storage unavailable" } : { saved: true, applicable: true } };
+          order.push("save"); saveRequests.push(JSON.parse(init.body));
+          return { ok: !options.saveError, json: async () => options.saveError ? { detail: "storage unavailable" } : options.saveResult || { saved: true, applicable: true } };
         case "/browser/snapshot":
           snapshots.push(JSON.parse(init.body));
           return { ok: !options.snapshotError, json: async () => options.snapshotError ? { detail: "capture too large" } : { path: "career/form-corpus/jobs.example/20261209-010203.html" } };
@@ -110,7 +110,7 @@ export function panelHarness(options = {}) {
       }
     },
   });
-  return { elements, messages, audits, connected, arrived, held, snapshots, order, captureArrived, current, page, answerRequests,
+  return { elements, messages, audits, connected, arrived, held, snapshots, order, captureArrived, current, page, answerRequests, answerBodies, saveRequests,
     changeContext: (kind = "title") => { if (kind === "url") page.url += "?job=other"; else page.job[kind === "prose" ? "text" : kind === "posting" ? "posting_id" : "title"] = "Changed"; },
     navigate: () => onUpdated(7, { status: "loading", url: page.url + "?job=other" }) };
 }
