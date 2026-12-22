@@ -1,4 +1,13 @@
 # 05 — TODO và vấn đề tồn đọng (2026-11-18)
+- 2026-12-22 S3f follow-ups: scored eval (spot-check ~15 expected answers, then baseline vs new; gates in
+  the plan: 0 fabricated, ≤5% wrong auto-applied, 0 excluded leaks); `employment_type` on experience +
+  timeline resolver (professional/industry/full-time questions use work entries only, unsure without
+  type); long drafts that only list skills for "Why <company>?" (no company motivation without facts).
+- 2026-12-22 Deep research UI: results UI exists (task card, report card/panel, sidebar) but no way to
+  start a one-off research from the UI: add a composer toggle + depth and a `start_research` chat tool
+  with approval.
+- 2026-12-22 Agent-Harness supervisor (dynamic decomposition, role agents, structured results, verify,
+  merge): design plan ready; slices S0a→S7 to be built through `ah` itself.
 - [x] 2026-12-09 Career S3e browser suite passed all 91 tests under a loopback-only outbound IP policy.
 - 2026-12-09 Career S3c: try the reloaded extension on the logged-in micro1 form (not yet verified on the live site; the test page re-mounts react-select on the captured DOM). Use **Send page to Aya** for any form that fails, then add the capture + `.expect.json` to the corpus. Next widget families: Radix/Headless UI listboxes, cross-origin iframe forms, Workday.
 - 2026-12-08 Long-term plan (one runtime, several clients, strict mode, VS Code/terminal/web/iPhone clients): [docs/plans/LONG-TERM-PLAN.md](../plans/LONG-TERM-PLAN.md). Phase 0 first: no personal data or `.env` in coding worktrees; auth on `/career/*`.

@@ -1,5 +1,21 @@
 # 00 — Status snapshot (updated 2026-12-03)
 
+## 2026-12-22 — S3f merged: reasoning screening answers (choice + free text), live on Greenhouse
+
+- Backend: derived facts (merged-interval years, skill lower bounds, current role, education level, time
+  zone, language scales) with per-fact number whitelists; draft guard (citations, lexicon/owner checks,
+  unit-bound numbers, limits); field-aware exclusions (placeholder/helper/section); one batched model call
+  per Fill pass behind `features:["reasoning"]` (old clients keep old behaviour); drafts and `suggest`
+  results; save scopes (drafts and job-specific/volatile answers at application scope, `no_job_identity`);
+  answered rows filtered on the server. Extension: text-field context, `answered` across passes,
+  drafts/suggest UI, stale checks per job identity, 422 fallback only on contract errors.
+- Tests: backend full suite **3553 passed / 10 skipped**; extension **136/136**; 19 review findings fixed.
+- Live (test profile, Greenhouse form, never submitted): 6/6 contact fields; office %, visa, relocation,
+  start date, address, prior interviews left to the user; "Why …?" and "Additional information" drafted
+  from cited profile facts as suggestions (model unsure → not auto-applied). Fill 23 s.
+- Not yet: scored eval (`scripts/eval_screening_answers.py`, private set under `data/career/evals/`, needs
+  the user's spot-check and a quota OK); experience timeline by employment type.
+
 ## 2026-12-09 — S3d + S3e merged, live micro1 verified
 
 - Merged S3d (dependent-field passes, already-set values) and S3e into main; 102/102 extension tests.
