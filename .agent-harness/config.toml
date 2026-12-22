@@ -18,7 +18,9 @@ timeout = 2400
 
 [worktree]
 # Runtime inputs the tests read; symlinked into worktrees, never staged.
-link = ["backend/.env", "data", "apps/desktop/node_modules", "apps/browser-extension/node_modules"]
+# 2026-12-22 security hotfix: backend/.env and data (production secrets and user data) are no longer linked;
+# the backend suite needs neither (3553 tests checked without them). Dependencies only, until AH S3 sandboxing.
+link = ["apps/desktop/node_modules", "apps/browser-extension/node_modules"]
 
 [safety]
 protect_extra = ["data", "pdf", "backend/.env", "apps/desktop/node_modules", "apps/browser-extension/node_modules", ".harness"]
@@ -37,8 +39,8 @@ mcp = ["graphify", "context7"]
 # Gateway (dontAsk) roles: Aya's test and graph commands on top of the generic sets.
 read = ["Read", "Glob", "Grep", "Bash(ls:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)",
         "Bash(git status:*)", "Bash(graphify:*)", "Bash(~/.local/share/uv/tools/graphifyy/bin/graphify:*)"]
+# 2026-12-22 security hotfix: no auto-approved command that executes repository code (python, PYTHONPATH=..,
+# the venv python, npm/npx); the harness runs the tests (sandboxed runner planned in AH S3).
 edit = ["Read", "Glob", "Grep", "Edit", "MultiEdit", "Write", "Bash(ls:*)", "Bash(git log:*)", "Bash(git show:*)",
-        "Bash(git diff:*)", "Bash(git status:*)", "Bash(graphify:*)", "Bash(~/.local/share/uv/tools/graphifyy/bin/graphify:*)",
-        "Bash(cd backend && PYTHONPATH=.. *)", "Bash(PYTHONPATH=.. *)", "Bash(backend/.venv/bin/python:*)",
-        "Bash(python3:*)", "Bash(npx tsc:*)", "Bash(npm run build:*)"]
+        "Bash(git diff:*)", "Bash(git status:*)", "Bash(graphify:*)", "Bash(~/.local/share/uv/tools/graphifyy/bin/graphify:*)"]
 web = ["WebSearch", "WebFetch"]
