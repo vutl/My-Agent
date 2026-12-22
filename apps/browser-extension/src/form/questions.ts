@@ -1,23 +1,39 @@
 /** Independent question handles. Page strings are data; choices always use exact option labels. */
-import { optionLabel, questionLabel, rendered, sectionOf, visible } from "./dom";
-import { Registry } from "./scan";
+import { helperText, optionLabel, privateText, questionLabel, rendered, requiredMark, sectionOf, titleNear, visible } from "./dom";
+import { errorOf, Registry } from "./scan";
 import { encode, owned, remember } from "./ownership";
 import { closePopups, COMBOS, comboFamily, comboHasUncommittedInput, comboMultiple, comboOptions, comboRoot, comboSelections, fillText, openCombo, press, sleep, waitFor, widgetContextExclusions } from "./widgets";
 
 export interface Question {
   ref: string;
   kind: "choice" | "text";
-  input?: "text" | "number";
+  input?: "text" | "number" | "textarea";
   fieldRefs?: string[];
   question: string;
   section: string;
   options: string[];
   multi: boolean;
   current: string[];
+  /** Text kinds only: the field's placeholder (≤300) and its own limits, clamped to the answer cap. */
+  placeholder?: string;
+  maxLength?: number;
+  minLength?: number;
+  step?: number;
+  min?: number;
+  max?: number;
+  /** Any kind: hint/counter text next to the field (≤500) and a required mark. */
+  helper?: string;
+  required?: boolean;
 }
 export interface JobContext {
   posting_id?: string; title?: string; company?: string; country?: string; city?: string; location?: string; text?: string;
+  /** The JobPosting description as plain text (≤4000); `text` stays the visible page text. */
+  description?: string;
 }
+/** Answer caps shared with the backend: a form limit can lower them, never raise them. */
+export const TEXT_MAX = 500;
+export const TEXTAREA_MAX = 5000;
+export const answerCap = (input?: string) => input === "textarea" ? TEXTAREA_MAX : TEXT_MAX;
 export interface PageContext { url: string; job: JobContext; }
 interface Target { root: HTMLElement; controls: HTMLElement[]; kind: "select" | "group" | "combo" | "text"; }
 export interface ChoiceResult { ok: boolean; reason: string; }
@@ -46,6 +62,31 @@ function usable(element: HTMLElement): boolean {
     && !(element as HTMLInputElement).disabled && visible(element);
 }
 
+function textInput(root: HTMLElement): "text" | "number" | "textarea" {
+  return root instanceof HTMLTextAreaElement ? "textarea" : (root as HTMLInputElement).type === "number" ? "number" : "text";
+}
+const attrNumber = (element: Element, name: string) => {
+  const raw = element.getAttribute(name);
+  const value = raw === null || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isFinite(value) ? value : undefined;
+};
+/** Placeholder and limits of a text field. Lengths are clamped to the answer cap; min > max drops min. */
+function textLimits(control: HTMLInputElement | HTMLTextAreaElement): Partial<Question> {
+  const out: Partial<Question> = {};
+  const cap = answerCap(textInput(control));
+  const placeholder = privateText((control.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim()).slice(0, 300);
+  if (placeholder) out.placeholder = placeholder;
+  if (control.maxLength >= 0) out.maxLength = Math.min(control.maxLength, cap);
+  if (control.minLength > 0 && (out.maxLength === undefined || control.minLength <= out.maxLength)) out.minLength = Math.min(control.minLength, cap);
+  if (control instanceof HTMLInputElement && control.type === "number") {
+    for (const name of ["step", "min", "max"] as const) {
+      const value = attrNumber(control, name);
+      if (value !== undefined && (name !== "step" || value > 0)) out[name] = value;
+    }
+  }
+  return out;
+}
+
 export class Questions {
   private ids = new WeakMap<Element, string>();
   private targets = new Map<string, Target>();
@@ -65,9 +106,17 @@ export class Questions {
     const multi = target.kind === "text" ? false : target.kind === "select" ? (root as HTMLSelectElement).multiple
       : target.kind === "group" ? (target.controls[0] as HTMLInputElement).type === "checkbox"
       : comboMultiple(root);
-    return { ref, kind: target.kind === "text" ? "text" : "choice",
-      ...(target.kind === "text" ? { input: (root as HTMLInputElement).type === "number" ? "number" as const : "text" as const } : {}),
-      question: questionLabel(target.controls, root), section: sectionOf(root), multi, current: selections(target), options: options(target) };
+    const question = questionLabel(target.controls, root);
+    const listed = options(target);
+    const near = titleNear(root);
+    const result: Question = { ref, kind: target.kind === "text" ? "text" : "choice",
+      ...(target.kind === "text" ? { input: textInput(root) } : {}),
+      question, section: sectionOf(root) || (near && near !== question ? near : ""), multi, current: selections(target), options: listed };
+    if (target.kind === "text") Object.assign(result, textLimits(root as HTMLInputElement | HTMLTextAreaElement));
+    const helper = helperText(target.controls, question, errorOf(root), listed, root);
+    if (helper) result.helper = helper;
+    if (requiredMark(target.controls, question, root)) result.required = true;
+    return result;
   }
 
   scan(): Question[] {
@@ -139,14 +188,14 @@ export class Questions {
     if (JSON.stringify(freshContext) !== JSON.stringify(page)) return fail("stale");
     const initial = selections(target);
     let expectedCurrent = initial;
+    // Helper text is not compared: counters change while the user types.
+    const unchanged = (now: Question) => now.question === expected.question && now.section === expected.section
+      && now.multi === expected.multi && now.kind === (expected.kind || "choice") && now.input === expected.input
+      && now.maxLength === expected.maxLength && !!now.required === !!expected.required;
     const guard = () => epoch === this.epoch && location.href === page.url && usable(target.root)
       && target.controls.every((c) => c.isConnected && usable(c))
       && (target.kind !== "text" || !(target.root as HTMLInputElement).readOnly)
-      && this.describe(expected.ref, target).question === expected.question
-      && this.describe(expected.ref, target).section === expected.section
-      && this.describe(expected.ref, target).multi === expected.multi
-      && this.describe(expected.ref, target).kind === (expected.kind || "choice")
-      && this.describe(expected.ref, target).input === expected.input
+      && unchanged(this.describe(expected.ref, target))
       && same(selections(target), expectedCurrent);
     if (!guard() || !same(initial, expected.current)) return fail("stale");
     if (!answer.length || new Set(answer).size !== answer.length || (!expected.multi && answer.length !== 1)
@@ -154,7 +203,11 @@ export class Questions {
     if (initial.length && !owned(target.root, initial) || target.kind === "combo" && comboHasUncommittedInput(target.root)) return fail("user_value");
     if (target.kind === "text") {
       const control = target.root as HTMLInputElement | HTMLTextAreaElement;
-      if (!answer[0].trim() || answer[0].length > 500 || (control.maxLength >= 0 && answer[0].length > control.maxLength)) return fail("invalid_value");
+      // One line-ending form, so a CRLF answer reads back exactly as written.
+      answer = [answer[0].replace(/\r\n?/g, "\n")];
+      const cap = answerCap(textInput(control));
+      if (!answer[0].trim() || answer[0].length > cap || (control.maxLength >= 0 && answer[0].length > control.maxLength)
+          || (control.minLength > 0 && answer[0].length < control.minLength)) return fail("invalid_value");
       if (control instanceof HTMLInputElement && control.type === "number") {
         if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(answer[0]) || !Number.isFinite(Number(answer[0]))) return fail("invalid_value");
         const probe = control.cloneNode() as HTMLInputElement;
@@ -224,13 +277,18 @@ export class Questions {
   }
 }
 
-function privateText(value: string): string {
-  for (const input of Array.from(document.querySelectorAll<HTMLInputElement>("input[type='email'], input[type='tel'], input[autocomplete='name'], input[autocomplete='street-address']"))) {
-    if (input.value.length > 2) value = value.split(input.value).join("[private]");
-  }
-  return value.replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[email]")
-    .replace(/(?<!\w)\+?\d[\d ()-]{7,}\d/g, "[phone]");
+/** Posting HTML as plain text, parsed in an inert document (no scripts run, nothing loads). */
+function plainText(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) return "";
+  const html = value.replace(/<(?:br|\/p|\/li|\/div|\/h[1-6]|\/tr)\b[^>]*>/gi, "$& ");
+  const inert = document.implementation?.createHTMLDocument?.("");
+  if (!inert) return squeeze(html.replace(/<[^>]*>/g, " "));
+  const box = inert.createElement("div");
+  box.innerHTML = html;
+  return squeeze(box.textContent || "");
 }
+const describedText = (...values: unknown[]) => values.map(plainText).filter(Boolean).join(" ");
+
 export async function jobContext(endpoint = ""): Promise<PageContext> {
   const pageUrl = location.href;
   const posting = /^\/resume\/([^/]+)\/apply\/?$/.exec(location.pathname)?.[1] || "";
@@ -249,7 +307,8 @@ export async function jobContext(endpoint = ""): Promise<PageContext> {
         job = { posting_id: String(item.id || item.posting_id || posting), title: String(item.title || ""),
           company: String(item.company?.name || item.company || ""),
           city: String(item.city_info?.en_name || item.city || location_.city || ""),
-          country: String(item.country_info?.en_name || item.country || location_.country || "") };
+          country: String(item.country_info?.en_name || item.country || location_.country || ""),
+          description: describedText(item.description, item.requirement) };
       }
     } catch { /* endpoint failures leave page/structured-data fallback available */ }
     if (location.href !== pageUrl) throw new Error("job context changed");
@@ -264,7 +323,8 @@ export async function jobContext(endpoint = ""): Promise<PageContext> {
           const address = item.jobLocation?.address || {};
           job = { posting_id: String(item.identifier?.value || ""), title: String(item.title || ""),
             company: String(item.hiringOrganization?.name || ""), city: String(address.addressLocality || ""),
-            country: String(address.addressCountry?.name || address.addressCountry || "") };
+            country: String(address.addressCountry?.name || address.addressCountry || ""),
+            description: describedText(item.description) };
           break;
         }
       } catch { /* invalid structured data stays unresolved */ }
@@ -284,9 +344,10 @@ export async function jobContext(endpoint = ""): Promise<PageContext> {
     parts.push(node.textContent || ""); count += node.textContent?.length || 0;
   }
   job.text = privateText(squeeze(parts.join(" "))).slice(0, 2000);
+  if (!job.description) delete job.description;
   for (const key of Object.keys(job) as (keyof JobContext)[]) {
     const value = job[key] || "";
-    job[key] = (key === "posting_id" ? value : privateText(value)).slice(0, key === "text" ? 2000 : 500);
+    job[key] = (key === "posting_id" ? value : privateText(value)).slice(0, key === "text" ? 2000 : key === "description" ? 4000 : 500);
   }
   return { url: location.href, job };
 }

@@ -197,3 +197,90 @@ test("a widget trigger implemented as a default submit button cannot submit the 
   await call({ type: "read-options", ref: question.ref });
   assert.equal(await page.evaluate(() => window.__submitCount), 0);
 });
+
+test("a textarea question carries its placeholder, limits, helper, counter, required mark and heading", async () => {
+  await page.evaluate(() => {
+    const box = document.createElement("section");
+    box.innerHTML = `<h3>Motivation</h3>
+      <div class="field"><label for="why-role">Why do you want to join? <span class="required">*</span></label>
+        <p id="why-hint">Max 300 words</p>
+        <textarea id="why-role" aria-describedby="why-hint" placeholder="Tell us briefly" maxlength="300" style="width:300px;height:80px"></textarea>
+        <span class="counter">0/300</span></div>
+      <div class="field"><label for="huge">Favourite quote</label><input id="huge" type="text" maxlength="524288" minlength="900"></div>
+      <div class="field"><label for="hours">Hours per week</label><input id="hours" type="number" min="1" max="60" step="0.5"></div>`;
+    document.body.append(box);
+  });
+  const scan = await call({ type: "scan-questions" });
+  const q = scan.find((item) => item.question.startsWith("Why do you want to join?"));
+  assert.ok(q, JSON.stringify(scan));
+  assert.equal(q.kind, "text"); assert.equal(q.input, "textarea");
+  assert.equal(q.placeholder, "Tell us briefly");
+  assert.equal(q.maxLength, 300);
+  assert.equal(q.helper, "Max 300 words 0/300");
+  assert.equal(q.required, true);
+  assert.equal(q.section, "Motivation");
+  const huge = scan.find((item) => item.question === "Favourite quote");
+  assert.equal(huge.maxLength, 500, "form limits are clamped to the answer cap");
+  assert.equal(huge.minLength, undefined, "a minimum above the maximum is dropped");
+  assert.equal(huge.required, undefined);
+  const hours = scan.find((item) => item.question === "Hours per week");
+  assert.deepEqual([hours.input, hours.min, hours.max, hours.step], ["number", 1, 60, 0.5]);
+});
+
+test("choice questions carry no placeholder and a react-select placeholder is not a hint", async () => {
+  await page.evaluate(() => {
+    const div = document.createElement("div");
+    div.innerHTML = `<div class="ant-form-item"><label>Which office do you prefer?</label><div class="ant-select" style="height:25px;border:1px solid"><div class="ant-select-selector"><input role="combobox" placeholder="Pick one"></div></div></div>
+      <div class="team-field"><label id="team-label">Preferred team</label>
+        <div class="team__control" style="height:25px;border:1px solid"><div id="team-placeholder" class="team__placeholder">Select...</div>
+        <input role="combobox" aria-labelledby="team-label" aria-describedby="team-placeholder"></div></div>`;
+    document.body.append(div);
+  });
+  const scan = await call({ type: "scan-questions" });
+  const office = scan.find((q) => q.question === "Which office do you prefer?");
+  assert.ok(office && !("placeholder" in office) && !("maxLength" in office));
+  const team = scan.find((q) => q.question === "Preferred team");
+  assert.ok(team, JSON.stringify(scan));
+  assert.equal(team.helper, undefined);
+});
+
+test("long text answers respect the textarea cap, field limits, CRLF readback and the user's own edits", async () => {
+  await page.evaluate(() => {
+    const div = document.createElement("div");
+    div.innerHTML = `<div><label for="essay">Describe a project you led</label><textarea id="essay" style="width:300px;height:80px"></textarea></div>
+      <div><label for="short-essay">Summarize your thesis</label><textarea id="short-essay" maxlength="300" style="width:300px;height:80px"></textarea></div>
+      <div><label for="one-line">Your headline</label><input id="one-line" type="text"></div>
+      <div><label for="lines">List your tools</label><textarea id="lines" style="width:300px;height:80px"></textarea></div>`;
+    document.body.append(div);
+  });
+  const context = await call({ type: "job-context" });
+  const essay = await find("Describe a project you led");
+  assert.deepEqual(await call({ type: "choose", question: essay, answer: ["a".repeat(1200)], context }), { ok: true, reason: "verified" });
+  assert.equal((await page.inputValue("#essay")).length, 1200);
+  const short = await find("Summarize your thesis");
+  assert.equal((await call({ type: "choose", question: short, answer: ["b".repeat(301)], context })).reason, "invalid_value");
+  assert.equal(await page.inputValue("#short-essay"), "");
+  const line = await find("Your headline");
+  assert.equal((await call({ type: "choose", question: line, answer: ["c".repeat(600)], context })).reason, "invalid_value");
+  assert.equal(await page.inputValue("#one-line"), "");
+  const lines = await find("List your tools");
+  assert.deepEqual(await call({ type: "choose", question: lines, answer: ["Python\r\nSQL"], context }), { ok: true, reason: "verified" });
+  assert.equal(await page.inputValue("#lines"), "Python\nSQL");
+  await page.fill("#essay", "My own words");
+  const edited = await find("Describe a project you led");
+  assert.equal((await call({ type: "choose", question: edited, answer: ["d".repeat(800)], context })).reason, "user_value");
+  assert.equal(await page.inputValue("#essay"), "My own words");
+  assert.equal(await page.evaluate(() => window.__submitCount), 0);
+});
+
+test("job description is plain text from the posting, without markup, contacts or loading its images", async () => {
+  const images = [];
+  page.on("request", (request) => { if (request.url().includes("tracker.png")) images.push(request.url()); });
+  await page.route("**/api/v1/job/posts/*", (route) => route.fulfill({ json: { data: { job_post_detail: { title: "Research Engineer",
+    description: "<p>Build retrieval systems.</p><img src='/tracker.png'><ul><li>Python</li><li>Write to jobs@example.com</li></ul>",
+    requirement: "<p>Evaluation from 2020-01 - 2024-03 work.</p><p>Call +1 555 010 0199.</p>" } } } }));
+  const result = await call({ type: "job-context" });
+  assert.equal(result.job.description, "Build retrieval systems. Python Write to [email] Evaluation from 2020-01 - 2024-03 work. Call [phone].");
+  assert.ok(result.job.text.length <= 2000);
+  assert.deepEqual(images, []);
+});

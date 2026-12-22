@@ -36,7 +36,10 @@ for (const file of files) {
         assert.deepEqual(scan.fields.map(({ id, kind, key, disabled }) => ({ id, kind, key, disabled })), expected.fields);
       }
       const result = await page.evaluate(() => window.__ayaForm.handle({ type: "scan-questions" }));
-      assert.deepEqual(result.map(({ question, kind, options }) => ({ question, kind, options })), Array.isArray(expected) ? expected : expected.questions);
+      const wanted = Array.isArray(expected) ? expected : expected.questions;
+      // Newer keys (input, placeholder, helper, limits, required, section) are compared only where an expectation lists them.
+      const keys = (index) => [...new Set(["question", "kind", "options", ...Object.keys(wanted[index] || {})])];
+      assert.deepEqual(result.map((q, index) => Object.fromEntries(keys(index).map((key) => [key, q[key]]))), wanted);
     } finally { await page.close(); }
   });
 }
