@@ -12,6 +12,7 @@ from datetime import date
 import json
 import math
 import re
+import unicodedata
 from urllib.parse import urlsplit
 from typing import Annotated, Literal
 
@@ -20,7 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from app.career import answer_store, draft_guard
 from app.career.answer_context import (
     ANSWERED_MAX, FEATURE, PLACEHOLDER_MAX, TEXTAREA_MAX, WHY_MAX, category, classify_scope, excluded,
-    forbidden_claim, long_form, question_context, question_eligible, resolve_context, third_party, unsafe, volatile,
+    forbidden_claim, long_form, question_context, question_eligible, resolve_context, stem_text, third_party, unsafe,
+    volatile,
 )
 from app.career.derived import derived_facts, for_model
 from app.career.geography import countries_in_text, country, normalize, question_country
@@ -448,6 +450,15 @@ def _years_check(q, chosen: list[str], fact: dict) -> str:
     return "ok"
 
 
+def _claims_more(q, chosen: list[str], fact: dict) -> bool:
+    """Does a choice that failed the years check claim more experience than the cited duration?"""
+    value = fact["value"]["months"] / 12
+    if sum(_bucket(option) is not None for option in q.options) >= 2:
+        bucket = _bucket(chosen[0]) if len(chosen) == 1 else None
+        return bool(bucket and bucket[0] in {"range", "plus"} and bucket[1] > math.floor(value + 1e-9))
+    return len(chosen) == 1 and first_polarity(chosen[0]) is True
+
+
 def _asks_years(q) -> bool:
     if _YEARS_ASKED.search(q.question):
         return True
@@ -456,17 +467,41 @@ def _asks_years(q) -> bool:
 
 
 def _missing_terms(question: str, cited: list[str], table) -> bool:
-    evidence = numeric_grounding._fold(" ".join(table[key]["text"] for key in cited))
+    # The job post never backs a tool claim; the employer is skipped only in its name role ("at X", "join X").
+    evidence = numeric_grounding._fold(" ".join(table[key]["text"] for key in cited if table[key]["type"] != "job"))
+    question = draft_guard.strip_job_names(question, table)
     folded = numeric_grounding._fold(question)
-    job_names = {numeric_grounding._fold(name) for name in table.job_names}
     for term, original in table.lexicon.items():
-        if term in job_names:
-            continue
         present = (re.search(r"(?<!\w)" + re.escape(original) + r"(?!\w)", question) if len(term) <= 2
                    else draft_guard._contains(folded, term))
         if present and not draft_guard._contains(evidence, term):
             return True
     return False
+
+
+# A standalone quantity ("10+ engineers", "1,000 users", "90%"); digits inside tokens (B1, Hit@5, UTC+9) are not.
+_QUANTITY = re.compile(r"(?<![\w.@+#/:-])(\d+(?:[.,]\d+)*)(?![\w@#/])\s*\+?\s*(%|[^\W\d_]+)?")
+
+
+def _quantities(text: str) -> list[tuple[float, str]]:
+    out = []
+    for number, unit in _QUANTITY.findall(" ".join(unicodedata.normalize("NFKC", text or "").casefold().split())):
+        try:
+            out.append((float(number.replace(",", "")), unit or ""))
+        except ValueError:
+            continue
+    return out
+
+
+def _threshold_supported(question: str, cited: list[str], table) -> bool:
+    """Every quantity in the question (10+ engineers, 1,000 users, 90%) has an equal or larger one with the
+    same unit in the cited evidence."""
+    evidence = _quantities(" ".join(table[key]["text"] for key in cited if table[key]["type"] != "job"))
+    for number, unit in _quantities(question):
+        stem = unit[:4]
+        if not stem or not any(value >= number and other[:4] == stem for value, other in evidence):
+            return False
+    return True
 
 
 class _Inference:
@@ -530,19 +565,38 @@ class _Inference:
         mapped = [match_label(q.options, label) for label in answer]
         if any(label is None for label in mapped) or not answer_store.valid_choice(mapped, q.options, q.multi):
             return
+        if any(forbidden_claim(label) for label in mapped):
+            return  # an option that commits the applicant (start date, status, pay) is never chosen by Aya
+        applicant = [key for key in cited if self.table[key]["type"] != "job"]
+        if (len(mapped) == 1 and first_polarity(mapped[0]) is True and applicant
+                and all(self.table[key]["type"] == "saved" and first_polarity(self.table[key]["answer"]) is False
+                        for key in applicant)):
+            return  # the user's own "No" never becomes a "Yes"
         if q.multi:
             confident = False
         if _missing_terms(q.question, cited, self.table):
             confident = False  # the cited evidence must name every tool the question asks about
         if _asks_years(q):
-            years = [key for key in cited if key.startswith("calc:years:")]
-            if not years:
+            fact, basis = draft_guard.years_basis(q, cited, self.table)
+            if fact is None:
                 confident = False
+            elif basis == "upper":
+                # Total experience only bounds a one-tool question from above: never confident, and an answer
+                # claiming more than the total is dropped.
+                confident = False
+                if _years_check(q, mapped, fact) == "drop" and _claims_more(q, mapped, fact):
+                    return
             else:
-                verdict = _years_check(q, mapped, self.table[years[0]])
+                verdict = _years_check(q, mapped, fact)
                 if verdict == "drop":
                     return
                 confident = confident and verdict == "ok"
+        elif _quantities(q.question):
+            polarity = first_polarity(mapped[0]) if len(mapped) == 1 else None
+            if polarity is None:
+                confident = False  # a quantity question whose answer does not parse is never confident
+            elif polarity and not _threshold_supported(q.question, cited, self.table):
+                confident = False
         self.settle(result, q, mapped, cited, confident, why)
 
     def short(self, item, q, result, confident, why, evidence):
@@ -555,12 +609,15 @@ class _Inference:
         if not ok:
             return
         cited = draft_guard._citations(evidence)
+        if any(self.table[key].get("lower_bound") for key in cited):
+            confident = False  # skill-years are lower bounds
         self.settle(result, q, [value], cited, confident, why)
 
     def draft(self, item, q, result, confident, why):
         outcome = draft_guard.check_sentences(
             item.get("sentences"), self.table, limits=draft_guard.limits_for(q), required=q.required,
-            model_confidence="confident" if confident else "unsure", optional=draft_guard.explicitly_optional(q))
+            model_confidence="confident" if confident else "unsure", optional=draft_guard.explicitly_optional(q),
+            paragraphs=q.input == "textarea")
         if outcome["outcome"] == "none":
             result.update(answer=[], kind="none", reason="draft_unsupported")
             return
@@ -591,7 +648,9 @@ async def answer_questions(settings, profile, request: AnswerRequest, client=Non
         answer, reason = rule(profile, job, q)
         result = dict(ref=q.ref, answer=answer, kind="fact" if answer else "none", reason=reason)
         results.append(result)
-        if answer or excluded(q) or third_party(q):
+        # Status, timing, pay and arrangement wording in the stem or any option: only the applicant answers.
+        if (answer or excluded(q) or third_party(q) or forbidden_claim(stem_text(q))
+                or any(forbidden_claim(option) for option in q.options)):
             continue
         if unsafe(q):
             result["reason"] = "unsafe_field"

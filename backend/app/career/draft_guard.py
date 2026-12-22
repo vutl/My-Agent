@@ -14,8 +14,9 @@ import re
 import unicodedata
 
 from app.career import tailor
-from app.career.answer_context import TEXT_MAX, TEXTAREA_MAX, _fold, _plain, forbidden_claim, field_text
-from app.career.derived import DEGREE_WORDS, degree_level
+from app.career.answer_context import TEXT_MAX, TEXTAREA_MAX, _fold, _plain, forbidden_claim, field_text, stem_text
+from app.career.option_match import first_polarity
+from app.career.derived import DEGREE_WORDS, _slug, degree_level
 from app.services import numeric_grounding
 
 SECOND_NET = True
@@ -44,7 +45,7 @@ GENERIC_TECH = {
 }
 NUMBER_WORDS = (r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozens?|half|third|quarter|"
                 r"twice|double|triple|hundreds|thousands|millions")
-COUNT_NOUNS = r"years?|months?|people|engineers?|members?|projects?|times|users?|customers?|%|percent|x"
+COUNT_NOUNS = r"years?|months?|weeks?|days?|hours?|people|engineers?|members?|projects?|times|users?|customers?|%|percent|x"
 NUMBER_WORD = re.compile(rf"\b(?:{NUMBER_WORDS})\b(?:\W+\w+){{0,1}}?\W*(?:{COUNT_NOUNS})(?!\w)", re.I)
 MONTH_WORDS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
                "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov",
@@ -55,7 +56,7 @@ INTEREST = re.compile(
     r"\bi d (?:like|love|welcome)\b|\bappeals to me\b|\bi look forward\b|\binterests me\b|\bexcites me\b|"
     r"\btoi (?:rat )?(?:quan tam|hung thu|mong muon|muon|thich)\b|관심|기대|하고 싶")
 CLAIM = re.compile(
-    r"\b(?:i|i ve|i m|my|me)\b.*\b(?:have|had|has|bring|built|build|used|use|worked|work|led|lead|developed|deployed|"
+    r"\b(?:i|i ve|i m|my|me)\b.*\b(?:have|had|has|bring|built|build|used|use|work\w*|led|lead|developed|deployed|"
     r"shipped|know|experience|expertise|skilled|proficient|familiar|hands on|background|track record|years)\b")
 PRIOR_CONTACT = r"\b(?:worked|interned|employed|was|served|consulted)\b.{0,20}\b(?:at|for|with)\b\s*"
 LINK = re.compile(r"^\{\{link:(\d+)\}\}$")
@@ -76,6 +77,7 @@ class ScreeningTable(dict):
         self.names: list[tuple[str, str]] = []  # (folded org/project/school name, owner id)
         self.job_names: list[str] = []          # folded company and title of the posting
         self.lexicon: dict[str, str] = {}       # folded term -> original spelling
+        self.skill_terms: list[str] = []        # folded profile skill names
 
 
 def _label(text: str) -> str:
@@ -112,13 +114,24 @@ def screening_table(profile, derived: dict, job, saved_pairs: list[dict]) -> Scr
         text = "; ".join(f"{group.group}: {', '.join(group.items)}" for group in profile.skills)
         table["skills"] = dict(text=text, owner=None, type="profile", numbers=tailor.numbers(text), label="Skills")
     for key, fact in derived.items():
-        table[key] = dict(text=fact["text"], owner=None, type="derived", numbers=set(fact["numbers"]),
+        numbers, tokens = set(fact["numbers"]), []
+        value = fact["value"] if isinstance(fact["value"], dict) else {}
+        if fact["kind"] in {"location", "language"}:
+            # A time-zone offset ("UTC+9") or a level ("B2") is citable only as that whole token, never as a
+            # bare number that could back a count or a duration.
+            tokens = [t for t in (value.get("utc_offset"), value.get("level")) if t and re.search(r"\d", t)]
+            numbers = set()
+        table[key] = dict(text=fact["text"], owner=None, type="derived", numbers=numbers, tokens=tokens,
                           label=_label(fact["text"]), unsure=fact["unsure"], lower_bound=fact["lower_bound"],
                           kind=fact["kind"], value=fact["value"])
     for index, pair in enumerate(saved_pairs):
         answer = " ".join(pair["answer"])
-        table[f"saved:{index}"] = dict(text=f"{pair['question']} {answer}", owner=None, type="saved",
-                                       numbers=tailor.numbers(answer), label=pair["question"][:500], answer=answer)
+        # Only an affirmed yes/no question states something about the applicant; for "No" or a plain value the
+        # evidence is the answer alone (the question is just its label).
+        affirmed = len(pair["answer"]) == 1 and first_polarity(answer) is True
+        table[f"saved:{index}"] = dict(text=f"{pair['question']} {answer}" if affirmed else answer, owner=None,
+                                       type="saved", numbers=tailor.numbers(answer), label=pair["question"][:500],
+                                       answer=answer)
     title, company = _job_value(job, "title"), _job_value(job, "company")
     table["job:post"] = dict(text=" ".join(filter(None, [title, company])), owner=None, type="job", numbers=set(),
                              label=_label(" at ".join(filter(None, [title, company]))))
@@ -126,6 +139,7 @@ def screening_table(profile, derived: dict, job, saved_pairs: list[dict]) -> Scr
     table.lexicon = {numeric_grounding._fold(term).strip(): term for term in GENERIC_TECH}
     for item in skills:
         table.lexicon[numeric_grounding._fold(item).strip()] = item
+        table.skill_terms.append(numeric_grounding._fold(item).strip())
     job_text = " ".join([title, _job_value(job, "description"), _job_value(job, "text")])
     for token in _tech_tokens(job_text):
         table.lexicon.setdefault(numeric_grounding._fold(token).strip(), token)
@@ -162,6 +176,8 @@ def _contains(haystack: str, needle: str) -> bool:
 
 def limits_for(q) -> dict:
     limits = dict(max_chars=text_cap(q), min_chars=0, max_words=None, min_words=None, max_sentences=None)
+    # The page's own minlength: a shorter draft would be refused by the field, so it can never be confident.
+    limits["min_chars"] = min(getattr(q, "min_length", None) or 0, limits["max_chars"])
     helper = getattr(q, "helper", "") or ""
     for line in re.split(r"[\n|·]", helper):
         match = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*(?:characters|chars|ký tự)?\s*", line, re.I)
@@ -232,14 +248,37 @@ def _cited_text(cited: list[str], table: ScreeningTable) -> str:
     return numeric_grounding._fold(" ".join(table[key]["text"] for key in cited))
 
 
+def tech_name(name: str, table: ScreeningTable) -> bool:
+    """Is a company or title itself a tool name (Databricks, Snowflake, Hugging Face)?"""
+    folded = numeric_grounding._fold(name).strip()
+    return any(_contains(folded, term) for term in GENERIC_TECH | set(table.skill_terms) if len(term) > 2)
+
+
+def strip_job_names(text: str, table: ScreeningTable) -> str:
+    """Blank the posting's company and title so they are not checked as applicant claims.
+
+    A name that is itself a tool is blanked only where it plainly names the employer or the role ("at X",
+    "join X", "the X role"); "built pipelines on Databricks" still needs cited evidence."""
+    for name in table.job_names:
+        words = name.split()
+        if not words:
+            continue
+        pattern = r"(?<!\w)" + r"[\W_]+".join(re.escape(w) for w in words) + r"(?!\w)"
+        if tech_name(name, table):
+            pattern = (rf"(?<!\w)(?:at|join|joining)\s+{pattern}|{pattern}(?='?s?\s+(?:role|position|opening|team|"
+                       rf"opportunity|job|posting)\b)")
+        text = re.sub(pattern, " ", text, flags=re.I)
+    return text
+
+
 def _terms_ok(sentence: str, cited: list[str], table: ScreeningTable, *, allow_job_names: bool, short: bool) -> str:
-    """'' when every tool, entity and degree word is in the cited texts; else a reason code."""
-    evidence = _cited_text(cited, table)
-    folded = numeric_grounding._fold(sentence)
-    stripped = folded
+    """'' when every tool, entity and degree word is in the cited texts; else a reason code.
+
+    The job post is never evidence for these checks: the company and title are allowed only as names."""
+    evidence = _cited_text([key for key in cited if table[key]["type"] != "job"], table)
     if allow_job_names:
-        for name in table.job_names:
-            stripped = re.sub(r"(?<!\w)" + re.escape(numeric_grounding._fold(name)) + r"(?!\w)", " ", stripped)
+        sentence = strip_job_names(sentence, table)
+    stripped = numeric_grounding._fold(sentence)
     for term, original in table.lexicon.items():
         if len(term) <= 2:
             present = bool(re.search(r"(?<!\w)" + re.escape(original) + r"(?!\w)", sentence))
@@ -256,7 +295,8 @@ def _terms_ok(sentence: str, cited: list[str], table: ScreeningTable, *, allow_j
                 return "degree_mismatch"
             break
     words = [w for w in TOKEN.findall(sentence)]
-    job_words = {w for name in table.job_names for w in numeric_grounding._fold(name).split()} if allow_job_names else set()
+    job_words = ({w for name in table.job_names if not tech_name(name, table)
+                  for w in numeric_grounding._fold(name).split()} if allow_job_names else set())
     for index, word in enumerate(words):
         token = word.replace("’", "'").rstrip(".")
         if re.fullmatch(r"[\d.,%]+", token) or token.casefold() in PRONOUNS:
@@ -274,9 +314,29 @@ def _terms_ok(sentence: str, cited: list[str], table: ScreeningTable, *, allow_j
     return ""
 
 
-def _numbers_ok(sentence: str, cited: list[str], table: ScreeningTable) -> bool:
-    allowed = set().union(*(table[key]["numbers"] for key in cited)) if cited else set()
-    return tailor.numbers(sentence) <= allowed
+YEARS_UNIT = re.compile(r"\s*\+?\s*-?\s*(?:full\s+)?(?:years?|yrs?|năm|년)\b", re.I)
+
+
+def _numbers_ok(sentence: str, cited: list[str], table: ScreeningTable, *, years_implied: bool = False) -> bool:
+    """Every number must come from a cited fact's whitelist, keeping its unit.
+
+    Duration numbers (calc:years:*) back only "N years" (or a bare value when the field itself asks for years);
+    time-zone offsets and language levels count only as their whole token ("UTC+9", "B2")."""
+    text = unicodedata.normalize("NFKC", sentence or "")
+    for key in cited:
+        for token in table[key].get("tokens", []):
+            text = re.sub(r"(?<![\w+])" + re.escape(token) + r"(?![\w:])", " ", text, flags=re.I)
+    plain, years = set(), set()
+    for key in cited:
+        (years if table[key].get("kind") == "years" else plain).update(table[key]["numbers"])
+    for match in tailor.NUMBER.finditer(text):
+        number = match[0].replace(",", "")
+        if number in plain:
+            continue
+        if number in years and (years_implied or YEARS_UNIT.match(text, match.end())):
+            continue
+        return False
+    return True
 
 
 def _second_net_ok(sentence: str, cited: list[str], table: ScreeningTable) -> bool:
@@ -309,6 +369,8 @@ def check_sentence(text: str, evidence, table: ScreeningTable) -> tuple[bool, st
         folded = _fold(text)
         if re.search(r"\d", text):
             return False, "opinion_digits", True
+        if NUMBER_WORD.search(text):
+            return False, "number_word", True
         if not INTEREST.search(folded) or CLAIM.search(folded):
             return False, "opinion_claim", True
         if forbidden_claim(text):
@@ -349,17 +411,18 @@ def _within(text: str, count: int, limits: dict) -> bool:
             and (not limits.get("max_sentences") or count <= limits["max_sentences"]))
 
 
-def _join(items: list[dict]) -> str:
+def _join(items: list[dict], paragraphs: bool = True) -> str:
     out = ""
     for index, item in enumerate(items):
         if index:
-            out += "\n\n" if item.get("break") else " "
+            # Line breaks only in a textarea: a single-line input strips them and the readback fails.
+            out += "\n\n" if item.get("break") and paragraphs else " "
         out += item["text"]
     return out
 
 
 def check_sentences(sentences, table: ScreeningTable, *, profile=None, job=None, limits: dict, required=None,
-                    model_confidence: str = "unsure", optional: bool = False) -> dict:
+                    model_confidence: str = "unsure", optional: bool = False, paragraphs: bool = True) -> dict:
     """Keep supported sentences of a long-form draft. Outcome: confident, suggest or none."""
     items = sentences if isinstance(sentences, list) else []
     kept, removed = [], []
@@ -380,10 +443,10 @@ def check_sentences(sentences, table: ScreeningTable, *, profile=None, job=None,
         removed.append((kept.pop(last)["index"], "opinion_share"))
     failed = len(removed)
     trimmed = 0
-    while kept and not _within(_join(kept), len(kept), limits):
+    while kept and not _within(_join(kept, paragraphs), len(kept), limits):
         kept.pop()
         trimmed += 1
-    text = _join(kept)
+    text = _join(kept, paragraphs)
     cited = list(dict.fromkeys(key for item in kept for key in item["evidence"] if key not in {"opinion", "job:post"}))
     if not kept:
         return dict(outcome="none", reason="draft_unsupported", text="", cited=[], removed=removed, trimmed=trimmed)
@@ -394,6 +457,49 @@ def check_sentences(sentences, table: ScreeningTable, *, profile=None, job=None,
                  and not any(table[key].get("unsure") for key in cited if key in table))
     return dict(outcome="confident" if confident else "suggest", reason="drafted_from_profile", text=text,
                 cited=cited, removed=removed, trimmed=trimmed)
+
+
+DURATION_ASKED = re.compile(
+    r"\b(?:how many|number of|no of|total) (?:\w+ )?(?:years?|yrs?|months?)\b|\b(?:years?|yrs?) of\b|\bhow long\b|"
+    r"\d+ ?(?:years?|yrs?)\b|\bbao nhieu nam\b|\bso nam\b|몇 년|경력 기간|년차")
+
+
+def asks_duration(q) -> bool:
+    """Does the question ask how long (years of experience, how long, N+ years)?"""
+    return bool(DURATION_ASKED.search(stem_text(q)))
+
+
+def named_skills(question: str, table: ScreeningTable) -> list[str]:
+    """Tools the question names (generic tech list and profile skills); the employer in its name role is skipped."""
+    text = strip_job_names(question or "", table)
+    folded = numeric_grounding._fold(text)
+    found = []
+    for term in dict.fromkeys([*table.skill_terms, *GENERIC_TECH]):
+        term = numeric_grounding._fold(term).strip()
+        original = table.lexicon.get(term, term)
+        present = (re.search(r"(?<!\w)" + re.escape(original) + r"(?!\w)", text) if len(term) <= 2
+                   else _contains(folded, term))
+        if present:
+            found.append(term)
+    return found
+
+
+def years_basis(q, cited: list[str], table: ScreeningTable) -> tuple[dict | None, str]:
+    """Which cited duration answers a years question: (fact, "skill" | "total" | "upper" | "none").
+
+    A question about one tool needs that tool's calc:years:skill:<slug> (a lower bound); total experience is
+    only an upper bound there ("upper"), never the answer."""
+    keys = [key for key in cited if key.startswith("calc:years:") and key in table]
+    skills = named_skills(getattr(q, "question", ""), table)
+    if skills:
+        wanted = {f"calc:years:skill:{_slug(table.lexicon.get(term, term))}" for term in skills}
+        match = [key for key in keys if key in wanted]
+        if match:
+            return table[match[0]], "skill"
+        return (table[keys[0]] if keys else None), "upper"
+    if not keys:
+        return None, "none"
+    return table[keys[0]], "total"
 
 
 def check_short(answer: str, evidence, table: ScreeningTable, q, *, cap: int | None = None) -> tuple[bool, str, str]:
@@ -416,7 +522,9 @@ def check_short(answer: str, evidence, table: ScreeningTable, q, *, cap: int | N
         return False, "", "malformed_link"
     folded_value = _fold(value)
     for key in cited:
-        if table[key]["type"] in {"job", "saved"} and folded_value not in _fold(table[key]["text"]):
+        # Whole words of the saved answer (never its question) or of the job post.
+        source = table[key].get("answer", table[key]["text"]) if table[key]["type"] == "saved" else table[key]["text"]
+        if table[key]["type"] in {"job", "saved"} and not _contains(_fold(source), folded_value):
             return False, "", "not_verbatim"
     if not _owner_ok(cited, table) or not _names_ok(value, cited, table):
         return False, "", "owner_mix"
@@ -424,12 +532,21 @@ def check_short(answer: str, evidence, table: ScreeningTable, q, *, cap: int | N
         return False, "", "forbidden"
     if len(value) > cap or len(value) < (getattr(q, "min_length", None) or 0):
         return False, "", "length"
+    number_input = getattr(q, "input", None) == "number"
+    duration = ((asks_duration(q) and (number_input or bool(re.search(r"\d", value))))
+                or (number_input and any(key.startswith("calc:years:") for key in cited)))
+    years: list[dict] = []
+    if duration:
+        # A duration must come from the matching calc:years fact, never from a number in some bullet.
+        fact, basis = years_basis(q, cited, table)
+        if basis in {"none", "upper"}:
+            return False, "", "years_basis"
+        years = [fact]
     if getattr(q, "input", None) == "number":
         if not re.fullmatch(r"\d+(?:\.\d+)?", value):
             return False, "", "not_a_number"
         number = float(value)
         decimals_allowed = q.step is not None and float(q.step) != int(q.step)
-        years = [table[key] for key in cited if key.startswith("calc:years:")]
         if "." in value and not decimals_allowed:
             # A whole-number field: the floor of a cited duration is the only safe integer.
             match = next((fact for fact in years if f"{fact['value']['years']:.1f}" == value), None)
@@ -441,7 +558,7 @@ def check_short(answer: str, evidence, table: ScreeningTable, q, *, cap: int | N
         if years and value not in {str(fact["value"]["floor"]) for fact in years} | {
                 f"{fact['value']['years']:.1f}" for fact in years}:
             return False, "", "years_mismatch"
-    if not _numbers_ok(value, cited, table):
+    if not _numbers_ok(value, cited, table, years_implied=duration):
         return False, "", "unsupported_number"
     if NUMBER_WORD.search(value):
         return False, "", "number_word"

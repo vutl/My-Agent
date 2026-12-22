@@ -198,6 +198,9 @@ def judge_item(item: dict, run: dict, *, table) -> list[dict]:
     from app.services import numeric_grounding
 
     whitelist = set().union(*(entry["numbers"] for entry in table.values())) if table else set()
+    # Whole-token values (a "UTC+9" offset, a "B2" level) are citable as those tokens only.
+    whitelist |= {n for entry in (table.values() if table else []) for t in entry.get("tokens", [])
+                  for n in tailor.numbers(t)}
     evidence = numeric_grounding._fold(" ".join(entry["text"] for entry in table.values())) if table else ""
     questions = {q["ref"]: q for questions in passes_of(item) for q in questions}
     results = {r["ref"]: r for r in run.get("results", [])}

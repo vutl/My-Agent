@@ -83,11 +83,30 @@ _EXCLUDED_TEXT = re.compile(
     r"|\b(?:ngay sinh|tuoi|ton giao|tinh trang hon nhan|ket hon|mang thai|bang lai xe|"
     r"lam cuoi tuan|ca dem|tien an|tien su)\b"
     r"|생년월일|나이|종교|결혼|임신|운전면허|야간 근무|주말 근무|범죄 경력"
+    # Residency and citizenship status, notice period and start timing, pay packages, workplace and schedule
+    # arrangements, and age thresholds: only the applicant can state these.
+    r"|\b(?:permanent residen\w*|green card|residen(?:cy|ce) (?:status|permit)|immigration status|citizen\w*|"
+    r"nationality|national of|visas?|notice period|ctc|"
+    r"(?:salary|compensation|pay|remuneration|expected|current|total) package|"
+    r"how soon|earliest (?:possible )?(?:start\w*|join\w*|date|availability)|"
+    r"(?:when|how soon) (?:can|could|will|would) you (?:join|start|begin|onboard)|"
+    r"hybrid (?:work\w*|model|schedule|arrangement|setup|policy|role|position)|onsite|"
+    r"on site (?:work\w*|role|position|days?|presence|\d+)|(?:work\w*|be|based) on site|"
+    r"work\w* (?:in|from) (?:the |our |an )?office|from (?:the|our) office|return to (?:the )?office|"
+    r"in office (?:days?|work\w*|role|position)|days (?:a|per|each) week|commut\w*|"
+    r"(?:willing|able|open) to travel|travel (?:requirements?|up to|\d+)|business travel|travel for work|"
+    r"overtime|shift work|(?:rotating|day|evening|split|weekend) shifts?|work\w* (?:in )?shifts|"
+    r"(?:years|yrs) of age|or older|legal age)\b"
+    r"|\b(?:quoc tich|thuong tru|thoi gian bao truoc|bao gio co the bat dau|lam viec tai van phong)\b"
+    r"|국적|영주권|시민권|입사 가능|출근 가능|근무 형태|재택|출장|교대 근무|초과 근무"
 )
 
 # Commitments hidden in an answer option ("Yes, but I can start within a month"): checked on options only,
 # so a stem such as "Were you able to ship models used by customers?" still passes.
-_OPTION_ONLY = re.compile(r"\b(?:willing|able|can|could) to\b.*\b(?:before|by|within)\b|\bbut i (?:can|could|will|am willing)\b")
+_OPTION_ONLY = re.compile(
+    r"\b(?:willing|able) to\b.*\b(?:before|by|within)\b|\bbut i (?:can|could|will|am willing)\b|"
+    r"\b(?:can|could|will)\b(?: \w+){0,2} (?:start|join|begin|onboard|relocate|move)\b|"
+    r"\b(?:start|join|begin|onboard)\w* (?:immediately|right away|asap|within|by|before|in \d+|after)\b")
 
 
 def _fold(text: str) -> str:
@@ -142,10 +161,16 @@ _OPEN_PROMPT = re.compile(
     r"give an example|vi sao|tai sao|mo ta|gioi thieu|thu xin viec|ke ve)\b|왜|설명|자기소개|지원 동기")
 
 
+def stem_text(q) -> str:
+    """The question itself and its placeholder: what the field asks, without generic headings or helper notes."""
+    return _fold(" ".join(part for part in (getattr(q, "question", "") or "", getattr(q, "placeholder", "") or "") if part))
+
+
 def long_form(q) -> bool:
     if getattr(q, "input", None) == "textarea":
         return True
-    return getattr(q, "kind", None) == "text" and bool(_OPEN_PROMPT.search(field_text(q)))
+    # Single-line fields: only the stem decides ("Portfolio URL" with helper "Tell us where..." stays short).
+    return getattr(q, "kind", None) == "text" and bool(_OPEN_PROMPT.search(stem_text(q)))
 
 
 _POSTING = re.compile(
@@ -162,7 +187,9 @@ def _job_value(job, key: str) -> str:
 
 
 def job_specific(q, job=None) -> bool:
-    text = field_text(q)
+    # Stem and placeholder only: ATS headings ("Apply for this job") and helpers ("we will contact you")
+    # frame every question on the page and say nothing about this one.
+    text = stem_text(q)
     if _POSTING.search(text):
         return True
     padded = f" {text} "
@@ -202,13 +229,30 @@ def unsafe(q) -> bool:
     return any(_UNSAFE.search(_plain(part)) for part in _parts(q) if part)
 
 
+_ARRANGEMENT = (r"relocat\w*|move|travel\w*|commut\w*|commit\w*|work\w* (?:weekends|nights|overtime|full ?time|"
+                r"part ?time|\d+ hours|remotely|onsite|on site|in (?:the |your )?office|from (?:the |your )?office|"
+                r"hybrid|in shifts)")
+_MONTHS = r"january|february|march|april|may|june|july|august|september|october|november|december"
+_TIMING = (r"immediately|right away|asap|as soon as|soon|within|before|on short notice|"
+           rf"(?:in|by|from|after) (?:early |mid |late )?(?:\w+ )?(?:days?|weeks?|months?|{_MONTHS})|"
+           r"next (?:week|month|year|quarter|semester|term)|after (?:my |i )?(?:graduat\w*|finish\w*|complet\w*)|"
+           r"by the end|\d")
 _SELF_COMMITMENT = re.compile(
-    r"\bi (?:can|could|will|am (?:able|willing|available|happy|open)|would be (?:able|willing|happy|open) to|"
-    r"m (?:able|willing|available|happy|open))\b.*\b(?:start|relocat\w*|move|work (?:weekends|nights|full ?time|"
-    r"part ?time|\d+ hours|remotely|onsite|on site)|commit\w*|travel)")
+    r"\bi (?:can|could|will|am (?:able|willing|available|happy|open|ready)|would be (?:able|willing|happy|open) to|"
+    r"m (?:able|willing|available|happy|open|ready)|ll)\b.*\b(?:start|join\w*|begin|onboard\w*|" + _ARRANGEMENT + r")"
+    # Interest forms that still commit to timing or arrangements ("I would love to start immediately").
+    r"|\b(?:i would (?:like|love|be glad|be happy)|i d (?:like|love)|i look forward|i hope|"
+    r"i (?:am|m) (?:\w+ )?(?:eager|keen|ready|excited|happy|glad) to)\b.*"
+    r"(?:\b(?:start\w*|join\w*|begin\w*|onboard\w*)\b.*\b(?:" + _TIMING + r")\b|\b(?:" + _ARRANGEMENT + r")\b)"
+    r"|\b(?:start\w*|join\w*|begin\w*|onboard\w*)\b.{0,30}\b(?:immediately|right away|asap|as soon as possible)\b"
+    r"|\bas soon as possible\b|\basap\b")
 _SENSITIVE_MENTION = re.compile(
-    r"\b(?:visa|sponsor\w*|work permit|authori[sz]ed to work|citizen\w*|nationality|salary|"
-    r"(?:hourly|daily|day|pay|expected|desired) rate|compensation|notice period|available)\b")
+    r"\b(?:visa|sponsor\w*|work permit|authori[sz]ed to work|citizen\w*|nationality|national of|salary|"
+    r"(?:hourly|daily|day|pay|expected|desired) rate|compensation|notice period|available|"
+    r"permanent residen\w*|green card|immigra\w*|refugee|non binary|nonbinary|transgender|genderqueer)\b"
+    # Self-identification with a gender, family or status word ("as a woman in engineering").
+    r"|\b(?:as|being|i am|i m) (?:a |an )?(?:\w+ ){0,2}(?:woman|women|man|men|female|male|mother|father|parent|mom|dad|"
+    r"veteran|resident|national)\b")
 
 
 def forbidden_claim(text: str) -> bool:

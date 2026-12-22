@@ -80,7 +80,10 @@ def lookup(data_dir, question: str, options: list[str], multi: bool, context: di
         if applicable(record, context, multi) and valid_choice(answer, options, multi, text_max=text_max):
             return answer, "saved"
     # A long-form draft saved for one job says nothing about another job: it never blocks the question.
-    records = [r for r in records if not r.get("long_form")]
+    # Question-scope records never match an application context either (questions that became ineligible,
+    # e.g. volatile ones saved before S3f); they must not block a page the user cannot save on.
+    records = [r for r in records if not r.get("long_form")
+               and not (r.get("scope_type") == "question" and context.get("scope_type") != "question")]
     if (records and not context["scope_value"]) or any(not r.get("scope_type") or not r.get("scope_value") for r in records):
         return None, "confirmation_required"
     return None, "miss"
