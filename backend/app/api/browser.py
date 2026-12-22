@@ -15,7 +15,8 @@ from app.browser import audit, pairing, snapshots
 from app.browser.entries import entries
 from app.browser.values import KEYS, values_for
 from app.career import service, answer_store
-from app.career.answers import AnswerRequest, SaveRequest, answer_questions, context
+from app.career.answer_context import long_form, question_eligible
+from app.career.answers import AnswerRequest, SaveRequest, answer_questions, context, text_cap
 from app.core.config import Settings, get_settings
 
 router = APIRouter(prefix="/browser", tags=["browser"])
@@ -110,9 +111,21 @@ async def answers(batch: AnswerRequest, settings: Paired):
 @router.post("/answers/save")
 def save_answer(batch: SaveRequest, settings: Paired):
     question = batch.question
+    scope = context(batch, question, _profile(settings))
+    if scope["scope_type"] == "application" and not scope["scope_value"]:
+        # Without a posting id or title+company the answer could never be matched again; it would only
+        # block the question on later forms. Nothing is written.
+        return dict(saved=False, applicable=False, reason="no_job_identity")
+    # Drafts and answers that only hold for one application are stored as long-form application records.
+    application = batch.remember == "application" or (
+        batch.remember == "question" and not question_eligible(question, batch.job.model_dump()))
+    is_long = long_form(question) or batch.remember == "application"
     try:
-        record = answer_store.save(settings.data_dir, question.question, question.options, question.multi,
-                                   context(batch, question, _profile(settings)), batch.answer, section=question.section)
+        record = answer_store.save(settings.data_dir, question.question, question.options, question.multi, scope,
+                                   batch.answer, section=question.section, placeholder=question.placeholder,
+                                   helper=question.helper, text_max=text_cap(question),
+                                   long_form=is_long and (application or scope["scope_type"] == "application"),
+                                   input=question.input)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return dict(saved=True, applicable=bool(record["scope_value"]))
