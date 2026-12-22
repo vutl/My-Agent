@@ -21,25 +21,26 @@ from app.services import numeric_grounding
 SECOND_NET = True
 LABEL_MAX = 160
 
+# Words that are also common English ("express", "spring", "unity") are left out on purpose.
 GENERIC_TECH = {
     "python", "java", "javascript", "typescript", "golang", "rust", "scala", "kotlin", "swift", "c++", "c#", "ruby",
-    "php", "matlab", "julia", "bash", "sql", "nosql", "postgresql", "postgres", "mysql", "sqlite", "mongodb", "redis",
+    "php", "matlab", "bash", "sql", "nosql", "postgresql", "postgres", "mysql", "sqlite", "mongodb", "redis",
     "elasticsearch", "opensearch", "cassandra", "dynamodb", "bigquery", "snowflake", "redshift", "databricks",
-    "spark", "pyspark", "hadoop", "kafka", "airflow", "dbt", "flink", "beam", "dask", "ray", "pandas", "numpy",
+    "spark", "pyspark", "hadoop", "kafka", "airflow", "dbt", "flink", "dask", "pandas", "numpy",
     "scipy", "polars", "scikit learn", "sklearn", "xgboost", "lightgbm", "catboost", "tensorflow", "keras",
-    "pytorch", "jax", "onnx", "tensorrt", "triton", "cuda", "openvino", "vllm", "tgi", "llama cpp", "ollama",
+    "pytorch", "jax", "onnx", "tensorrt", "cuda", "openvino", "vllm", "tgi", "llama cpp", "ollama",
     "hugging face", "huggingface", "transformers", "langchain", "langgraph", "llamaindex", "lightrag", "rag",
     "retrieval augmented generation", "fine tuning", "finetuning", "lora", "qlora", "peft", "rlhf", "dpo",
     "distillation", "quantization", "prompt engineering", "embeddings", "vector database", "faiss", "milvus",
-    "pinecone", "weaviate", "qdrant", "chroma", "lancedb", "bm25", "llm", "llms", "nlp", "asr", "tts",
+    "pinecone", "weaviate", "qdrant", "lancedb", "bm25", "llm", "llms", "nlp", "asr", "tts",
     "computer vision", "opencv", "yolo", "diffusion", "gan", "gans", "cnn", "rnn", "lstm", "bert", "gpt",
-    "reinforcement learning", "mlops", "llmops", "devops", "docker", "kubernetes", "k8s", "helm", "terraform",
+    "reinforcement learning", "mlops", "llmops", "devops", "docker", "kubernetes", "k8s", "terraform",
     "ansible", "jenkins", "github actions", "gitlab ci", "ci cd", "aws", "gcp", "azure", "sagemaker", "vertex ai",
-    "lambda", "ec2", "s3", "cloud run", "fastapi", "flask", "django", "express", "node js", "nodejs", "react",
+    "ec2", "s3", "cloud run", "fastapi", "flask", "django", "node js", "nodejs", "react",
     "vue", "angular", "next js", "graphql", "grpc", "rest api", "microservices", "linux", "git", "mlflow",
-    "wandb", "weights biases", "kubeflow", "prometheus", "grafana", "tableau", "power bi", "excel", "looker",
-    "figma", "jira", "unity", "unreal", "ros", "arduino", "fpga", "verilog", "tauri", "electron", "streamlit",
-    "gradio", "celery", "rabbitmq", "nginx", "spring", "hibernate", ".net", "kafka streams", "etl", "a b testing",
+    "wandb", "weights biases", "kubeflow", "prometheus", "grafana", "tableau", "power bi", 
+    "figma", "jira", "unreal", "ros", "arduino", "fpga", "verilog", "tauri", "streamlit",
+    "gradio", "rabbitmq", "nginx", ".net", "kafka streams", "etl", "a b testing",
 }
 NUMBER_WORDS = (r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozens?|half|third|quarter|"
                 r"twice|double|triple|hundreds|thousands|millions")

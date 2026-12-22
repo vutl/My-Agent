@@ -384,7 +384,7 @@ _YEARS_ASKED = re.compile(r"(\d+)\s*\+?\s*(?:years?|yrs?|năm|nam|년)|at least 
 
 def _bucket(label: str):
     text = normalize(label)
-    if re.fullmatch(r"(?:none|no experience|no|0)(?: years?)?", text):
+    if re.fullmatch(r"(?:none|no experience|0)(?: years?)?", text):
         return ("range", 0, 0)
     if m := re.search(r"(?:less than|under|fewer than|below|duoi) (\d+)|(\d+) (?:years? )?or less|(\d+)\s*년 미만", text):
         number = int(next(g for g in m.groups() if g))
