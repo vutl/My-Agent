@@ -1,0 +1,5 @@
+[
+  { "question": "Twitter URL", "kind": "text", "options": [], "input": "text", "section": "Links" },
+  { "question": "Additional information", "kind": "text", "options": [], "input": "textarea",
+    "placeholder": "Add a cover letter or anything else you want to share.", "section": "Additional information" }
+]

@@ -154,7 +154,7 @@ test("screening pass orders sections before questions, applies facts/guesses, an
   assert.ok(srv.requests.includes("/api/v1/job/posts/1234567890123456789"), "job endpoint comes from the application URL");
   const paths = srv.requests.slice(start);
   assert.ok(paths.indexOf("/browser/profile-entries") < paths.indexOf("/browser/answers"));
-  assert.ok(srv.audit.filter((e) => e.action === "answer").every((e) => Object.keys(e).every((k) => ["action", "ref", "outcome", "reason"].includes(k))));
+  assert.ok(srv.audit.filter((e) => e.action === "answer").every((e) => Object.keys(e).every((k) => ["action", "ref", "outcome", "reason", "draft", "confidence"].includes(k))));
   const referral = panel.locator("#questions .question", { hasText: "Where did you hear" });
   await referral.getByRole("button", { name: "Recruitment Website", exact: true }).click();
   await referral.getByText("Apply and save", { exact: true }).click();
@@ -313,4 +313,83 @@ test("details Fill counts an equal LinkedIn as already set, preserves ownership,
       assert.equal(await page.evaluate(() => window.__writes), 0);
     } finally { await panel.close(); }
   } finally { await page.close(); }
+});
+
+async function leverPanel() {
+  const page = await context.newPage();
+  await page.goto(`${srv.base}/fixtures/lever.html`);
+  await page.evaluate(() => {
+    window.__submitCount = 0;
+    document.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); window.__submitCount++; });
+  });
+  const panel = await panelFor(page);
+  await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
+  return { page, panel };
+}
+const fill = async (panel) => {
+  await panel.click("#fill-all");
+  await panel.waitForFunction(() => !document.getElementById("fill-all").disabled, null, { timeout: 60000 });
+};
+
+test("Lever draft end to end: strict reasoning contract, draft applied and labelled, Looks good saves for this job, never submits", async () => {
+  const { page, panel } = await leverPanel();
+  srv.contract = "reasoning";
+  const start = srv.bodies.length;
+  try {
+    await fill(panel);
+    const sent = srv.bodies.slice(start).filter((b) => b.path === "/browser/answers");
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].data.features, ["reasoning"]);
+    const textarea = sent[0].data.questions.find((q) => q.input === "textarea");
+    assert.equal(textarea.placeholder, "Add a cover letter or anything else you want to share.");
+    const twitter = sent[0].data.questions.find((q) => q.question === "Twitter URL");
+    assert.deepEqual(Object.keys(twitter).sort(), ["input", "kind", "multi", "options", "question", "ref", "section"], "plain questions carry no new keys");
+    const draft = await page.inputValue("textarea[name=comments]");
+    assert.match(draft, /^I would welcome the chance/);
+    const check = panel.locator('[data-group="Check these"]');
+    assert.match(await check.textContent(), /Draft — check before submitting/);
+    assert.match(await check.textContent(), /From your research summary\./);
+    assert.match(await panel.textContent("#status"), /1 draft to check/);
+    await page.fill("textarea[name=comments]", `${draft} Edited by me.`);
+    await check.getByRole("button", { name: "Looks good — save for this job" }).click();
+    await panel.waitForFunction(() => /Draft saved for this job/.test(document.getElementById("status").textContent));
+    const save = srv.bodies.slice(start).find((b) => b.path === "/browser/answers/save");
+    assert.equal(save.data.remember, "application");
+    assert.deepEqual(save.data.answer, [`${draft} Edited by me.`]);
+    assert.equal(save.data.question.input, "textarea");
+    assert.ok(srv.audit.filter((e) => e.action === "answer").every((e) => !JSON.stringify(e).includes("welcome")), "audit never copies the draft");
+    assert.equal(await page.evaluate(() => window.__submitCount), 0);
+  } finally { srv.contract = null; await panel.close(); await page.close(); }
+});
+
+test("an older backend's 422 is retried once in the old shape; other failures are not retried", async () => {
+  const { page, panel } = await leverPanel();
+  srv.contract = "legacy";
+  let start = srv.bodies.length;
+  try {
+    await fill(panel);
+    const sent = srv.bodies.slice(start).filter((b) => b.path === "/browser/answers");
+    assert.equal(sent.length, 2, "one rejected request, one retry");
+    assert.deepEqual(sent[0].data.features, ["reasoning"]);
+    const retry = sent[1].data;
+    assert.equal(retry.features, undefined); assert.equal(retry.answered, undefined); assert.equal("description" in retry.job, false);
+    assert.ok(retry.questions.every((q) => Object.keys(q).every((key) => ["ref", "question", "section", "kind", "input", "options", "multi"].includes(key))));
+    assert.equal(retry.questions.find((q) => q.question === "Additional information").input, "text");
+    assert.match(await panel.textContent("#status"), /Questions:/);
+
+    // A question-scope save is valid on an older backend as is (bridge.test covers the application-scope retry).
+    const row = panel.locator(".question", { hasText: "Twitter URL" });
+    await row.getByLabel("Your answer").fill("@example");
+    await row.getByRole("button", { name: "Apply and save" }).click();
+    await panel.waitForFunction(() => /Saved/.test(document.getElementById("status").textContent));
+    const saves = srv.bodies.slice(start).filter((b) => b.path === "/browser/answers/save");
+    assert.equal(saves.at(-1).data.remember, "question");
+
+    srv.contract = null; srv.fail = { status: 500, detail: [{ loc: ["body"], msg: "backend exploded" }] };
+    start = srv.bodies.length;
+    await fill(panel);
+    assert.equal(srv.bodies.slice(start).filter((b) => b.path === "/browser/answers").length, 1, "no retry on a 500");
+    assert.match(await panel.textContent("#status"), /body: backend exploded/);
+    assert.equal(await page.evaluate(() => window.__submitCount), 0);
+  } finally { srv.contract = null; srv.fail = null; await panel.close(); await page.close(); }
 });

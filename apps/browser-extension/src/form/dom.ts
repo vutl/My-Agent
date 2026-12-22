@@ -207,6 +207,114 @@ export function classContext(element: Element, levels = 5): string {
   return names.join(" ").replace(/__\w+/g, " ").replace(/[-_]/g, " ").trim();
 }
 
+const CONTROLS = `input, select, textarea, ${COMBOS}`;
+const squeezeText = (s: string) => s.replace(/\s+/g, " ").trim();
+const LIVE_ID = /(?:live-region|aria-selection)$/;
+const MARK = /(?:\*|✱|\((?:required|bắt buộc|필수)\)|\bbắt buộc|필수)\s*:?\s*$|^\s*\*/i;
+/** Phone-like runs: 9+ digits, but never a year range or a YYYY-MM(-DD) date (they are work history, not contacts). */
+const DATE_RUN = /^\d{4}(?:-\d{1,2}){0,2}(?:\s*[-–]\s*\d{4}(?:-\d{1,2}){0,2})*$/;
+
+/** Removes contact values the user typed into this page, emails and phone numbers. Dates survive. */
+export function privateText(value: string): string {
+  for (const input of Array.from(document.querySelectorAll<HTMLInputElement>("input[type='email'], input[type='tel'], input[autocomplete='name'], input[autocomplete='street-address']"))) {
+    if (input.value.length > 2) value = value.split(input.value).join("[private]");
+  }
+  return value.replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[email]")
+    .replace(/(?<!\w)\+?\d[\d ()-]{7,}\d/g, (run) => run.replace(/\D/g, "").length >= 9 && !DATE_RUN.test(run.trim()) ? "[phone]" : run);
+}
+
+/** The smallest wrapper around a field that holds no other field (its own label, hints and counter). */
+function fieldBox(controls: HTMLElement[], anchor: HTMLElement): Element | null {
+  const own = (node: Element) => controls.some((c) => c === node || c.contains(node)) || anchor.contains(node);
+  let box: Element | null = anchor.parentElement, found: Element | null = null;
+  while (box && !controls.every((c) => box!.contains(c))) box = box.parentElement;
+  for (let depth = 0; box && depth < 4; depth++, box = box.parentElement) {
+    if (box.tagName === "FORM" || box === document.body) break;
+    if (Array.from(box.querySelectorAll(CONTROLS)).some((c) => !own(c))) break;
+    found = box;
+  }
+  return found;
+}
+
+/** Raw text runs of a field wrapper outside the controls, before clean() strips required marks. */
+function fieldChunks(controls: HTMLElement[], anchor: HTMLElement, announcements: Element[]): string[] {
+  const box = fieldBox(controls, anchor);
+  const out: string[] = [];
+  const inside = (node: Element) => controls.some((c) => c === node || c.contains(node)) || anchor === node || anchor.contains(node);
+  const walk = (node: Element) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) { const text = squeezeText(child.textContent || ""); if (text) out.push(text); continue; }
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      const element = child as Element;
+      if (inside(element) || SKIP_TEXT.has(element.tagName) || announcements.some((a) => a.contains(element))
+          || element.matches("[role='option'], [role='listbox'], [role='alert'], [aria-hidden='true']") || !rendered(element)) continue;
+      if (element.querySelector(CONTROLS) || controls.some((c) => element.contains(c))) walk(element);
+      else { const text = squeezeText(textOf(element, announcements)); if (text) out.push(text); }
+    }
+  };
+  if (box) walk(box);
+  return out;
+}
+
+/** Raw label texts that name a control directly (aria-labelledby, aria-label, associated labels). */
+function rawLabels(control: HTMLElement): string[] {
+  return [byIds(control.getAttribute("aria-labelledby")), control.getAttribute("aria-label") || "",
+    ...Array.from((control as HTMLInputElement).labels || []).map((label) => {
+      // The associated label may wrap the whole field: keep only its text outside nested field parts.
+      const parts: string[] = [];
+      for (const child of Array.from(label.childNodes)) {
+        if (child.nodeType === Node.TEXT_NODE) parts.push(child.textContent || "");
+        else if (child.nodeType === Node.ELEMENT_NODE && !(child as Element).querySelector(CONTROLS) && !(child as Element).matches(CONTROLS)) parts.push(textOf(child));
+      }
+      return parts.join(" ");
+    })].map(squeezeText).filter(Boolean);
+}
+
+/** Comparable text: no required marks or trailing colon, case-folded, never truncated. */
+function fold(text: string): string {
+  let value = squeezeText(text);
+  for (let i = 0; i < 3; i++) value = value.replace(REQUIRED_MARK, "").replace(/^\*\s*/, "").replace(/[:：]\s*$/, "").trim();
+  return value.toLowerCase();
+}
+const partOf = (chunk: string, label: string) => {
+  const c = fold(chunk), l = fold(label);
+  return !c || !!l && (c === l || l.includes(c) || c.includes(l));
+};
+
+/**
+ * Hint text that belongs to one field: aria-describedby targets (never a widget's placeholder, live
+ * region or the error already reported) plus short wrapper text that is neither the label nor an option.
+ */
+export function helperText(controls: HTMLElement[], label: string, error = "", options: string[] = [], anchor = controls[0]): string {
+  const announcements = widgetAnnouncementNodes();
+  const parts: string[] = [];
+  const add = (text: string) => {
+    const value = squeezeText(text);
+    if (!value || value.length > 300 || partOf(value, label) || (error && fold(value) === fold(error))
+        || options.some((option) => fold(option) === fold(value)) || parts.some((part) => fold(part) === fold(value) || fold(part).includes(fold(value)))) return;
+    parts.push(value);
+  };
+  for (const control of controls.slice(0, 1)) {
+    for (const id of (control.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean)) {
+      const node = document.getElementById(id);
+      if (!node || /-placeholder$/.test(id) || LIVE_ID.test(id) || node.matches("[aria-live], [role='log'], label, legend")
+          || announcements.some((a) => a.contains(node))) continue;
+      add(textOf(node, announcements));
+    }
+  }
+  for (const chunk of fieldChunks(controls, anchor, announcements)) add(chunk);
+  // One hint per line, so a counter ("0/1000") stays on a line of its own where the backend reads it as a limit.
+  return privateText(parts.join("\n")).slice(0, 500);
+}
+
+/** Whether the page marks the field as required (attribute, ARIA, or a visible star / "(required)" mark on its label). */
+export function requiredMark(controls: HTMLElement[], label: string, anchor = controls[0]): boolean {
+  if (controls.some((c) => (c as HTMLInputElement).required || c.getAttribute("aria-required") === "true")) return true;
+  if (anchor.closest("[role='radiogroup'][aria-required='true'], [role='group'][aria-required='true'], fieldset[aria-required='true']")) return true;
+  const raw = [...rawLabels(anchor), ...fieldChunks(controls, anchor, widgetAnnouncementNodes()).filter((chunk) => partOf(chunk, label))];
+  return raw.some((text) => MARK.test(text));
+}
+
 /** Heading the control sits under (a legend counts only for controls inside its fieldset). */
 export function sectionOf(element: Element): string {
   const scope = element.closest("form") || document.body;

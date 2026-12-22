@@ -34,6 +34,12 @@ h2 { font-size: 14px; margin: 16px 0 8px; }
 .question .answer-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .answer-editor[hidden] { display: none; }
 .question .answer-editor input { flex: 1 1 130px; min-width: 0; }
+.question .answer-editor textarea { flex: 1 1 100%; min-height: 96px; padding: 8px; font: inherit; resize: vertical; }
+.question .answer-editor .counter { font-size: 11px; color: #6e6e73; }
+.question .draft { display: inline-block; color: #8a4b00; background: #fff3d6; border: 1px solid #f0c36d; border-radius: 4px; padding: 1px 5px; font-size: 11px; font-weight: 600; }
+.question .draft-text { white-space: pre-wrap; margin: 6px 0 2px; padding: 6px 8px; background: #f7f7f9; border-radius: 6px; font-size: 12px; }
+.question .show-more { border: none; background: none; color: #2f6fde; padding: 0; font-size: 12px; }
+.question .why, .question .source { font-size: 12px; color: #6e6e73; margin-top: 2px; }
 .question .answer-editor input + button { flex: 0 0 auto; }
 .question .answer-editor button[aria-pressed="true"], .question .answer-editor button.selected { border-color: #2f6fde; background: #2f6fde; color: #fff; }
 .busy .question button { pointer-events: none; opacity: .5; }

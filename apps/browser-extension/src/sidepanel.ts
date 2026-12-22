@@ -3,7 +3,10 @@
  * Page text (labels, options) is untrusted: it is only ever written with textContent.
  */
 
-import { Answer, Bridge, DocumentInfo, loadSettings, saveSettings } from "./bridge";
+import { Answer, Answered, Bridge, DocumentInfo, loadSettings, Remember, saveSettings } from "./bridge";
+import { answerCap, DRAFT_PREVIEW } from "./form/limits";
+import { sameJob } from "./form/job";
+import { sensitiveText } from "./form/sensitive";
 import type { ActionResult, Field, Scan } from "./form/types";
 import type { ChoiceResult, PageContext, Question } from "./form/questions";
 import type { Snapshot } from "./form/snapshot";
@@ -259,6 +262,9 @@ const REASONS: Record<string, string> = {
   similar_saved: "Like your answer to",
   inferred_from_saved: "Like your answer to",
   inferred_from_profile: "From your profile",
+  derived_from_profile: "Worked out from your profile",
+  drafted_from_profile: "Drafted from your profile",
+  unsafe_field: "Aya does not answer fields like this; fill it yourself",
 };
 
 async function runSections() {
@@ -340,6 +346,30 @@ async function run(fields: Field[]) {
 }
 
 interface QuestionRow { question: Question; answer: Answer; outcome: string; }
+const APPLIED = "Applied and verified";
+const NO_JOB_IDENTITY = "Aya can’t tell which job this is (no posting id, or title and company), so the answer was not saved";
+
+/**
+ * Earlier passes' answers, sent as read-only context. Text the user typed on the page stays out (only
+ * choices are read from the page); long text and drafts go as a marker only, never their text. Rule
+ * answers (`fact`: authorization, self-identification…) stay out, since Aya already holds the profile, and
+ * so does any row about a sensitive topic (self-ID, visas, pay, age…), whoever answered it.
+ */
+function answeredContext(rows: QuestionRow[]): Answered[] {
+  return rows.flatMap((row) => {
+    if (row.answer.kind === "fact") return [];
+    const applied = row.outcome === APPLIED;
+    const value = applied ? row.answer.answer : row.question.kind === "choice" ? row.question.current : [];
+    if (!value.length || value.every((v) => !v.trim())) return [];
+    const q = row.question;
+    if (sensitiveText(q.question, q.section, q.helper, q.placeholder, ...q.options, ...value)) return [];
+    const marker = applied && !!row.answer.draft || row.question.input === "textarea";
+    return [{ question: row.question.question, section: row.question.section, answer: marker ? ["[draft]"] : value }];
+  });
+}
+/** Audit carries whether an answer was a draft and how sure Aya was, never the answer text. */
+const answerAudit = (answer: Answer) => ({ ...(answer.draft ? { draft: true } : {}), ...(answer.confidence ? { confidence: answer.confidence } : {}) });
+
 async function runQuestions(seen = new Set<string>(), rows: QuestionRow[] = []) {
   if (!bridge) return false;
   const context = await send<PageContext>({ type: "job-context" });
@@ -353,26 +383,30 @@ async function runQuestions(seen = new Set<string>(), rows: QuestionRow[] = []) 
     if (fresh) questions.push({ ...fresh, fieldRefs: question.fieldRefs });
     else unread.push(question);
   }
-  const answers = questions.length ? await bridge.answers(context, questions) : [];
+  // One answers call per pass that finds new questions; earlier passes ride along for consistency.
+  const answers = questions.length ? await bridge.answers(context, questions, answeredContext(rows)) : [];
   checkRun();
   let changed = false;
   for (const ref of [...questions, ...unread].flatMap((q) => q.fieldRefs || [])) questionFields.add(ref);
   for (const question of [...questions, ...unread]) {
-    const answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: unread.includes(question) ? "options_unavailable" : "evidence_missing" };
+    const answer: Answer = answers.find((a) => a.ref === question.ref) || { ref: question.ref, answer: [], kind: "none", reason: unread.includes(question) ? "options_unavailable" : "evidence_missing" };
     let result: ChoiceResult = { ok: false, reason: "none" };
+    // Facts, saved answers and confident guesses (drafts included) are written now; suggestions wait for Apply.
     if (["fact", "saved", "guess"].includes(answer.kind) && answer.answer.length) {
       result = await send<ChoiceResult>({ type: "choose", question, answer: answer.answer, context });
       changed ||= result.ok && JSON.stringify(question.current.slice().sort()) !== JSON.stringify(answer.answer.slice().sort());
     }
-    rows.push({ question, answer, outcome: result.ok ? "Applied and verified" : result.reason === "none" ? "You choose" : `Kept current value (${result.reason})` });
-    await bridge.audit([{ action: "answer", ref: question.ref, outcome: result.ok ? "filled" : "skipped", reason: result.reason }]);
+    rows.push({ question, answer, outcome: result.ok ? APPLIED : result.reason === "none" ? "You choose" : `Kept current value (${result.reason})` });
+    await bridge.audit([{ action: "answer", ref: question.ref, outcome: result.ok ? "filled" : "skipped", reason: result.reason, ...answerAudit(answer) }]);
     checkRun();
   }
   renderQuestions(context, rows);
-  const applied = rows.filter((r) => r.outcome === "Applied and verified").length;
+  const applied = rows.filter((r) => r.outcome === APPLIED).length;
+  const drafts = rows.filter((r) => r.outcome === APPLIED && r.answer.draft).length;
   const needYou = rows.length - applied;
   const questionSentence = rows.length
-    ? `Questions: Filled ${applied} of ${rows.length} questions.` + (needYou ? ` ${needYou} need you.` : "")
+    ? `Questions: Filled ${applied} of ${rows.length} questions.` + (drafts ? ` ${drafts} draft${drafts === 1 ? "" : "s"} to check.` : "")
+      + (needYou ? ` ${needYou} need you.` : "")
     : "Questions: No screening questions found.";
   status([fieldStatus, sectionStatus, questionSentence].filter(Boolean).join(" "));
   return changed;
@@ -382,74 +416,147 @@ function sourceChip(detail: HTMLElement, text: string) {
   const chip = document.createElement("span"); chip.className = "source-tag"; chip.textContent = text;
   detail.append(document.createTextNode(" "), chip);
 }
+function line(className: string, text: string): HTMLElement {
+  const node = document.createElement("div"); node.className = className; node.textContent = text;
+  return node;
+}
+/** Aya's one-line reason and where the answer came from. Page and model text only ever go through textContent. */
+function reasonLines(answer: Answer): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  if (answer.why) out.push(line("why", answer.why));
+  const labels = answer.sources?.length ? answer.sources.map((source) => source.label) : answer.source ? [answer.source] : [];
+  if (labels.length && REASONS[answer.reason]) out.push(line("source", `${REASONS[answer.reason]}: ${labels.map((label) => `“${label}”`).join(", ")}`));
+  return out;
+}
+/** First DRAFT_PREVIEW characters of a long answer, with Show more / Show less. */
+function preview(text: string): HTMLElement[] {
+  const body = line("draft-text", text);
+  if (text.length <= DRAFT_PREVIEW) return [body];
+  let open = false;
+  const toggle = document.createElement("button"); toggle.className = "show-more";
+  const paint = () => { body.textContent = open ? text : `${text.slice(0, DRAFT_PREVIEW)}…`; toggle.textContent = open ? "Show less" : "Show more"; };
+  toggle.addEventListener("click", () => { open = !open; paint(); });
+  paint();
+  return [body, toggle];
+}
+const sameQuestion = (a: Question, b: Question) => a.question === b.question && a.section === b.section && a.multi === b.multi
+  && a.kind === b.kind && a.input === b.input && JSON.stringify(a.options.slice().sort()) === JSON.stringify(b.options.slice().sort());
+/** Drafts and answers that go stale (durations, current role) are kept to this job, never reused elsewhere. */
+const scopeOf = (answer: Answer): Remember => answer.draft || answer.volatile ? "application" : "question";
+
 function renderQuestions(context: PageContext, rows: QuestionRow[]) {
   questionRows = [];
   for (const row of rows) {
     const box = document.createElement("div"); box.className = "field question";
     const label = document.createElement("div"); label.className = "label"; label.textContent = row.question.question;
     const detail = document.createElement("div"); detail.className = "detail";
-    const currentAnswer = (row.outcome === "Applied and verified" ? row.answer.answer : row.question.current).join(", ");
+    const applied = row.outcome === APPLIED;
+    const currentAnswer = (applied ? row.answer.answer : row.question.current).join(", ");
+    const draft = !!row.answer.draft;
     if (row.answer.kind === "guess") {
-      const guess = document.createElement("span"); guess.textContent = `Aya’s guess: ${row.answer.answer.join(", ")}`
-        + (row.outcome === "Applied and verified" ? " · Applied and verified " : ` · ${row.outcome} `); detail.append(guess);
-      const compatibility = document.createElement("span"); compatibility.className = "compatibility"; compatibility.textContent = "Aya’s guess — check";
-      detail.append(compatibility);
-      if (row.answer.source && REASONS[row.answer.reason]) {
-        const source = document.createElement("div");
-        source.textContent = `${REASONS[row.answer.reason]}: “${row.answer.source}”`;
-        detail.append(source);
+      if (draft) {
+        const chip = document.createElement("span"); chip.className = "draft"; chip.textContent = "Draft — check before submitting";
+        const state = document.createElement("span"); state.textContent = applied ? ` · ${APPLIED}` : ` · ${row.outcome}`;
+        detail.append(chip, state, ...preview(row.answer.answer[0] || ""));
+      } else {
+        const guess = document.createElement("span"); guess.textContent = `Aya’s guess: ${row.answer.answer.join(", ")}`
+          + (applied ? ` · ${APPLIED} ` : ` · ${row.outcome} `); detail.append(guess);
       }
+      const compatibility = document.createElement("span"); compatibility.className = "compatibility"; compatibility.textContent = "Aya’s guess — check";
+      detail.append(compatibility, ...reasonLines(row.answer));
     } else if (currentAnswer) {
       const value = document.createElement("span"); value.textContent = currentAnswer; detail.append(value);
       sourceChip(detail, row.answer.kind === "fact" ? "fact" : row.answer.kind === "saved" ? "saved" : "your value");
-      if (row.outcome === "Applied and verified") { const applied = document.createElement("span"); applied.textContent = " · Applied and verified"; detail.append(applied); }
+      if (applied) { const done = document.createElement("span"); done.textContent = ` · ${APPLIED}`; detail.append(done); }
+    } else if (row.answer.kind === "suggest" && row.answer.answer.length) {
+      const suggestion = document.createElement("span");
+      if (draft) {
+        const chip = document.createElement("span"); chip.className = "draft"; chip.textContent = "Draft — check before submitting";
+        suggestion.textContent = "Aya suggests a draft: ";
+        detail.append(suggestion, chip, ...preview(row.answer.answer[0] || ""));
+      } else {
+        suggestion.textContent = `Aya suggests: ${row.answer.answer.join(", ")}`;
+        detail.append(suggestion);
+      }
+      detail.append(...reasonLines(row.answer));
     } else {
       const hints: Record<string, string> = {
         evidence_missing: "Only you know this — Aya will remember your answer",
         options_unavailable: "Couldn’t read the options — open the dropdown and Fill again",
+        draft_unsupported: "Aya couldn’t write this from your profile alone — write it yourself",
       };
       detail.textContent = hints[row.answer.reason || ""] || REASONS[row.answer.reason || ""] || "";
     }
     const editor = document.createElement("div"); editor.className = "answer-editor";
-    const renderedRow = { node: box, group: (row.answer.kind === "guess" ? "Check these" : row.outcome === "Applied and verified" || row.question.current.length ? "Filled" : "Needs you") as Group };
-    let confirmControl: HTMLButtonElement | null = null;
-    const applyAnswer = (answer: string[]) => exclusive(async () => {
+    const renderedRow = { node: box, group: (row.answer.kind === "guess" ? "Check these" : applied || row.question.current.length ? "Filled" : "Needs you") as Group };
+    const actions: HTMLButtonElement[] = [];
+    const saved = (text: string) => {
+      renderedRow.group = "Filled";
+      for (const action of actions) action.hidden = true;
+      status(text, "ok"); renderGroups();
+    };
+    const applyAnswer = (answer: string[], remember: Remember = scopeOf(row.answer)) => exclusive(async () => {
       if (!bridge) return;
       if (!answer.length || answer.some((a) => !a.trim())) return status("Enter an answer first.");
       const freshContext = await send<PageContext>({ type: "job-context" });
-      if (JSON.stringify(freshContext) !== JSON.stringify(context)) throw new Error("Application changed; press Fill again.");
+      if (!sameJob(freshContext, context)) throw new Error("Application changed; press Fill again.");
       const fresh = await send<Question | null>({ type: "read-options", ref: row.question.ref });
-      if (!fresh || fresh.question !== row.question.question || fresh.section !== row.question.section || fresh.multi !== row.question.multi
-          || fresh.kind !== row.question.kind || fresh.input !== row.question.input
-          || JSON.stringify(fresh.options.slice().sort()) !== JSON.stringify(row.question.options.slice().sort())) throw new Error("Question changed; press Fill again.");
-      const expectedCurrent = row.outcome === "Applied and verified" ? row.answer.answer : row.question.current;
+      if (!fresh || !sameQuestion(fresh, row.question)) throw new Error("Question changed; press Fill again.");
+      const expectedCurrent = row.outcome === APPLIED ? row.answer.answer : row.question.current;
       if (JSON.stringify(fresh.current.slice().sort()) !== JSON.stringify(expectedCurrent.slice().sort())) throw new Error("Selection changed; press Fill again.");
       const result = await send<ChoiceResult>({ type: "choose", question: fresh, answer, context });
-      await bridge.audit([{ action: "answer", ref: fresh.ref, outcome: result.ok ? "filled" : "failed", reason: result.reason }]);
+      await bridge.audit([{ action: "answer", ref: fresh.ref, outcome: result.ok ? "filled" : "failed", reason: result.reason, ...answerAudit(row.answer) }]);
       if (!result.ok) return status(`Answer was not applied: ${REASONS[result.reason] || result.reason}`, "error");
       row.question = { ...fresh, current: answer };
       row.answer = { ...row.answer, answer };
-      row.outcome = "Applied and verified";
-      detail.textContent = `${answer.join(", ")} · Applied and verified`;
+      row.outcome = APPLIED;
+      const appliedText = `${answer.length === 1 && answer[0].length > DRAFT_PREVIEW ? `${answer[0].slice(0, DRAFT_PREVIEW)}…` : answer.join(", ")} · ${APPLIED}`;
+      detail.textContent = appliedText;
       try {
-        const saved = await bridge.saveAnswer(context, fresh, answer);
+        const result = await bridge.saveAnswer(context, fresh, answer, remember);
         checkRun();
-        if (!saved.saved) throw new Error("Aya did not confirm the save");
+        if (!result.saved) throw new Error(result.reason === "no_job_identity" ? NO_JOB_IDENTITY : "Aya did not confirm the save");
         row.answer.kind = "saved"; row.answer.reason = "confirmed";
-        const savedText = saved.applicable ? "Saved for this context" : "Saved; confirmation required next time";
-        const appliedText = `${answer.join(", ")} · Applied and verified`;
+        const savedText = remember === "application" ? "Saved for this job" : result.applicable ? "Saved for this context" : "Saved; confirmation required next time";
         detail.textContent = appliedText;
         sourceChip(detail, savedText);
-        renderedRow.group = "Filled";
-        if (confirmControl) confirmControl.hidden = true;
-        status(`${appliedText} · ${savedText}`, "ok"); renderGroups();
+        saved(`${appliedText} · ${savedText}`);
       } catch (error) { status(`Applied and verified, but saving failed: ${(error as Error).message}`, "error"); }
     });
+    /** "Looks good": save what the field holds now (the user may have edited the draft), for this job only. */
+    const keepDraft = () => exclusive(async () => {
+      if (!bridge) return;
+      const freshContext = await send<PageContext>({ type: "job-context" });
+      if (!sameJob(freshContext, context)) throw new Error("Application changed; press Fill again.");
+      const fresh = await send<Question | null>({ type: "read-options", ref: row.question.ref });
+      if (!fresh || !sameQuestion(fresh, row.question)) throw new Error("Question changed; press Fill again.");
+      const value = fresh.current[0] || "";
+      if (fresh.current.length !== 1 || !value.trim()) return status("The field is empty; write your answer on the page first.", "error");
+      // The same cap Aya applies on save: the input type's cap, lowered by the field's own limit.
+      const cap = Math.min(answerCap(fresh.input), fresh.maxLength ?? Infinity);
+      if (value.length > cap) return status(`The field holds ${value.length} characters; Aya can save at most ${cap} here. Shorten it on the page.`, "error");
+      const result = await bridge.saveAnswer(context, fresh, [value], "application");
+      checkRun();
+      await bridge.audit([{ action: "answer", ref: fresh.ref, outcome: result.saved ? "filled" : "failed", reason: result.saved ? "verified" : "none", ...answerAudit(row.answer) }]);
+      if (!result.saved) return status(result.reason === "no_job_identity" ? NO_JOB_IDENTITY : "Aya did not confirm the save", "error");
+      row.question = { ...fresh };
+      row.answer = { ...row.answer, answer: [value], kind: "saved", reason: "confirmed" };
+      row.outcome = APPLIED;
+      detail.replaceChildren(line("draft-text", value.length > DRAFT_PREVIEW ? `${value.slice(0, DRAFT_PREVIEW)}…` : value));
+      sourceChip(detail, "Saved for this job");
+      saved("Draft saved for this job.");
+    });
     if (row.question.kind === "text") {
-      const input = document.createElement("input"); input.type = row.question.input || "text"; input.maxLength = 500;
+      const long = row.question.input === "textarea";
+      const input = document.createElement(long ? "textarea" : "input") as HTMLInputElement | HTMLTextAreaElement;
+      if (!long) (input as HTMLInputElement).type = row.question.input || "text";
+      input.maxLength = row.question.maxLength ?? answerCap(row.question.input);
       input.setAttribute("aria-label", "Your answer"); input.value = row.answer.answer[0] || row.question.current[0] || "";
+      const counter = document.createElement("span"); counter.className = "counter";
+      const count = () => { counter.textContent = `${input.value.length}/${input.maxLength}`; };
+      input.addEventListener("input", count); count();
       const button = document.createElement("button"); button.textContent = "Apply and save";
-      button.addEventListener("click", () => applyAnswer([input.value])); editor.append(input, button);
+      button.addEventListener("click", () => applyAnswer([input.value])); editor.append(input, counter, button);
     } else {
       const chosen = new Set(row.answer.answer);
       if (!row.question.multi && row.question.options.length > 8) {
@@ -483,11 +590,20 @@ function renderQuestions(context: PageContext, rows: QuestionRow[]) {
       change.addEventListener("click", () => { editor.hidden = !editor.hidden; }); changeControl = change;
     }
     box.append(label, detail);
-    if (row.answer.kind === "guess" && row.answer.source) {
-      confirmControl = document.createElement("button"); confirmControl.textContent = "Correct — save";
-      confirmControl.addEventListener("click", () => applyAnswer(row.answer.answer));
-      box.append(confirmControl);
+    if (row.answer.kind === "guess" && !draft && applied) {
+      const confirm = document.createElement("button"); confirm.textContent = "Correct — save";
+      confirm.addEventListener("click", () => applyAnswer(row.answer.answer));
+      actions.push(confirm);
+    } else if (row.answer.kind === "guess" && draft && applied) {
+      const keep = document.createElement("button"); keep.textContent = "Looks good — save for this job";
+      keep.addEventListener("click", keepDraft);
+      actions.push(keep);
+    } else if (row.answer.kind === "suggest" && row.answer.answer.length && renderedRow.group === "Needs you") {
+      const apply = document.createElement("button"); apply.textContent = "Apply";
+      apply.addEventListener("click", () => applyAnswer(row.answer.answer));
+      actions.push(apply);
     }
+    box.append(...actions);
     if (changeControl) box.append(changeControl);
     box.append(editor); questionRows.push(renderedRow);
   }
