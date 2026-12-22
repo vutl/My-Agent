@@ -25,9 +25,9 @@ LEVEL_NAMES = {"high_school": "High school", "associate": "Associate degree", "b
 # Generic degree words (EN/VI/KO), checked from the highest level down. 전문학사 is checked before 학사.
 DEGREE_WORDS = [
     ("phd", re.compile(r"\b(?:ph\.? ?d\.?|doctorate|doctor of|d\.phil)\b|tiến sĩ|tien si|박사", re.I)),
-    ("master", re.compile(r"\b(?:master'?s?|m\.? ?sc?\.?|m\.? ?eng\.?|m\.? ?a\.?|mba|m\.? ?phil)\b|thạc sĩ|thac si|석사", re.I)),
+    ("master", re.compile(r"\b(?:master'?s?|m\.? ?sc|m\.s|ms|m\.? ?eng|m\.a|ma|mba|m\.? ?phil)\b|thạc sĩ|thac si|석사", re.I)),
     ("associate", re.compile(r"\bassociate\b|cao đẳng|cao dang|전문학사", re.I)),
-    ("bachelor", re.compile(r"\b(?:bachelor'?s?|b\.? ?sc?\.?|b\.? ?eng\.?|b\.? ?a\.?|undergraduate)\b|cử nhân|cu nhan|kỹ sư|ky su|학사", re.I)),
+    ("bachelor", re.compile(r"\b(?:bachelor'?s?|b\.? ?sc|b\.s|bs|b\.? ?eng|b\.a|ba|undergraduate)\b|cử nhân|cu nhan|kỹ sư|ky su|학사", re.I)),
     ("high_school", re.compile(r"\bhigh school\b|\bsecondary school\b|thpt|trung học phổ thông|고등학교", re.I)),
 ]
 LINKEDIN = {"A1": "Elementary", "A2": "Elementary", "B1": "Limited working", "B2": "Professional working",
