@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from app.career import answer_store
 from app.career.answer_context import (
-    THIRD_PARTY, category, classify_scope, excluded, question_context, question_eligible, resolve_context,
+    PLACEHOLDER_MAX, THIRD_PARTY, category, classify_scope, excluded, question_context, question_eligible, resolve_context,
 )
 from app.career.geography import countries_in_text, country, normalize, question_country
 from app.career.option_match import first_polarity, match_label
@@ -40,9 +40,18 @@ class ScreeningQuestion(BaseModel):
     question: Label
     section: Short = ""
     kind: Literal["choice", "text"] = "choice"
-    input: Literal["text", "number"] | None = None
+    input: Literal["text", "number", "textarea"] | None = None
     options: list[Option] = Field(max_length=100)
     multi: StrictBool = False
+    placeholder: Annotated[str, StringConstraints(max_length=PLACEHOLDER_MAX)] = ""
+    helper: Short = ""
+    # Any size is accepted (inputs often carry 524288); text_cap/limits_for clamp it.
+    max_length: int | None = Field(default=None, ge=0)
+    min_length: int | None = Field(default=None, ge=0)
+    step: float | None = None
+    min: float | None = None
+    max: float | None = None
+    required: StrictBool | None = None
 
     @model_validator(mode="after")
     def unique(self):
@@ -52,6 +61,11 @@ class ScreeningQuestion(BaseModel):
             raise ValueError("text requires empty options, a supported input and single cardinality")
         if len(set(self.options)) != len(self.options):
             raise ValueError("option labels must be unique")
+        if self.kind == "choice":
+            # Ignored, not rejected: one odd field must not fail the whole batch.
+            self.max_length = self.min_length = self.step = self.min = self.max = None
+        if self.min_length is not None and self.max_length is not None and self.min_length > self.max_length:
+            self.min_length = None
         return self
 
 
@@ -81,7 +95,7 @@ class SaveRequest(BaseModel):
 
 def context(request, question, profile):
     if getattr(request, "remember", None) == "question":
-        if not question_eligible(question.question, question.options, question.section):
+        if not question_eligible(question, request.job.model_dump()):
             # Classified facts retain their existing scopes, even for newer inline clients.
             return resolve_context(request.url, request.job.model_dump(), question.question, question.section, profile)
         return question_context(answer_store.key(question.question, question.options))
@@ -227,7 +241,7 @@ async def answer_questions(settings, profile, request: AnswerRequest, client=Non
     job = request.job.model_dump()
     for q in request.questions:
         saved, reason = None, "miss"
-        if question_eligible(q.question, q.options, q.section):
+        if question_eligible(q, job):
             saved, reason = answer_store.lookup(settings.data_dir, q.question, q.options, q.multi,
                                                question_context(answer_store.key(q.question, q.options)))
         if not saved:
@@ -241,7 +255,7 @@ async def answer_questions(settings, profile, request: AnswerRequest, client=Non
         answer, reason = rule(profile, job, q)
         result = dict(ref=q.ref, answer=answer, kind="fact" if answer else "none", reason=reason)
         results.append(result)
-        if answer or excluded(q.question, q.options) or re.search(THIRD_PARTY, normalize(q.section)):
+        if answer or excluded(q) or re.search(THIRD_PARTY, normalize(q.section)):
             continue
         for saved in answer_store.similar(settings.data_dir, q.question, q.options, q.multi, q.kind):
             mapped = [match_label(q.options, label) for label in saved["answer"]] if q.kind == "choice" else saved["answer"]

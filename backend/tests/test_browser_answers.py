@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.career import answer_store, geography
-from app.career.answer_context import canonical_url, classify_scope, excluded, question_context, resolve_context
+from app.career.answer_context import canonical_url, classify_scope, excluded_text, question_context, resolve_context
 from app.career.answers import AnswerRequest, ScreeningQuestion, answer_questions, context, rule
 from app.career.languages import CANDIDATES, certificate, derived_languages
 from app.browser.entries import entries
@@ -719,12 +719,12 @@ def test_similar_multiple_choices_require_distinct_matches_and_try_next_candidat
     ("예상 연봉을 선택하세요", ["선택 1", "선택 2"]),
 ])
 def test_excluded_from_suggestions(text, options):
-    assert excluded(text, options)
+    assert excluded_text(text, options)
 
 
 @pytest.mark.parametrize("text", ["Do you have an active personal ChatGPT account?", "Rate your experience with the job post"])
 def test_exclusions_allow_non_commitment_questions(text):
-    assert not excluded(text, ["Yes", "No"])
+    assert not excluded_text(text, ["Yes", "No"])
 
 
 def test_reworded_purchase_is_neither_reused_nor_sent_to_model(tmp_path):

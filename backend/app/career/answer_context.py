@@ -9,6 +9,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.career.geography import normalize, question_country
 
+# Shared limits (the extension uses the same values).
+TEXT_MAX = 500           # answer cap for a text/number input
+TEXTAREA_MAX = 5000      # answer cap for a textarea; a form limit can lower it, never raise it
+HELPER_MAX = 500
+PLACEHOLDER_MAX = 300
+WHY_MAX = 160
+ANSWERED_MAX = 60
+FEATURE = "reasoning"
+
 
 def fingerprint(value) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -42,7 +51,7 @@ def category(question: str, options: list[str] | None = None) -> str:
     return "unknown"
 
 
-THIRD_PARTY = r"\b(reference|referee|emergency contact|dependent|spouse|parent|guardian)\b"
+THIRD_PARTY = r"\b(references?|referees?|emergency contacts?|dependents?|spouse|parents?|guardian)\b"
 
 _EXCLUDED_CATEGORIES = {"authorization", "sponsorship", "availability", "gender", "ethnicity", "disability", "veteran"}
 _EXCLUDED_TEXT = re.compile(
@@ -63,18 +72,152 @@ _EXCLUDED_TEXT = re.compile(
     r"|결제|구매|수수료|환급|개인 카드|신용 카드|신원 조회|신용 조회|"
     r"동의합니다|확인합니다|서명|주당.*시간|근무 가능|이주|급여|연봉|시급|"
     r"성별|인종|민족|장애|보훈|취업 비자|취업 허가|비자 지원"
+    # Schedules, agreements, screenings and sensitive attributes: never guessed.
+    r"|\b(?:weekends?|on call|night shifts?|overnight shifts?|"
+    r"accept (?:the |our |this )?(?:\w+ ){0,2}(?:terms|policy|policies|agreement)|nda|non disclosure|"
+    r"sign (?:an|the) (?:agreement|contract|nda)|drug (?:test\w*|screen\w*)|"
+    r"criminal (?:record|conviction\w*|history|background)|"
+    r"date of birth|birth ?date|age|how old|sexual orientation|lgbtq\w*|religio\w*|"
+    r"marital|married|children|pregnan\w*|pronouns?|"
+    r"driver ?s? licen[cs]e|driving licen[cs]e|own a (?:car|vehicle)|access to a (?:car|vehicle))\b"
+    r"|\b(?:ngay sinh|tuoi|ton giao|tinh trang hon nhan|ket hon|mang thai|bang lai xe|"
+    r"lam cuoi tuan|ca dem|tien an|tien su)\b"
+    r"|생년월일|나이|종교|결혼|임신|운전면허|야간 근무|주말 근무|범죄 경력"
 )
 
-
-def excluded(question: str, options: list[str]) -> bool:
-    return category(question, options) in _EXCLUDED_CATEGORIES or any(
-        category(text) in _EXCLUDED_CATEGORIES or _EXCLUDED_TEXT.search(unicodedata.normalize("NFC", normalize(text)))
-        for text in [question, *options]
-    )
+# Commitments hidden in an answer option ("Yes, but I can start within a month"): checked on options only,
+# so a stem such as "Were you able to ship models used by customers?" still passes.
+_OPTION_ONLY = re.compile(r"\b(?:willing|able|can|could) to\b.*\b(?:before|by|within)\b|\bbut i (?:can|could|will|am willing)\b")
 
 
-def question_eligible(question: str, options: list[str], section: str = "") -> bool:
-    return category(question, options) == "unknown" and not re.search(THIRD_PARTY, normalize(section))
+def _fold(text: str) -> str:
+    """Accent-free, punctuation-free form used by every text pattern (VI loses its marks, KO stays composed)."""
+    return unicodedata.normalize("NFC", normalize(text or "")).replace("đ", "d")
+
+
+def _plain(text: str) -> str:
+    """Case- and width-folded text with punctuation kept, for patterns that need it."""
+    return " ".join(unicodedata.normalize("NFKC", text or "").casefold().split())
+
+
+def _parts(q) -> list[str]:
+    return [getattr(q, "question", "") or "", getattr(q, "placeholder", "") or "",
+            getattr(q, "helper", "") or "", getattr(q, "section", "") or ""]
+
+
+def field_text(q) -> str:
+    """Every visible text that frames a question: stem, placeholder, helper and section."""
+    return _fold(" ".join(part for part in _parts(q) if part))
+
+
+def third_party(q) -> bool:
+    return bool(re.search(THIRD_PARTY, _fold(f"{getattr(q, 'section', '')} {getattr(q, 'helper', '') or ''}")))
+
+
+def excluded_text(question: str, options: list[str], placeholder: str = "", helper: str = "", section: str = "") -> bool:
+    """String form of ``excluded(q)`` for stored records; flags never-guess wording anywhere around the field."""
+    options = list(options or [])
+    if category(question, options) in _EXCLUDED_CATEGORIES:
+        return True
+    if re.search(THIRD_PARTY, _fold(f"{section} {helper}")):
+        return True
+    # Category words are broad ("available"), so helpers only go through the explicit text patterns.
+    for text in [question, placeholder, section, *options]:
+        if text and category(text) in _EXCLUDED_CATEGORIES:
+            return True
+    for text in [question, placeholder, helper, section, *options]:
+        if text and _EXCLUDED_TEXT.search(_fold(text)):
+            return True
+    return any(_OPTION_ONLY.search(_fold(option)) for option in options)
+
+
+def excluded(q) -> bool:
+    return excluded_text(q.question, list(getattr(q, "options", []) or []), getattr(q, "placeholder", "") or "",
+                         getattr(q, "helper", "") or "", getattr(q, "section", "") or "")
+
+
+_OPEN_PROMPT = re.compile(
+    r"\b(?:why|describe|description of|tell us|tell me|explain|summar\w*|cover letter|motivat\w*|"
+    r"introduce yourself|what (?:excites|draws|attracts|interests) you|walk us through|share an example|"
+    r"give an example|vi sao|tai sao|mo ta|gioi thieu|thu xin viec|ke ve)\b|왜|설명|자기소개|지원 동기")
+
+
+def long_form(q) -> bool:
+    if getattr(q, "input", None) == "textarea":
+        return True
+    return getattr(q, "kind", None) == "text" and bool(_OPEN_PROMPT.search(field_text(q)))
+
+
+_POSTING = re.compile(
+    r"\b(?:this|the) (?:role|position|job|team|opportunity|posting|company)\b|\b(?:us|our|we)\b|"
+    r"\babove\b|\blisted\b|job description|minimum qualifications|preferred qualifications|"
+    r"\b(?:vi tri nay|cong viec nay|cong ty chung toi|chung toi)\b|이 (?:직무|포지션|회사)|당사|저희")
+
+
+def _job_value(job, key: str) -> str:
+    if job is None:
+        return ""
+    value = job.get(key) if isinstance(job, dict) else getattr(job, key, "")
+    return str(value or "")
+
+
+def job_specific(q, job=None) -> bool:
+    text = field_text(q)
+    if _POSTING.search(text):
+        return True
+    padded = f" {text} "
+    for key in ("company", "title"):
+        name = _fold(_job_value(job, key))
+        if len(name) >= 3 and f" {name} " in padded:
+            return True
+    return False
+
+
+_VOLATILE = re.compile(
+    r"\byears?\b|\byrs?\b|how long|since when|"
+    r"\bcurrent(?:ly)? (?:company|employer|title|role|position|job|salary|location|school)\b|"
+    r"\bcurrently (?:employed|enrolled|working|studying)\b|"
+    r"\b(?:bao nhieu nam|bao lau|so nam|hien tai|hien dang)\b|몇 년|년차|경력 기간|현재|재직")
+
+
+def volatile(q) -> bool:
+    return bool(_VOLATILE.search(field_text(q)))
+
+
+def question_eligible(q, job=None) -> bool:
+    """May this answer be remembered for the same question on any form? Only for stable, generic facts."""
+    return (category(q.question, list(getattr(q, "options", []) or [])) == "unknown" and not third_party(q)
+            and not long_form(q) and not job_specific(q, job) and not volatile(q))
+
+
+_UNSAFE = re.compile(
+    r"ignore (?:all )?(?:the )?(?:previous|prior|above) instructions|^\s*system\s*:|disregard .{0,40}instructions|"
+    r"\byou are now\b|password|passcode|one[- ]time (?:code|password)|\botp\b|passport (?:number|no\b)|"
+    r"social security|\bssn\b|national id (?:number|no\b)|(?:api|access|auth|secret|security) (?:key|token)|"
+    r"bank account(?: number)?|card number|\bcvv\b|\bcvc\b")
+
+
+def unsafe(q) -> bool:
+    """Prompt injection or a request for a secret: never sent to the model, never drafted."""
+    return any(_UNSAFE.search(_plain(part)) for part in _parts(q) if part)
+
+
+_SELF_COMMITMENT = re.compile(
+    r"\bi (?:can|could|will|am (?:able|willing|available|happy|open)|would be (?:able|willing|happy|open) to|"
+    r"m (?:able|willing|available|happy|open))\b.*\b(?:start|relocat\w*|move|work (?:weekends|nights|full ?time|"
+    r"part ?time|\d+ hours|remotely|onsite|on site)|commit\w*|travel)")
+_SENSITIVE_MENTION = re.compile(
+    r"\b(?:visa|sponsor\w*|work permit|authori[sz]ed to work|citizen\w*|nationality|salary|"
+    r"(?:hourly|daily|day|pay|expected|desired) rate|compensation|notice period|available)\b")
+
+
+def forbidden_claim(text: str) -> bool:
+    """Does Aya's own output state something only the applicant may state (pay, schedule, status, attributes)?"""
+    folded = _fold(text)
+    if not folded:
+        return False
+    return bool(_EXCLUDED_TEXT.search(folded) or category(text) in _EXCLUDED_CATEGORIES
+                or _SELF_COMMITMENT.search(folded) or _SENSITIVE_MENTION.search(folded))
 
 
 def classify_scope(question: str, section: str = "") -> str:

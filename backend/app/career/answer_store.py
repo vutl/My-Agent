@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from app.career.answer_context import THIRD_PARTY, applicable, category, excluded, fingerprint
+from app.career.answer_context import THIRD_PARTY, applicable, category, excluded_text, fingerprint
 from app.career.geography import normalize
 
 _STOPWORDS = set(normalize(
@@ -108,13 +108,13 @@ def _reusable_records(data_dir):
                     and not re.search(THIRD_PARTY, normalize(record.get("section", "")))
                     # A referral confirmation describes the original application or employer.
                     and category(question) != "referral"
-                    and not record.get("excluded") and not excluded(question, options)):
+                    and not record.get("excluded") and not excluded_text(question, options)):
                 yield record
 
 
 def similar(data_dir, question: str, options: list[str], multi: bool, kind: str) -> list[dict]:
     tokens = _tokens(question)
-    if not tokens or excluded(question, options):
+    if not tokens or excluded_text(question, options):
         return []
     matches = []
     for record in _reusable_records(data_dir):
@@ -136,7 +136,7 @@ def evidence_pairs(data_dir) -> list[dict]:
 def save(data_dir, question: str, options: list[str], multi: bool, context: dict, answer: list[str], *, section: str = ""):
     if not valid_choice(answer, options, multi):
         raise ValueError("answer must contain exact available choices with the correct cardinality")
-    record = dict(question=question[:500], options=options, section=section, excluded=excluded(question, options), answer=answer,
+    record = dict(question=question[:500], options=options, section=section, excluded=excluded_text(question, options), answer=answer,
                   cardinality="multi" if multi else "single", **context,
                   confirmed_at=datetime.now(timezone.utc).isoformat())
     with _locked(data_dir) as target:
