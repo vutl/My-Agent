@@ -168,7 +168,8 @@ class Client:
 def test_model_answers_bounded_validation(tmp_path, raw, kind):
     client = Client(raw)
     result = run(tmp_path, make_profile(), request(question("How interested are you?")), client)
-    assert result[0]["kind"] == kind and len(client.calls) == 1
+    # Malformed JSON is retried once; every other outcome is a single call.
+    assert result[0]["kind"] == kind and len(client.calls) == (2 if raw == "bad JSON" else 1)
     assert client.calls[0]["model"] == "cx/gpt-6.1-sol"
 
 
@@ -662,7 +663,7 @@ def test_old_records_are_ignored_for_similarity_and_model_evidence(tmp_path):
     del record["options"]
     target = answer_store.path(tmp_path)
     target.write_text(json.dumps(dict(version=2, records={answer_store.key(original.question, original.options): [record]})))
-    assert answer_store.similar(tmp_path, changed.question, changed.options, False, "choice") == []
+    assert answer_store.similar(tmp_path, changed) == []
     client = Client('{"answers":[{"ref":"q1","answer":["Yes"],"evidence":"saved:0"}]}')
     assert run(tmp_path, make_profile(), request(changed), client)[0]["kind"] == "none"
     assert json.loads(client.calls[0]["messages"][1]["content"])["saved"] == []
@@ -676,7 +677,7 @@ def test_similar_is_ranked_bounded_and_checks_kind_and_cardinality(tmp_path):
         remember(tmp_path, q, ["Yes"])
     text = ScreeningQuestion(ref="t", question=target.question, kind="text", input="text", options=[])
     remember(tmp_path, text, ["My personal account"])
-    similar = answer_store.similar(tmp_path, target.question, target.options, False, "choice")
+    similar = answer_store.similar(tmp_path, target)
     assert [r["question"] for r in similar] == [q.question for q in records[:0:-1]]
     changed = text.model_copy(update={"question": "What is your personal work account?"})
     assert run(tmp_path, make_profile(), request(changed))[0] == dict(
@@ -753,17 +754,16 @@ def test_model_drops_invalid_evidence_for_factual_questions(tmp_path, evidence):
     assert len(client.calls) == 1
 
 
-def test_model_uses_indexed_saved_and_profile_evidence_in_one_redacted_call(tmp_path):
+def test_model_uses_cited_saved_and_profile_ids_in_one_redacted_call(tmp_path):
     old = question("Does Alex Example (alex@example.com) have a forklift qualification?")
     remember(tmp_path, old, ["Yes"])
     from_saved = question("Have you completed powered industrial truck operator training?")
     from_profile = question("Do you have a French DELF B1 certificate?").model_copy(update={"ref": "q2"})
     profile = make_profile()
-    facts = [fact.text for fact in profile.facts().values()]
-    cert = next(fact for fact in facts if "DELF" in fact)
+    cert = profile.facts()["cert-2"].text
     client = Client(json.dumps(dict(answers=[
-        dict(ref="q1", answer=["Yes"], evidence="saved:0"),
-        dict(ref="q2", answer=["Yes"], evidence=f"fact:{facts.index(cert)}"),
+        dict(ref="q1", answer=["Yes"], evidence="saved:0", confidence="confident"),
+        dict(ref="q2", answer=["Yes"], evidence=["cert-2"], confidence="confident"),
     ])))
     result = run(tmp_path, profile, request(questions=[from_saved.model_dump(), from_profile.model_dump()]), client)
     assert result == [
@@ -775,7 +775,7 @@ def test_model_uses_indexed_saved_and_profile_evidence_in_one_redacted_call(tmp_
     assert call["model"] == "cx/gpt-6.1-sol" and call["temperature"] == 0
     assert call["response_format"] == {"type": "json_object"}
     assert json.loads(call["messages"][1]["content"])["saved"] == [
-        dict(question="Does [private] ([private]) have a forklift qualification?", answer=["Yes"]),
+        dict(id="saved:0", question="Does [private] ([private]) have a forklift qualification?", answer=["Yes"]),
     ]
 
 

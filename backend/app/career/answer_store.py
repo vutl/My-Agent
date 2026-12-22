@@ -10,7 +10,12 @@ from pathlib import Path
 import re
 import tempfile
 
-from app.career.answer_context import THIRD_PARTY, applicable, category, excluded_text, fingerprint
+from types import SimpleNamespace
+
+from app.career.answer_context import (
+    HELPER_MAX, PLACEHOLDER_MAX, TEXT_MAX, THIRD_PARTY, applicable, category, excluded_text, fingerprint, job_specific,
+    long_form, question_eligible, volatile,
+)
 from app.career.geography import normalize
 
 _STOPWORDS = set(normalize(
@@ -65,26 +70,35 @@ def _read(target):
     return {"version": version, "records": records}
 
 
-def lookup(data_dir, question: str, options: list[str], multi: bool, context: dict):
+def lookup(data_dir, question: str, options: list[str], multi: bool, context: dict, *, text_max: int = TEXT_MAX):
     with _locked(data_dir) as target:
         records = _read(target)["records"].get(key(question, options), [])
     if isinstance(records, dict):
         records = [records]
     for record in reversed(records):
         answer = record.get("answer")
-        if applicable(record, context, multi) and valid_choice(answer, options, multi):
+        if applicable(record, context, multi) and valid_choice(answer, options, multi, text_max=text_max):
             return answer, "saved"
+    # A long-form draft saved for one job says nothing about another job: it never blocks the question.
+    records = [r for r in records if not r.get("long_form")]
     if (records and not context["scope_value"]) or any(not r.get("scope_type") or not r.get("scope_value") for r in records):
         return None, "confirmation_required"
     return None, "miss"
 
 
-def valid_choice(answer, options, multi):
+def valid_choice(answer, options, multi, *, text_max: int = TEXT_MAX):
     if not options:
         return (isinstance(answer, list) and len(answer) == 1 and not multi
-                and isinstance(answer[0], str) and bool(answer[0].strip()) and len(answer[0]) <= 500)
+                and isinstance(answer[0], str) and bool(answer[0].strip()) and len(answer[0]) <= text_max)
     return (isinstance(answer, list) and bool(answer) and all(isinstance(x, str) and x in options for x in answer)
             and len(set(answer)) == len(answer) and (multi or len(answer) == 1))
+
+
+def _as_question(record: dict):
+    options = record.get("options") or []
+    return SimpleNamespace(question=record.get("question", ""), options=options, section=record.get("section", ""),
+                           placeholder=record.get("placeholder", ""), helper=record.get("helper", ""),
+                           kind="choice" if options else "text", input=record.get("input") or (None if options else "text"))
 
 
 def _tokens(question: str) -> set[str]:
@@ -101,24 +115,32 @@ def _reusable_records(data_dir):
     for rows in data["records"].values():
         for record in rows:
             question, options = record.get("question"), record.get("options")
-            if (isinstance(question, str) and question.strip() and isinstance(options, list)
+            if not (isinstance(question, str) and question.strip() and isinstance(options, list)
                     and all(isinstance(option, str) for option in options)
                     and record.get("cardinality") in {"single", "multi"}
-                    and valid_choice(record.get("answer"), options, record["cardinality"] == "multi")
-                    and not re.search(THIRD_PARTY, normalize(record.get("section", "")))
+                    and valid_choice(record.get("answer"), options, record["cardinality"] == "multi")):
+                continue
+            shape = _as_question(record)
+            if (re.search(THIRD_PARTY, normalize(f"{record.get('section', '')} {record.get('helper', '')}"))
                     # A referral confirmation describes the original application or employer.
-                    and category(question) != "referral"
-                    and not record.get("excluded") and not excluded_text(question, options)):
-                yield record
+                    or category(question) == "referral"
+                    or record.get("excluded") or excluded_text(question, options, shape.placeholder, shape.helper, shape.section)
+                    # Drafts, job-specific and time-dependent answers belong to one application only.
+                    or record.get("long_form") or record.get("scope_type") == "application"
+                    or long_form(shape) or job_specific(shape) or volatile(shape)):
+                continue
+            yield record
 
 
-def similar(data_dir, question: str, options: list[str], multi: bool, kind: str) -> list[dict]:
-    tokens = _tokens(question)
-    if not tokens or excluded_text(question, options):
+def similar(data_dir, q, job=None) -> list[dict]:
+    tokens = _tokens(q.question)
+    options = list(q.options or [])
+    if not tokens or excluded_text(q.question, options, getattr(q, "placeholder", ""), getattr(q, "helper", ""),
+                                   getattr(q, "section", "")) or not question_eligible(q, job):
         return []
     matches = []
     for record in _reusable_records(data_dir):
-        if bool(record["options"]) != (kind == "choice") or record["cardinality"] != ("multi" if multi else "single"):
+        if bool(record["options"]) != (q.kind == "choice") or record["cardinality"] != ("multi" if q.multi else "single"):
             continue
         other = _tokens(record["question"])
         score = len(tokens & other) / len(tokens | other)
@@ -133,12 +155,19 @@ def evidence_pairs(data_dir) -> list[dict]:
     return [dict(question=record["question"], answer=record["answer"]) for record in records[:30]]
 
 
-def save(data_dir, question: str, options: list[str], multi: bool, context: dict, answer: list[str], *, section: str = ""):
-    if not valid_choice(answer, options, multi):
+def save(data_dir, question: str, options: list[str], multi: bool, context: dict, answer: list[str], *, section: str = "",
+         placeholder: str = "", helper: str = "", text_max: int = TEXT_MAX, long_form: bool = False, input: str | None = None):
+    if not valid_choice(answer, options, multi, text_max=text_max):
         raise ValueError("answer must contain exact available choices with the correct cardinality")
-    record = dict(question=question[:500], options=options, section=section, excluded=excluded_text(question, options), answer=answer,
+    placeholder, helper = placeholder[:PLACEHOLDER_MAX], helper[:HELPER_MAX]
+    record = dict(question=question[:500], options=options, section=section, placeholder=placeholder, helper=helper,
+                  excluded=excluded_text(question, options, placeholder, helper, section), answer=answer,
                   cardinality="multi" if multi else "single", **context,
                   confirmed_at=datetime.now(timezone.utc).isoformat())
+    if long_form:
+        record["long_form"] = True
+    if input:
+        record["input"] = input
     with _locked(data_dir) as target:
         data = _read(target)
         records = data["records"].get(key(question, options), [])
