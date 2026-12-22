@@ -1,5 +1,6 @@
 /** Independent question handles. Page strings are data; choices always use exact option labels. */
 import { helperText, optionLabel, privateText, questionLabel, rendered, requiredMark, sectionOf, titleNear, visible } from "./dom";
+import { answerCap } from "./limits";
 import { errorOf, Registry } from "./scan";
 import { encode, owned, remember } from "./ownership";
 import { closePopups, COMBOS, comboFamily, comboHasUncommittedInput, comboMultiple, comboOptions, comboRoot, comboSelections, fillText, openCombo, press, sleep, waitFor, widgetContextExclusions } from "./widgets";
@@ -30,10 +31,7 @@ export interface JobContext {
   /** The JobPosting description as plain text (≤4000); `text` stays the visible page text. */
   description?: string;
 }
-/** Answer caps shared with the backend: a form limit can lower them, never raise them. */
-export const TEXT_MAX = 500;
-export const TEXTAREA_MAX = 5000;
-export const answerCap = (input?: string) => input === "textarea" ? TEXTAREA_MAX : TEXT_MAX;
+
 export interface PageContext { url: string; job: JobContext; }
 interface Target { root: HTMLElement; controls: HTMLElement[]; kind: "select" | "group" | "combo" | "text"; }
 export interface ChoiceResult { ok: boolean; reason: string; }

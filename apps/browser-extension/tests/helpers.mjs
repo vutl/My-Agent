@@ -46,12 +46,48 @@ export function chromiumPath() {
   throw new Error("Chromium not found: set CHROMIUM_PATH or run `npx playwright install chromium`");
 }
 
-/** Serves fixtures/ and a mock /browser API that checks the token and records every request. */
+/** The /browser/answers contract (plan §1): "legacy" is the pre-S3f backend, "reasoning" the new one. */
+const LEGACY = {
+  request: ["url", "job", "questions"], save: ["url", "job", "question", "answer", "remember"],
+  job: ["posting_id", "title", "company", "country", "city", "location", "text"],
+  question: ["ref", "question", "section", "kind", "input", "options", "multi"], inputs: ["text", "number"], remember: ["question"],
+};
+const REASONING = {
+  request: [...LEGACY.request, "features", "answered"], save: LEGACY.save, job: [...LEGACY.job, "description"],
+  question: [...LEGACY.question, "placeholder", "helper", "max_length", "min_length", "step", "min", "max", "required"],
+  inputs: [...LEGACY.inputs, "textarea"], remember: ["question", "application"],
+};
+/** Strict mock validation, like the backend's extra="forbid" models: returns FastAPI-style 422 details or []. */
+export function contractErrors(contract, path, data) {
+  const spec = contract === "legacy" ? LEGACY : REASONING;
+  const errors = [];
+  const unknown = (object, allowed, loc) => Object.keys(object || {}).filter((key) => !allowed.includes(key))
+    .forEach((key) => errors.push({ loc: ["body", ...loc, key], msg: "Extra inputs are not permitted", type: "extra_forbidden" }));
+  const save = path.endsWith("/save");
+  unknown(data, save ? spec.save : spec.request, []);
+  unknown(data.job, spec.job, ["job"]);
+  for (const [index, q] of (save ? [data.question] : data.questions || []).entries()) {
+    unknown(q, spec.question, save ? ["question"] : ["questions", index]);
+    if (q.input !== undefined && !spec.inputs.includes(q.input)) errors.push({ loc: ["body", "questions", index, "input"], msg: "Input should be 'text' or 'number'", type: "literal_error" });
+    if (q.kind === "choice" && ["placeholder", "max_length", "min_length", "step", "min", "max"].some((key) => key in q)) errors.push({ loc: ["body", "questions", index], msg: "text-only key on a choice", type: "value_error" });
+  }
+  if (save && data.remember !== undefined && !spec.remember.includes(data.remember)) errors.push({ loc: ["body", "remember"], msg: "Input should be 'question'", type: "literal_error" });
+  if (data.features !== undefined && !(Array.isArray(data.features) && data.features.every((f) => f === "reasoning"))) errors.push({ loc: ["body", "features"], msg: "bad feature", type: "literal_error" });
+  return errors;
+}
+
+const DRAFT = "I would welcome the chance to bring my research background in retrieval evaluation to this team.";
+
+/**
+ * Serves fixtures/ and a mock /browser API that checks the token and records every request.
+ * `srv.contract` ("legacy" | "reasoning") makes the answers endpoints strict; `srv.fail` forces one status.
+ */
 export async function startServer() {
   const requests = [];
   const audit = [];
   const saved = new Map();
   const bodies = [];
+  const control = { contract: null, fail: null };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     requests.push(url.pathname);
@@ -83,6 +119,9 @@ export async function startServer() {
       req.on("end", () => {
         const data = JSON.parse(body);
         bodies.push({ path: url.pathname, data });
+        if (control.fail && !url.pathname.endsWith("/save")) return json(res, control.fail.status, { detail: control.fail.detail });
+        const errors = control.contract ? contractErrors(control.contract, url.pathname, data) : [];
+        if (errors.length) return json(res, 422, { detail: errors });
         if (url.pathname.endsWith("/save")) {
           const scope = JSON.stringify([data.url, data.job.posting_id || data.job.title, data.question.question, data.question.options.slice().sort()]);
           saved.set(scope, data.answer);
@@ -91,6 +130,10 @@ export async function startServer() {
         const answers = data.questions.map((q) => {
           const scope = JSON.stringify([data.url, data.job.posting_id || data.job.title, q.question, q.options.slice().sort()]);
           if (saved.has(scope)) return { ref: q.ref, answer: saved.get(scope), kind: "saved", reason: "confirmed" };
+          if (q.kind === "text" && q.input === "textarea" && data.features?.includes("reasoning")) {
+            return { ref: q.ref, answer: [DRAFT], kind: "guess", draft: true, confidence: "confident", reason: "drafted_from_profile",
+              why: "From your research summary.", sources: [{ type: "profile", label: "Research summary" }] };
+          }
           const answer = /right to work/i.test(q.question) && data.job.city === "Ho Chi Minh City" ? ["Yes"]
             : /sponsorship/i.test(q.question) && data.job.city === "Ho Chi Minh City" ? ["No"]
             : /areas interest/i.test(q.question) ? ["Research", "Engineering"] : /job post gave me/i.test(q.question) ? ["Agree"] : [];
@@ -130,7 +173,9 @@ export async function startServer() {
     server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
   });
   const port = server.address().port;
-  return { server, port, base: `http://127.0.0.1:${port}`, requests, audit, bodies };
+  return { server, port, base: `http://127.0.0.1:${port}`, requests, audit, bodies,
+    get contract() { return control.contract; }, set contract(value) { control.contract = value; },
+    get fail() { return control.fail; }, set fail(value) { control.fail = value; } };
 }
 
 function json(res, status, body) {
