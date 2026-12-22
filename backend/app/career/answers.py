@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from app.career import answer_store, draft_guard
 from app.career.answer_context import (
-    ANSWERED_MAX, FEATURE, PLACEHOLDER_MAX, TEXTAREA_MAX, WHY_MAX, category, classify_scope, excluded,
+    ANSWERED_MAX, FEATURE, PLACEHOLDER_MAX, TEXTAREA_MAX, WHY_MAX, _EXCLUDED_CATEGORIES, category, classify_scope, excluded, excluded_text,
     forbidden_claim, long_form, question_context, question_eligible, resolve_context, stem_text, third_party, unsafe,
     volatile,
 )
@@ -92,6 +92,13 @@ class AnsweredItem(BaseModel):
     question: Short
     section: Short = ""
     answer: list[Short] = Field(default_factory=list, max_length=100)
+
+
+def _shareable_answered(items: list[AnsweredItem]) -> list[dict]:
+    return [item.model_dump() for item in items
+            if not excluded_text(item.question, item.answer, section=item.section)
+            and category(item.question, item.answer) not in _EXCLUDED_CATEGORIES
+            and not any(forbidden_claim(text) for text in [item.question, *item.answer])]
 
 
 class AnswerRequest(BaseModel):
@@ -686,7 +693,7 @@ async def answer_questions(settings, profile, request: AnswerRequest, client=Non
             job=dict(id="job:post", title=job["title"], company=job["company"], country=job["country"], city=job["city"],
                      description=job["description"], text=job["text"]),
             questions=[_question_payload(q, base) for q, base in items],
-            answered=[item.model_dump() for item in request.answered],
+            answered=_shareable_answered(request.answered),
             saved=[dict(id=f"saved:{i}", question=pair["question"], answer=pair["answer"]) for i, pair in enumerate(saved_pairs)],
             profile=_profile_payload(profile), derived=for_model(derived)), profile)
         raw = await _json_chat(client, num_predict=min(8000, 800 + 200 * n_choice + 350 * n_short + 900 * n_long), messages=[

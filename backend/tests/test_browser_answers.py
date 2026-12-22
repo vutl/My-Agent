@@ -1045,7 +1045,7 @@ def test_one_bad_item_leaves_others_and_fenced_json_is_parsed(tmp_path):
 def test_prompt_hygiene_and_answered_rows_are_not_citable(tmp_path):
     profile = reasoning_profile()
     questions = [cq("q1", "Have you published research?"), tq("q2", "Describe your research experience", input="textarea")]
-    answered = [dict(question="Do you have a paid ChatGPT plan?", section="Accounts", answer=["Yes"])]
+    answered = [dict(question="Do you have a ChatGPT account?", section="Accounts", answer=["Yes"])]
     raw = {"answers": [dict(ref="q1", answer=["Yes"], evidence=["answered:0"], confidence="confident")]}
     result, client = ask(tmp_path, profile, questions, raw, answered=answered)
     assert result[0]["kind"] == "none"
@@ -1057,7 +1057,7 @@ def test_prompt_hygiene_and_answered_rows_are_not_citable(tmp_path):
         assert private not in prompt
     assert "DATA" in call["messages"][0]["content"] and call["messages"][0]["content"] == SCREENING_PROMPT
     assert call["model"] == ANSWER_MODEL == "cx/gpt-6.1-sol"
-    assert data["answered"] == answered and data["today"] == "2026-12"
+    assert data["answered"] == answered and data["today"] == "2026-12"   # passed as context, never citable
     assert data["profile"]["location"] == dict(city="Example City", country="Exampleland")
     ids = {item["id"] for item in data["derived"]}
     assert {"calc:years:experience", "calc:education:in_progress", "calc:language:1", "calc:link:0"} <= ids
@@ -1157,3 +1157,22 @@ def test_save_endpoint_contract(tmp_path):
     assert client.post("/browser/answers", headers=auth, json=batch).status_code == 200
     too_long = dict(body, question=long_input, answer=["x" * 501])
     assert client.post("/browser/answers/save", headers=auth, json=too_long).status_code == 422
+
+
+def test_answered_rows_filtered_before_model(tmp_path):
+    from app.career.answers import AnsweredItem, _shareable_answered
+
+    sensitive = [dict(question=q, answer=['Yes']) for q in [
+        'Are you authorized to work?', 'Do you need sponsorship?', 'Expected salary?',
+        'What is your gender?', 'Do you have a disability?', 'Are you a veteran?',
+        'What is your visa status?', 'What is your notice period?',
+    ]]
+    ordinary = [dict(question='Years of Python experience', answer=['3']),
+                dict(question='Preferred programming language', answer=['Python']),
+                dict(question='Why do you want this role?', answer=['[draft]'])]
+    rows = sensitive[:4] + ordinary[:1] + sensitive[4:] + ordinary[1:]
+    expected = [AnsweredItem.model_validate(row).model_dump() for row in ordinary]
+    assert _shareable_answered([AnsweredItem.model_validate(row) for row in rows]) == expected
+    _, client = ask(tmp_path, reasoning_profile(), [cq('q1', 'Have you published research?')],
+                    {'answers': []}, answered=rows)
+    assert json.loads(client.calls[0]['messages'][1]['content'])['answered'] == expected
