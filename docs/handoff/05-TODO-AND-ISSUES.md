@@ -32,6 +32,14 @@
   - the status label ("verified") is not localised;
   - text after display math starts with a stray space.
 
+## 2026-12-23 — Agent-Harness backlog after v0.5.0
+
+- S3a macOS sandbox (proposal v2 awaiting approval); the S3-scoped gaps: a `.git` planted after the last check by a
+  lingering worker process or by host tests.
+- Minor: `git diff -O<orderfile>` asks needlessly; a blocked integrate leaves a merge in progress (manual recovery);
+  `…` is double-width on CJK terminals; a failed quarantine `rmtree` leaves `.git.ah-removed-*`.
+- `ah doctor`: user-level skill not installed (`ah skills install`).
+
 ## 2026-12-03 — Research follow-ups
 
 - Validate live: a standard run where the coverage review's expansions are admitted (needs user OK).

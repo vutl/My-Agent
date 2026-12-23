@@ -1,4 +1,14 @@
-# 00 — Status snapshot (updated 2026-12-03)
+# 00 — Status snapshot (updated 2026-12-23)
+
+## 2026-12-23 — Agent-Harness v0.5.0 released (security hotfix + git hardening)
+
+- AH PRs #1 (one host-execution policy, host-test approvals, honest approval display) and #2 (worktree git pinned,
+  submodule/gitlink/`.gitmodules` guards) merged after five fix rounds and independent reviews; tag `v0.5.0` =
+  `6e6dd46`; `AH_REF` in the plugin launcher pinned to it.
+- `ah` is now a standalone `uv tool` install pinned to `6e6dd46` (`~/.local/bin/ah`); plugin `ah` 0.5.0 prefers it.
+  Rollback kit: `~/.config/agent-harness/rollback/2026-12-23/`. Aya's `.venv` editable install still follows the
+  AH checkout (dev use only).
+- Not changed: personal settings; no `unsandboxed = true`; S3a sandbox awaits proposal approval.
 
 ## 2026-12-22 — S3f merged: reasoning screening answers (choice + free text), live on Greenhouse
 
