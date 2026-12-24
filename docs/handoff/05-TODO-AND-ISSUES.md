@@ -34,7 +34,9 @@
 
 ## 2026-12-23 — Agent-Harness backlog after v0.5.0
 
-- S3a macOS sandbox (proposal v2 awaiting approval); the S3-scoped gaps: a `.git` planted after the last check by a
+- S3a-1 macOS sandbox: slices 1 and 2 merged 2026-12-25. Open: slice 3 (`ah do`, `harness_do`), slice 4 (`orchestrate`,
+  `ah serve`), then S3a-2 (own approval). Aya needs a dependency bundle and probably another test command for slice 3.
+- The S3-scoped gaps: a `.git` planted after the last check by a
   lingering worker process or by host tests.
 - Minor: `git diff -O<orderfile>` asks needlessly; a blocked integrate leaves a merge in progress (manual recovery);
   `…` is double-width on CJK terminals; a failed quarantine `rmtree` leaves `.git.ah-removed-*`.

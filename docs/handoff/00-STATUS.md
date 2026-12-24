@@ -1,4 +1,14 @@
-# 00 — Status snapshot (updated 2026-12-23)
+# 00 — Status snapshot (updated 2026-12-25)
+
+## 2026-12-25 — Agent-Harness S3a-1: sandbox core and test policy merged, not used yet
+
+- AH PR #5 (macOS Seatbelt core: `core/sandbox.py`, `core/seatbelt.py`, `core/quarantine.py`) and PR #6 (`testbox.py`,
+  the policy for a test command in a harness worktree) are merged; AH `main` = `3877e6f`, CI green with 72 real macOS
+  probes per job. No command uses them: `ah do`, `orchestrate` and `ah serve` behave as in v0.5.0.
+- Next: slice 3, `ah do` and `harness_do` run tests in the sandbox. Not started; it is done in a new session.
+- Aya's own test command uses `{root}/backend/.venv`, which a sandboxed run cannot read. Aya needs a dependency bundle
+  outside the checkout (`dependency_dir` in the user's harness config) before slice 3 is of use here.
+- The installed `ah` stays at v0.5.0 until a new release. Sandboxed runs need macOS 15.4 or later.
 
 ## 2026-12-23 — Agent-Harness v0.5.0 released (security hotfix + git hardening)
 
