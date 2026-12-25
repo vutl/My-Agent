@@ -28,9 +28,22 @@
     ready if it recurs);
   - triage still admits some off-topic venue hits.
 - 2026-12-02 PDF report polish (from a rendered demo):
-  - a figure repeats in every section that cites it;
-  - the status label ("verified") is not localised;
-  - text after display math starts with a stray space.
+  - a figure repeats in every section that cites it (the renderer shows each image once since; confirm on a real report).
+
+## 2026-12-26 — Backend tests in the harness sandbox
+
+- [ ] 16 backend tests fail only in the sandbox: `test_browser_answers` (1, multiprocessing semaphore), `test_docx_parser` (2),
+  `test_figure_pipeline` (2), `test_rag` (1), `test_rag_parsers_docling_limit` (2), `test_research_fulltext` (8). Most have one cause:
+  `backend/app/rag/artifact_io.py` opens every ancestor directory for reading, and the sandbox denies `/Users`. The `Backend tests`
+  workflow runs them; all 16 passed there on 2026-12-26.
+- [ ] `test_research_runner.py::test_stalled_source_adapter_observes_phase_deadlines[hard-fetch]` allows the whole task 0.5 s, so a slow
+  machine can reach the deadline before the fetch starts (failed once on the CI runner). Make it independent of machine speed
+  without weakening the assertion.
+- [ ] Browser-extension tests are not run by the harness (they need Chromium and a local server).
+- [ ] `backend/requirements.txt` and `pyproject.toml` pin `agent-harness` v0.4.0, but `backend/.venv` has an editable install of the
+  0.5.0 checkout. Decide on one version; Aya uses `agent_harness.core` (`file_backup.py`, `research_schedule.py`), so do not remove it.
+- [ ] Agent-Harness, `pipeline.failing_tests`: for `unittest` it reads `FAILED (errors=1)` as the test's name, so a new failure passes as
+  a known one when the count is equal; captured log lines that start with `ERROR ` count as failing tests (18 reported for 16 real).
 
 ## 2026-12-23 — Agent-Harness backlog after v0.5.0
 
@@ -56,8 +69,6 @@
 - Captions can absorb body text after the caption line (Lya-HiPPO "Fig. 3"); trim at the caption's end.
 - Vision budget (8 calls, first 3 papers) is spent first-come during collection; consider spending it
   on the figures chosen for the report instead, or on overview captions first.
-- Describe/parse errors in research are swallowed silently (`except Exception: continue`); log the
-  error type.
 
 ## 2026-11-18 — Offline suite environment resolved
 
@@ -363,7 +374,7 @@
   diacritics break.
 - [x] Startup backfill no longer activates an empty placeholder for an
   interrupted ingest — `0f267f61`.
-- [ ] 9router listens on *:20128 (all interfaces) — bind to localhost.
+- [x] 9router: started on 127.0.0.1 only (see the aya-runtime skill); own dashboard password since 2026-12-26.
 
 ## Sealed evaluations — 2026-10-16
 

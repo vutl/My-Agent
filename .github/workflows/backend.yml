@@ -1,0 +1,47 @@
+name: Backend tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+# No write access, no secrets, GitHub-hosted runner only. macOS because the suite covers Apple Vision OCR and Seatbelt.
+permissions:
+  contents: read
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+          cache-dependency-glob: backend/requirements-tests.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Typst, pandoc and the MiTeX package
+        env:
+          MITEX_SHA256: e45b8341f774e11036a9092b9217a95b7656d11acea9c4d24dc028e4dc849838
+        run: |
+          brew install --quiet typst pandoc
+          curl -fsSL -o "$RUNNER_TEMP/mitex.tgz" https://packages.typst.org/preview/mitex-0.2.6.tar.gz
+          echo "$MITEX_SHA256  $RUNNER_TEMP/mitex.tgz" | shasum -a 256 -c -
+          target="$HOME/Library/Caches/typst/packages/preview/mitex/0.2.6"
+          mkdir -p "$target" && tar -xzf "$RUNNER_TEMP/mitex.tgz" -C "$target"
+      - name: Node modules (the report tests render the real app component)
+        working-directory: apps/desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Python packages
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/venv"
+          uv pip install --no-deps --python "$RUNNER_TEMP/venv/bin/python" -r backend/requirements-tests.txt
+      - name: Backend suite
+        working-directory: backend
+        env:
+          PYTHONPATH: ..
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs --durations=10'

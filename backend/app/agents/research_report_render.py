@@ -14,6 +14,7 @@ from app.agents.research_synthesis import inventory, valid_extract
 WORDS = {
     "en": dict(summary="Key conclusions", sources="Cited sources", evidence="Evidence appendix",
         limitations="Coverage and verification limits", status="Verification status", stop="Collection stopped because",
+        status_labels=dict(interim="interim", partial="partial", verified="verified"),
         partial="Some claims or sections could not be fully verified; this is not a complete answer.",
         finding="Finding", figure="Retained cited figure",
         no_answer="The retained evidence is insufficient for a verified synthesis.", inference="Interpretation",
@@ -30,6 +31,7 @@ WORDS = {
         chart_note="drawn by Aya from the reviewed table above", diagram_note="diagram drawn by Aya from the cited sources"),
     "vi": dict(summary="Kết luận chính", sources="Nguồn được trích dẫn", evidence="Phụ lục bằng chứng",
         limitations="Giới hạn bằng chứng và kiểm chứng", status="Trạng thái kiểm chứng", stop="Dừng thu thập vì",
+        status_labels=dict(interim="tạm thời", partial="kiểm chứng một phần", verified="đã kiểm chứng"),
         partial="Một số nhận định hoặc mục chưa được kiểm chứng đầy đủ; đây chưa phải câu trả lời hoàn chỉnh.",
         finding="Kết quả", figure="Hình được trích dẫn đã giữ lại",
         no_answer="Bằng chứng đã giữ lại chưa đủ để tổng hợp câu trả lời được kiểm chứng.", inference="Diễn giải",
@@ -44,6 +46,11 @@ WORDS = {
         strong="mạnh", moderate="vừa", weak="yếu", reviewed="bình duyệt/chính thức", full="toàn văn", other="khác", figure_n="Hình", figure_source="Nguồn", page="tr.",
         chart_note="Aya vẽ từ bảng đã kiểm chứng ở trên", diagram_note="sơ đồ Aya tổng hợp từ các nguồn được trích"),
 }
+
+
+def verification_status(words, status):
+    label = words["status_labels"].get(status, status)
+    return f"{words['status']}: {label}."
 
 
 def escape(value):
@@ -135,12 +142,19 @@ def typst_text(value, *, math=False, emphasis=False):
         return emphasis_typst(value) if emphasis else "#text(" + typst_string(value) + ")"
     plain = emphasis_typst if emphasis else typst_text
     parts, previous = [], 0
+    after_display = False
     for span in scan(value):
-        parts.append(plain(value[previous:span.start]))
+        prose = value[previous:span.start]
+        parts.append(plain(prose.lstrip(" \t") if after_display else prose))
         parts.append(("#" + ("mitex" if span.kind == "display" else "mi") +
                       "(" + typst_string(span.body) + ")") if span.admitted else typst_text(span.original))
         previous = span.end
-    parts.append(plain(value[previous:]))
+        after_display = span.admitted and span.kind == "display"
+    tail = value[previous:]
+    if after_display:
+        tail = tail.lstrip(" \t")
+    if tail or not after_display:
+        parts.append(plain(tail))
     return "".join(parts)
 
 
@@ -390,7 +404,7 @@ def report_content(*, run, result, cards, sources, subquestions=(), images=None,
     if cited_now:
         unique = list({source["id"]: source for source in cited_now}.values())
         paragraph(f"{words['quality']}: {len(unique)} — {quality_summary(unique, words['lang'])}.")
-    paragraph(f"{words['status']}: {result.status}.")
+    paragraph(verification_status(words, result.status))
     stop = run.get("stop_reason") or "unknown"
     paragraph(f"{words['stop']}: {words['stop_reasons'].get(stop, stop)}.")
     if result.status != "interim":
@@ -488,7 +502,7 @@ def render(*, run, result, cards, sources, subquestions=(), images=None, figures
     for source_id in sorted(cited_sources):
         source = sources[source_id]
         lines.append(f"[{source['label']}]: #{source_anchor(source_id)}")
-    appendix = ["# " + words["evidence"], "", f"{words['status']}: {result.status}."]
+    appendix = ["# " + words["evidence"], "", verification_status(words, result.status)]
     appendix += ["", "## " + ("Danh mục nguồn đã đọc và lần đọc thất bại" if str(run.get("language", "en")).startswith("vi")
                               else "Read sources and unreadable attempts")]
     for source in sources.values():

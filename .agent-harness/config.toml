@@ -13,7 +13,9 @@ Use graphify (`graphify query "<question>"`) to find the code involved before re
 """
 
 [tests]
-command = "cd backend && PYTHONPATH=.. {root}/backend/.venv/bin/python -m pytest -q -p no:cacheprovider"
+# Runs in the macOS sandbox (ah 0.6.0+): `python` comes from the `dependency_dir` bundle in the user's harness config,
+# because a sandboxed run cannot read backend/.venv. See docs/handoff/10-AGENT-HARNESS.md.
+command = 'cd backend && if [ -d "$VIRTUAL_ENV/typst-packages" ]; then export TYPST_PACKAGE_CACHE_PATH="$VIRTUAL_ENV/typst-packages"; fi && PYTHONPATH=.. python -m pytest -q -p no:cacheprovider'
 timeout = 2400
 
 [worktree]

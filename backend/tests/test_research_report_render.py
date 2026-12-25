@@ -21,6 +21,25 @@ def example():
                 cards=[card], sources=[source])
 
 
+@pytest.mark.parametrize("language, status, expected", [
+    ("en", "interim", "Verification status: interim."),
+    ("en", "partial", "Verification status: partial."),
+    ("en", "verified", "Verification status: verified."),
+    ("en", "pending-review", "Verification status: pending-review."),
+    ("vi", "interim", "Trạng thái kiểm chứng: tạm thời."),
+    ("vi", "partial", "Trạng thái kiểm chứng: kiểm chứng một phần."),
+    ("vi", "verified", "Trạng thái kiểm chứng: đã kiểm chứng."),
+    ("vi", "pending-review", "Trạng thái kiểm chứng: pending-review."),
+])
+def test_verification_status_in_report_and_appendix(example, language, status, expected):
+    example["run"]["language"] = language
+    example["result"].status = status
+    report, evidence, _ = render(**example)
+    assert expected in report.splitlines()
+    assert expected in evidence.splitlines()
+    assert example["result"].status == status
+
+
 def test_render_keeps_kinds_coverage_and_bidirectional_audit(example):
     report, evidence, used = render(**example)
     # Kinds are review metadata now: the prose carries no "Interpretation:" / "Proposal:" labels.

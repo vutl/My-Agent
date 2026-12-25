@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import contextmanager
 import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -107,14 +108,14 @@ def parsed_fixture(folder, partial=False):
                       reason="native_only_sparse_pages" if partial else "native_all_pages"))
 
 
-def install_pdf(env, monkeypatch, partial=False, fail_parse=False):
+def install_pdf(env, monkeypatch, partial=False, fail_parse=False, *, landing_title="Landing"):
     calls = []
     async def fetch(url, **kwargs):
         calls.append(("fetch", url))
         if url.endswith(".pdf"):
             kwargs["research_pdf_path"].write_bytes(b"%PDF-offline-content")
             return FetchedDocument(url, url, "Study", "", "pdf", saved_pdf=kwargs["research_pdf_path"])
-        return FetchedDocument(url, url, "Landing", "Only abstract evidence. " * 30, "web",
+        return FetchedDocument(url, url, landing_title, "Only abstract evidence. " * 30, "web",
             pdf_links=("https://publisher.example/paper.pdf",))
     async def operation(request, **kwargs):
         calls.append((request["operation"], request))
@@ -223,13 +224,13 @@ def test_caption_and_native_page_share_precise_asset():
     assert reason is None and provenance[0]["asset_id"] == "caption" and provenance[0]["origin"] == "native_caption"
 
 
-def make_asset(env, tid, source=None, number=0):
+def make_asset(env, tid, source=None, number=0, *, caption=None, filename=None):
     source = source or env.store.source(tid, dict(url="https://evidence.example/paper"))
     folder = env.store.source_folder(source)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"figure-{number}.png"
+    path = folder / (filename or f"figure-{number}.png")
     path.write_bytes(f"pixels {number}".encode())
-    figure = dict(page_number=number + 1, caption=f"Figure {number + 1}: Architecture", image_path=str(path),
+    figure = dict(page_number=number + 1, caption=caption or f"Figure {number + 1}: Architecture", image_path=str(path),
                   metadata=dict(quality_status="accepted"))
     return env.store.add_asset(source, "revision-content-hash", figure)
 
@@ -562,7 +563,7 @@ def test_wrong_explicit_revision_from_html_is_not_adopted(env, monkeypatch):
     assert not env.store.assets(tid)
 
 
-def test_quota_keeps_reservation_and_does_not_switch_or_dispatch_more_figures(env, monkeypatch):
+def dispatch_exhausted_vision(env, monkeypatch):
     tid = start(env)
     source = env.store.source(tid, dict(url="https://evidence.example/paper"))
     assets = [make_asset(env, tid, source, number) for number in range(3)]
@@ -576,9 +577,176 @@ def test_quota_keeps_reservation_and_does_not_switch_or_dispatch_more_figures(en
     with owned_runner(env, tid) as instance:
         asyncio.run(instance.describe_assets(source, figures, [], env.store.source_folder(source) / "download.pdf"))
         asyncio.run(instance.describe_assets(source, figures, [], env.store.source_folder(source) / "download.pdf"))
+    return tid, calls
+
+
+def test_quota_keeps_reservation_and_does_not_switch_or_dispatch_more_figures(env, monkeypatch):
+    tid, calls = dispatch_exhausted_vision(env, monkeypatch)
     assert len(calls) == 1 and calls[0]["vision"]["vision_model"] == env.settings.vision_model
     assert env.store.get(tid)["brief"]["vision_quota_exhausted"]
     assert sum(a["state"] == "reserved" for a in env.store.assets(tid)) == 1
+
+
+WARNING_MARKERS = ("secret_exception", "secret_landing", "secret_candidate", "secret_title",
+                   "secret_caption", "secret_filename")
+SIGNED_LANDING = "https://journal.example/article?token=secret_landing"
+SIGNED_CANDIDATE = "https://journal.example/article.pdf?signature=secret_candidate"
+
+
+@pytest.fixture
+def warning_log(caplog):
+    caplog.set_level(logging.DEBUG)
+    return caplog
+
+
+def assert_research_warning(caplog, event, tid, source, error_type, asset=None):
+    warnings = [record for record in caplog.records
+                if record.name == runner.logger.name and record.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    record = warnings[0]
+    expected = f"{event} task_id={tid} source_id={source['id']}"
+    if asset is not None:
+        expected += f" asset_id={asset['id']}"
+    assert record.getMessage() == f"{expected} error_type={error_type.__name__}"
+    assert record.exc_info is None and record.exc_text is None and record.stack_info is None
+    for marker in WARNING_MARKERS:
+        assert marker not in caplog.text
+        assert all(marker not in repr(vars(item)) for item in caplog.records)
+
+
+def assert_no_research_warnings(caplog):
+    assert not any(record.levelno == logging.WARNING and record.getMessage().startswith(
+        ("research_figure_recrop_failed", "research_pdf_candidate_fetch_failed",
+         "research_pdf_parse_failed", "research_figure_description_failed")) for record in caplog.records)
+
+
+def warning_asset(env, tid, source, number=0):
+    return make_asset(env, tid, source, number, caption=f"Figure {number + 1}: secret_caption architecture",
+                      filename=f"secret_filename-{number}.png")
+
+
+def fail_recrop(env, monkeypatch, error):
+    tid = start(env)
+    source = env.store.source(tid, dict(url=SIGNED_LANDING, title="secret_title"))
+    asset = warning_asset(env, tid, source)
+    (env.store.source_folder(source) / "download.pdf").write_bytes(b"%PDF-placeholder")
+
+    def crop(*args):
+        raise error
+
+    monkeypatch.setattr("app.services.research_figure_crop.recrop_result", crop)
+    with owned_runner(env, tid):
+        recrop = runner.pdf_figure_recrop(env.store, tid)
+        assert asyncio.run(recrop(asset)) is None
+    assert env.store.assets(tid) == [asset]
+    return tid, source, asset
+
+
+def fail_candidate(env, monkeypatch, error):
+    tid = start(env)
+    calls = []
+    text = "Readable landing evidence. " * 20
+
+    async def fetch(url, **kwargs):
+        calls.append(url)
+        if url == SIGNED_CANDIDATE:
+            raise error
+        return FetchedDocument(url, url, "secret_title", text, "web", pdf_links=(SIGNED_CANDIDATE,))
+
+    monkeypatch.setattr(runner, "fetch_document", fetch)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url=SIGNED_LANDING, kind="paper")))
+    assert calls == [SIGNED_LANDING, SIGNED_CANDIDATE]
+    assert source["pdf_attempts"] == [SIGNED_CANDIDATE]
+    assert source["status"] == "read" and source["content_status"] == "abstract_only"
+    assert env.store.text(source) == text
+    return tid, source
+
+
+def fail_parse(env, monkeypatch, error):
+    tid = start(env)
+    install_pdf(env, monkeypatch, landing_title="secret_title")
+
+    async def parse(request, **kwargs):
+        assert request["operation"] == "parse"
+        raise error
+
+    monkeypatch.setattr(runner, "run_pdf_operation", parse)
+    with owned_runner(env, tid) as instance:
+        source = asyncio.run(instance.read(dict(url=SIGNED_LANDING, kind="paper")))
+    assert source["status"] == "read" and source["error"] == "PdfParseFailed"
+    assert source["content_status"] == "abstract_only" and source["acquisition"] == "pdf_failed"
+    assert source["coverage"] == {"complete": False, "reason": "pdf_parse_failed"}
+    assert env.store.text(source) == "Only abstract evidence. " * 30
+    return tid, source
+
+
+def fail_description(env, monkeypatch, error):
+    tid = start(env)
+    source = env.store.source(tid, dict(url=SIGNED_LANDING, title="secret_title"))
+    assets = [warning_asset(env, tid, source, number) for number in range(2)]
+    figures = {a["id"]: dict(page_number=a["page"], caption=a["caption"], image_path=a["image_path"],
+        metadata=a["metadata"], extraction_method="pymupdf_caption_crop") for a in assets}
+    calls = []
+
+    async def describe(request, **kwargs):
+        calls.append(request["asset"])
+        if len(calls) == 1:
+            raise error
+        return dict(description="Architecture diagram", metadata={"quality_status": "accepted"})
+
+    monkeypatch.setattr(runner, "run_pdf_operation", describe)
+    pdf = env.store.source_folder(source) / "download.pdf"
+    with owned_runner(env, tid) as instance:
+        asyncio.run(instance.describe_assets(source, figures, [], pdf))
+        assert len(calls) == 2
+        by_path = {a["image_path"]: a for a in env.store.assets(tid)}
+        first, second = [by_path[call["image_path"]] for call in calls]
+        assert first["state"] == "reserved" and second["state"] == "complete"
+
+        asyncio.run(instance.describe_assets(source, figures, [], pdf))
+        assert len(calls) == 2
+    return tid, source, first
+
+
+def test_research_warning_recrop(env, monkeypatch, warning_log):
+    tid, source, asset = fail_recrop(env, monkeypatch, TimeoutError("secret_exception"))
+    assert_research_warning(warning_log, "research_figure_recrop_failed", tid, source, TimeoutError, asset)
+
+
+def test_research_warning_pdf_candidate(env, monkeypatch, warning_log):
+    tid, source = fail_candidate(env, monkeypatch, UnsafeUrlError("secret_exception"))
+    assert_research_warning(warning_log, "research_pdf_candidate_fetch_failed", tid, source, UnsafeUrlError)
+
+
+def test_research_warning_pdf_parse(env, monkeypatch, warning_log):
+    tid, source = fail_parse(env, monkeypatch, RuntimeError("secret_exception"))
+    assert_research_warning(warning_log, "research_pdf_parse_failed", tid, source, RuntimeError)
+
+
+@pytest.mark.parametrize("error_type", [runner.ResearchProcessError, RuntimeError])
+def test_research_warning_description(env, monkeypatch, warning_log, error_type):
+    tid, source, asset = fail_description(env, monkeypatch, error_type("secret_exception"))
+    assert_research_warning(warning_log, "research_figure_description_failed", tid, source, error_type, asset)
+
+
+@pytest.mark.parametrize("operation", [fail_recrop, fail_candidate, fail_parse, fail_description])
+@pytest.mark.parametrize("error_type", [runner.ResearchDeadline, runner._Halted, asyncio.CancelledError])
+def test_research_warning_control_exits(env, monkeypatch, caplog, operation, error_type):
+    with pytest.raises(error_type):
+        operation(env, monkeypatch, error_type())
+    assert_no_research_warnings(caplog)
+
+
+def test_research_warning_quota_is_silent(env, monkeypatch, caplog):
+    tid, calls = dispatch_exhausted_vision(env, monkeypatch)
+    assert len(calls) == 1
+    assert env.store.get(tid)["brief"]["vision_quota_exhausted"]
+    assert sum(a["state"] == "reserved" for a in env.store.assets(tid)) == 1
+    events = [event["payload"] for event in env.tasks.events(tid)
+              if event["kind"] == "research" and event["payload"].get("type") == "vision_unavailable"]
+    assert events == [dict(type="vision_unavailable", reason="quota_exhausted")]
+    assert_no_research_warnings(caplog)
 
 
 def test_reservation_is_atomic_for_concurrent_dispatchers(env):

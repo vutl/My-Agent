@@ -88,3 +88,22 @@ conversations and runs `judge` calls in parallel (one per account at a time).
   `ag/claude-sonnet-4-6` and `ag/gemini-*` work: the `_ag` roles fall back until
   the account can use 5.5.
 
+## Backend tests in the harness sandbox (2026-12-26, `ah` 0.6.0)
+
+`ah do` and `harness_do` run the backend suite in the macOS sandbox: no network or localhost, and no access to
+`backend/.venv`. Dependencies come from a bundle directory outside the checkout, read-only during a run. Its path is a
+personal setting: put it in the user's harness config, never in this repository.
+
+    [projects."<absolute path of the checkout>".tests]
+    dependency_dir = "<bundle directory>"
+
+Build it (about 2 GB) from the root of the checkout, with `B` set to that directory:
+
+    uv venv --python-preference only-managed --python 3.13 $B
+    uv pip install --no-deps --python $B/bin/python -r backend/requirements-tests.txt
+    cp -n backend/.venv/lib/python3.13/site-packages/rapidocr/models/* $B/lib/python3.13/site-packages/rapidocr/models/
+    cp -Rc apps/desktop/node_modules $B/node_modules
+    cp -R <Typst package cache> $B/typst-packages
+
+Some tests cannot run in the sandbox (list in `05-TODO-AND-ISSUES.md`). They fail on the base too, so they do not block a
+run, but they prove nothing there. The `Backend tests` workflow runs the whole suite on a GitHub macOS runner.

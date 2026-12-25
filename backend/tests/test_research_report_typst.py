@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from app.agents.research_report_math import typst_string
-from app.agents.research_report_render import render, render_typst, source_anchor
+from app.agents.research_report_render import math_markdown, render, render_typst, source_anchor, typst_text
 from app.agents.research_synthesis import Synthesis
 
 
@@ -20,6 +20,46 @@ def report_input():
             rows=[dict(cells=[r"$$c > d$$", "Nguồn gốc"], card_ids=["c"])])])], [deepcopy(block)], [], "partial"),
         cards=[card], sources=[dict(id="s", label="W1", title="Nguồn Việt", url="https://example.org/paper", content_status="abstract_only")],
         images={"asset": "assets/aa.png"})
+
+
+@pytest.mark.parametrize("language, status, expected", [
+    ("en", "interim", "Verification status: interim."),
+    ("en", "partial", "Verification status: partial."),
+    ("en", "verified", "Verification status: verified."),
+    ("en", "pending-review", "Verification status: pending-review."),
+    ("vi", "interim", "Trạng thái kiểm chứng: tạm thời."),
+    ("vi", "partial", "Trạng thái kiểm chứng: kiểm chứng một phần."),
+    ("vi", "verified", "Trạng thái kiểm chứng: đã kiểm chứng."),
+    ("vi", "pending-review", "Trạng thái kiểm chứng: pending-review."),
+])
+def test_verification_status_in_typst(report_input, language, status, expected):
+    report_input["run"]["language"] = language
+    report_input["result"].status = status
+    assert f'#text("{expected}")' in render_typst(**report_input).splitlines()
+
+
+@pytest.mark.parametrize("spacing", ["  ", "\t", " \t "])
+def test_typst_whitespace_after_math(spacing):
+    display = "$$x$$" + spacing + "Next"
+    assert typst_text(display, math=True).endswith('#mitex("x")#text("Next")')
+    assert typst_text(display + " $y$", math=True, emphasis=True).endswith(
+        '#mitex("x")#text("Next ")#mi("y")')
+    assert math_markdown(display) == display
+    assert typst_text("$x$ Next", math=True).endswith('#mi("x")#text(" Next")')
+    paragraph = "\n\n Next"
+    assert typst_text("$$x$$" + spacing + paragraph, math=True).endswith(
+        '#mitex("x")' + typst_text(paragraph))
+    rejected = r"$$\unknown{x}$$"
+    assert typst_text(rejected + spacing + "Next", math=True).endswith(
+        typst_text(rejected) + typst_text(spacing + "Next"))
+
+
+@pytest.mark.parametrize("trailing", ["", "  ", "\t"])
+def test_typst_citation_after_terminal_display_math(report_input, trailing):
+    report_input["result"].overview[0]["text"] = "Relation $$x$$" + trailing
+    typ = render_typst(**report_input)
+    target = source_anchor("s")
+    assert f'#mitex("x") #text(size: 0.85em, fill: rgb("#2f5d9a"))[#link(label("{target}"))' in typ
 
 
 @pytest.mark.parametrize("value", ['#read("/etc/passwd")', '#import "evil.typ"', '@x <x> $ * _ ~ ` [ ] { } \\',
