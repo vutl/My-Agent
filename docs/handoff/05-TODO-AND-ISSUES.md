@@ -34,8 +34,11 @@
 
 - [ ] 16 backend tests fail only in the sandbox: `test_browser_answers` (1, multiprocessing semaphore), `test_docx_parser` (2),
   `test_figure_pipeline` (2), `test_rag` (1), `test_rag_parsers_docling_limit` (2), `test_research_fulltext` (8). Most have one cause:
-  `backend/app/rag/artifact_io.py` opens every ancestor directory for reading, and the sandbox denies `/Users`. Run these files on the
-  host after reading the diff when a change touches them.
+  `backend/app/rag/artifact_io.py` opens every ancestor directory for reading, and the sandbox denies `/Users`. The `Backend tests`
+  workflow runs them; all 16 passed there on 2026-12-26.
+- [ ] `test_research_runner.py::test_stalled_source_adapter_observes_phase_deadlines[hard-fetch]` allows the whole task 0.5 s, so a slow
+  machine can reach the deadline before the fetch starts (failed once on the CI runner). Make it independent of machine speed
+  without weakening the assertion.
 - [ ] Browser-extension tests are not run by the harness (they need Chromium and a local server).
 - [ ] `backend/requirements.txt` and `pyproject.toml` pin `agent-harness` v0.4.0, but `backend/.venv` has an editable install of the
   0.5.0 checkout. Decide on one version; Aya uses `agent_harness.core` (`file_backup.py`, `research_schedule.py`), so do not remove it.
@@ -371,7 +374,7 @@
   diacritics break.
 - [x] Startup backfill no longer activates an empty placeholder for an
   interrupted ingest — `0f267f61`.
-- [ ] 9router listens on *:20128 (all interfaces) — bind to localhost.
+- [x] 9router: started on 127.0.0.1 only (see the aya-runtime skill); own dashboard password since 2026-12-26.
 
 ## Sealed evaluations — 2026-10-16
 
