@@ -1,5 +1,13 @@
 # 00 — Status snapshot (updated 2026-12-26)
 
+## 2026-12-26 (later) — Agent-Harness: known test failures judged by full name (PR #10 merged, not released)
+
+- AH `main` = `beadcea`. New module `failed_tests.py`: a failure of the base is excused only under its full name, and only when the names add
+  up to the runner's own totals (pytest, unittest, go, jest, vitest). Goal integration uses the same rule. CI green 4/4 on the PR.
+- Stricter than before: pytest with `-x`, `-qq` or `--no-summary` excuses nothing. Aya's saved sandbox logs still give the same 16 names.
+- Known limits (AH README): tools joined with `;`, and scripts that print their own `FAILED file::test` lines.
+- Next, each needs a yes: an AH release with this fix, extension tests, slice 4.
+
 ## 2026-12-26 — Aya's backend tests run in the harness sandbox; first two real `harness_do` jobs
 
 - A dependency bundle outside the checkout (Python set of `backend/.venv`, Node modules, OCR models, Typst packages) and a new `[tests] command` let

@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-12-26)
+- 2026-12-26 — Agent-Harness PR #10 merged: a new test failure no longer passes as a known one (unittest, pytest, jest, vitest, go).
 - 2026-12-26 — Backend suite runs in the harness sandbox (dependency bundle); PDF report status label localised, stray space after display math removed; swallowed research errors logged.
 - 2026-12-25 — Agent-Harness v0.6.0 released and installed (PR #8, #9): sandboxed tests in `ah do` are now on this machine. Obsidian vault refreshed.
 - 2026-12-25 — Agent-Harness S3a-1 slice 3 merged (PR #7): `ah do` and `harness_do` run tests in the macOS sandbox, with quarantine, cancel, audit and redaction.
