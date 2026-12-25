@@ -1,5 +1,14 @@
 # 00 — Status snapshot (updated 2026-12-25)
 
+## 2026-12-25 (night) — Agent-Harness v0.6.0 released and installed
+
+- Tag `v0.6.0` = `4e8f04a` (PR #8), AH `main` = `410407f` (PR #9, plugin pin). CI green 4/4 on both. PR #8 also moved the cancel lock to a
+  private file: the last Codex review found that another local user could block every cancel.
+- `~/.local/bin/ah` and the plugin are 0.6.0 (Claude Code restart needed); `ah doctor` reports the sandbox as available on this Mac. No real
+  `ah do` run was made with it. Rollback kit: `~/.config/agent-harness/rollback/2026-12-25/`.
+- **In this repo `ah do` with tests ends `blocked`** until Aya has a `dependency_dir` bundle; use `ah do --host-tests` in a terminal.
+- `obsidian-vault/` exported again (last time 2026-10-10); the Graphify graph was current.
+
 ## 2026-12-25 — Agent-Harness S3a-1 slice 3 merged: `ah do` runs tests in the macOS sandbox
 
 - AH PR #7 merged, AH `main` = `9820b7d`. `ah do` and `harness_do` run the project's tests in the sandbox; there is no fallback to the
