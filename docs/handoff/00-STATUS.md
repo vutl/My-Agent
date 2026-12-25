@@ -1,4 +1,13 @@
-# 00 — Status snapshot (updated 2026-12-25)
+# 00 — Status snapshot (updated 2026-12-26)
+
+## 2026-12-26 — Aya's backend tests run in the harness sandbox; first two real `harness_do` jobs
+
+- A dependency bundle outside the checkout (Python set of `backend/.venv`, Node modules, OCR models, Typst packages) and a new `[tests] command` let
+  `ah do` / `harness_do` run the backend suite offline in about 5 minutes: 3573 passed, 16 failed. Setup: `10-AGENT-HARNESS.md`.
+- The failures are the sandbox's: the 9 test files that failed there pass on the host on `main` (461 passed). List in `05-TODO-AND-ISSUES.md`.
+- Two real jobs, both `ready` and approved by the reviewer: localised verification status plus no stray space after display math in PDF
+  reports (15 min, 1.5M Codex tokens); swallowed research errors now logged by id and type (39 min, 5.0M, one fix round).
+- After both jobs: no quarantine record and no leftover sandbox directory. `ah clean` keeps both worktrees until their commits are in `main`.
 
 ## 2026-12-25 (night) — Agent-Harness v0.6.0 released and installed
 
@@ -6,7 +15,7 @@
   private file: the last Codex review found that another local user could block every cancel.
 - `~/.local/bin/ah` and the plugin are 0.6.0 (Claude Code restart needed); `ah doctor` reports the sandbox as available on this Mac. No real
   `ah do` run was made with it. Rollback kit: `~/.config/agent-harness/rollback/2026-12-25/`.
-- **In this repo `ah do` with tests ends `blocked`** until Aya has a `dependency_dir` bundle; use `ah do --host-tests` in a terminal.
+- `ah do` with tests was blocked in this repo until the bundle of 2026-12-26 (above).
 - `obsidian-vault/` exported again (last time 2026-10-10); the Graphify graph was current.
 
 ## 2026-12-25 — Agent-Harness S3a-1 slice 3 merged: `ah do` runs tests in the macOS sandbox

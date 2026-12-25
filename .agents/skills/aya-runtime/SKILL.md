@@ -37,8 +37,8 @@ Frontend: `cd apps/desktop && VITE_BACKEND_URL=http://127.0.0.1:7790 npm run dev
 
 ## 9router
 
-- Off → start it yourself (user's standing instruction); if it asks for a
-  password use `123456`. Headless (plain nohup exits at once):
+- Off → start it yourself (user's standing instruction). Always bind to 127.0.0.1 (the default is every
+  interface). The dashboard password is never written in this repository. Headless (plain nohup exits at once):
   `nohup sh -c 'tail -f /dev/null | 9router -n -l -p 20128 -H 127.0.0.1 --skip-update' > <log> 2>&1 &`
 - Test calls need `Authorization: Bearer $OPENAI_API_KEY` from `backend/.env`.
 - Account health without reading tokens:
