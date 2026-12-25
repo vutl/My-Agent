@@ -48,6 +48,15 @@ NUMERIC_EXPRESSION = r"[+−-]?(?:\d+(?:[.,\u202f\u00a0]\d+)*|[.,]\d+)(?:[eE][+�
 NUMBER = re.compile(r"(?<![\w.,+−-])" + NUMERIC_EXPRESSION + r"(?!\w|[.,]\d)")
 
 
+def _warn_research_failure(event, task_id, source_id, exc, asset_id=None):
+    error_type = type(exc).__name__
+    if asset_id is None:
+        logger.warning("%s task_id=%s source_id=%s error_type=%s", event, task_id, source_id, error_type)
+    else:
+        logger.warning("%s task_id=%s source_id=%s asset_id=%s error_type=%s",
+                       event, task_id, source_id, asset_id, error_type)
+
+
 def pdf_figure_recrop(store, task_id):
     """Re-crop a cut-off figure from its source PDF (kept in the run's scratch until cleanup)."""
     from app.services.research_figure_crop import recrop_result
@@ -60,7 +69,10 @@ def pdf_figure_recrop(store, task_id):
         out = store.recrop_path(task_id, asset["id"])
         try:
             return await asyncio.wait_for(asyncio.to_thread(recrop_result, pdf, asset["page"], asset.get("caption"), out), 60)
-        except Exception:
+        except (ResearchDeadline, _Halted):
+            raise
+        except Exception as exc:
+            _warn_research_failure("research_figure_recrop_failed", task_id, asset["source_id"], exc, asset["id"])
             return None
     return recrop
 
@@ -813,7 +825,8 @@ class _Runner:
                         research_pdf_path=pdf_path), started=True)
                 except (ResearchDeadline, _Halted):
                     raise
-                except Exception:
+                except Exception as exc:
+                    _warn_research_failure("research_pdf_candidate_fetch_failed", self.task_id, source["id"], exc)
                     continue
                 if getattr(fetched, "saved_pdf", None):
                     if scholarly_conflict(source["url"], fetched.final_url):
@@ -863,7 +876,8 @@ class _Runner:
                                             owner_fd=self.owner_fd, check=self.check)
         except (ResearchDeadline, _Halted):
             raise
-        except Exception:
+        except Exception as exc:
+            _warn_research_failure("research_pdf_parse_failed", self.task_id, source["id"], exc)
             source = self.store.mark_source(source["id"], text=landing.text, title=landing.title,
                                             error="PdfParseFailed", links=getattr(landing, "links", ()))
             self.store.content_metadata(source["id"], content_status="abstract_only", acquisition="pdf_failed",
@@ -940,9 +954,14 @@ class _Runner:
                             brief["vision_quota_exhausted"] = True
                             self.store.update(self.task_id, brief=brief)
                             await self.emit(dict(type="vision_unavailable", reason="quota_exhausted"))
+                        else:
+                            _warn_research_failure("research_figure_description_failed", self.task_id,
+                                                   source["id"], exc, asset["id"])
                         continue
-                    except Exception:
+                    except Exception as exc:
                         # Unknown result stays charged; never grant a free retry.
+                        _warn_research_failure("research_figure_description_failed", self.task_id,
+                                               source["id"], exc, asset["id"])
                         continue
                     self.require_owner()
                     description, metadata = result["description"], result["metadata"]
