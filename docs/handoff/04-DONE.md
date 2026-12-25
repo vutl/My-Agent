@@ -1,4 +1,5 @@
 # 04 — Already done (updated 2026-12-25)
+- 2026-12-25 — Agent-Harness S3a-1 slice 3 merged (PR #7): `ah do` and `harness_do` run tests in the macOS sandbox, with quarantine, cancel, audit and redaction.
 - 2026-12-25 — Agent-Harness S3a-1 slices 1 and 2 merged (PR #5, #6): sandboxed test runner core and test policy, not yet used by any command.
 - 2026-12-22 — Career S3f merged (reasoning answers for choice and text questions, drafts as suggestions, server-side answered filter); live-checked on a Greenhouse form without submitting. Agent-Harness bash policy fixed (e970f0c, per-command parse, argument/path guards, red-team regressions).
 - 2026-12-15 — CV renderer: standard resume structure (Summary, Education, Technical Skills, Experience, Research Experience, Projects with repo links, one-line Publications and Certifications). Master CV re-rendered from the user's AI Engineer wording; 2 pages, nothing trimmed.
