@@ -1682,7 +1682,7 @@ def test_resume_reconciles_active_report_interval_once(env, monkeypatch, phase, 
     lease = [claimed.lease_until]
     env.deps.current_lease = lambda: lease[0]
     env.deps.lease_valid = lambda: env.tasks.get(tid).lease_until == lease[0]
-    clock = [runner.time.monotonic()]
+    clock = [float(int(runner.time.monotonic()))]  # Whole seconds keep the exact comparisons below exact.
     wall = [research_report_state.time.time()]
     monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(research_report_state, "time", SimpleNamespace(time=lambda: wall[0]))
