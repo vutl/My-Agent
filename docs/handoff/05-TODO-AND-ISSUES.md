@@ -39,7 +39,8 @@
 - [ ] `test_research_runner.py::test_stalled_source_adapter_observes_phase_deadlines[hard-fetch]` allows the whole task 0.5 s, so a slow
   machine can reach the deadline before the fetch starts (failed once on the CI runner). Make it independent of machine speed
   without weakening the assertion.
-- [ ] Browser-extension tests are not run by the harness (they need Chromium and a local server).
+- [x] Browser-extension typecheck and tests (136) run in their own workflow, `Extension tests`. The harness sandbox still does not run them
+  (they need Chromium and a local server); that belongs to S3b.
 - [ ] `backend/requirements.txt` and `pyproject.toml` pin `agent-harness` v0.4.0, but `backend/.venv` has an editable install of the
   0.5.0 checkout. Decide on one version; Aya uses `agent_harness.core` (`file_backup.py`, `research_schedule.py`), so do not remove it.
 - [x] Agent-Harness: a new `unittest` failure passed as a known one, and log lines counted as failing tests. Fixed in v0.6.1.
