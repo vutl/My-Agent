@@ -42,10 +42,9 @@
 - [ ] Browser-extension tests are not run by the harness (they need Chromium and a local server).
 - [ ] `backend/requirements.txt` and `pyproject.toml` pin `agent-harness` v0.4.0, but `backend/.venv` has an editable install of the
   0.5.0 checkout. Decide on one version; Aya uses `agent_harness.core` (`file_backup.py`, `research_schedule.py`), so do not remove it.
-- [x] Agent-Harness: a new `unittest` failure passed as a known one, and log lines counted as failing tests. Fixed in AH PR #10 (merged
-  2026-12-26, AH `main` = `beadcea`). Not in v0.6.0: the installed `ah` has the bug until the next release.
-- [ ] Agent-Harness: `ah review --base <ref>` started in a harness worktree reviews the main checkout, not the worktree. Until it is fixed,
-  use `ah review --pr <n>` from the main checkout.
+- [x] Agent-Harness: a new `unittest` failure passed as a known one, and log lines counted as failing tests. Fixed in v0.6.1.
+- [x] Agent-Harness: `ah review --base <ref>` started in a harness worktree reviewed the main checkout, not the worktree. Fixed in v0.6.1.
+- [ ] Agent-Harness: `ah chat` started in a linked worktree also works in the main checkout (`cmd_chat` uses `settings.root`). Not checked further.
 
 ## 2026-12-23 — Agent-Harness backlog after v0.5.0
 

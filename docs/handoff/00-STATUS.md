@@ -1,12 +1,16 @@
 # 00 — Status snapshot (updated 2026-12-26)
 
-## 2026-12-26 (later) — Agent-Harness: known test failures judged by full name (PR #10 merged, not released)
+## 2026-12-26 (later) — Agent-Harness v0.6.1 released and installed
 
-- AH `main` = `beadcea`. New module `failed_tests.py`: a failure of the base is excused only under its full name, and only when the names add
-  up to the runner's own totals (pytest, unittest, go, jest, vitest). Goal integration uses the same rule. CI green 4/4 on the PR.
+- Tag `v0.6.1` = `1e3a450` (PR #10, #11), AH `main` = `bc40be4` (PR #12, plugin pin). `~/.local/bin/ah` and the plugin are 0.6.1 (Claude Code
+  restart needed). Rollback kit: `~/.config/agent-harness/rollback/2026-12-26/`. Aya's `.venv` still has the 0.5.0 checkout.
+- `ah review` without `--pr`, and `harness_review`, review the worktree they are started in (before: always the main checkout). They refuse a
+  linked worktree whose agent configuration (`.claude`, `.codex`, `.mcp.json`, `.envrc`) differs from the main checkout: use `--pr`.
+- New module `failed_tests.py`: a failure of the base is excused only under its full name, and only when the names add
+  up to the runner's own totals (pytest, unittest, go, jest, vitest). Goal integration uses the same rule.
 - Stricter than before: pytest with `-x`, `-qq` or `--no-summary` excuses nothing. Aya's saved sandbox logs still give the same 16 names.
 - Known limits (AH README): tools joined with `;`, and scripts that print their own `FAILED file::test` lines.
-- Next, each needs a yes: an AH release with this fix, extension tests, slice 4.
+- Next, each needs a yes: extension tests, slice 4.
 
 ## 2026-12-26 — Aya's backend tests run in the harness sandbox; first two real `harness_do` jobs
 
