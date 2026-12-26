@@ -36,9 +36,8 @@
   `test_figure_pipeline` (2), `test_rag` (1), `test_rag_parsers_docling_limit` (2), `test_research_fulltext` (8). Most have one cause:
   `backend/app/rag/artifact_io.py` opens every ancestor directory for reading, and the sandbox denies `/Users`. The `Backend tests`
   workflow runs them; all 16 passed there on 2026-12-26.
-- [ ] `test_research_runner.py::test_stalled_source_adapter_observes_phase_deadlines[hard-fetch]` allows the whole task 0.5 s, so a slow
-  machine can reach the deadline before the fetch starts (failed once on the CI runner). Make it independent of machine speed
-  without weakening the assertion.
+- [x] `test_research_runner.py::test_stalled_source_adapter_observes_phase_deadlines` failed at random on slow machines: its 0.5 s budget
+  also covered the setup. The test now moves a shared clock itself, after the adapter has started.
 - [x] Browser-extension typecheck and tests (136) run in their own workflow, `Extension tests`. The harness sandbox still does not run them
   (they need Chromium and a local server); that belongs to S3b.
 - [ ] `backend/requirements.txt` and `pyproject.toml` pin `agent-harness` v0.4.0, but `backend/.venv` has an editable install of the
