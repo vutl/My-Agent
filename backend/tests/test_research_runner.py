@@ -4,6 +4,7 @@ from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
 import hashlib
 import json
+import time
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -1077,9 +1078,15 @@ def test_stalled_source_adapter_observes_phase_deadlines(env, monkeypatch, adapt
         dict(claim="Preserved evidence", quote=QUOTE, stance="supports", confidence="high"))
     from dataclasses import asdict
     from app.services.research_report_budget import ReportAllowance
-    allowance = ReportAllowance(0, 0, "deterministic", "extract", 0, 4.5 if phase == "collection" else 0)
-    env.store.update(tid, stage="research", budget={**DEPTHS["quick"], "seconds": 5 if phase == "collection" else 0.5},
+    limit, report_seconds = 1000, 1000 if phase == "collection" else 0
+    allowance = ReportAllowance(0, 0, "deterministic", "extract", 0, report_seconds)
+    env.store.update(tid, stage="research", budget={**DEPTHS["quick"], "seconds": limit + report_seconds},
                      brief=dict(objective="Goal", report_allowance=asdict(allowance)))
+    # The runner, the report commit and the event loop all read this clock. The test moves it only after the
+    # adapter has started, so a slow machine cannot reach the deadline during setup.
+    skipped, monotonic = [0.0], time.monotonic
+    clock = lambda: monotonic() + skipped[0]
+    monkeypatch.setattr(time, "monotonic", clock)
 
     async def main():
         entered, cancelled = asyncio.Event(), asyncio.Event()
@@ -1095,8 +1102,18 @@ def test_stalled_source_adapter_observes_phase_deadlines(env, monkeypatch, adapt
             monkeypatch.setattr(runner, {"fetch": "fetch_document", "search": "search_hits", "academic": "find_papers"}[adapter], stalled)
         worker = TaskWorker(env.tasks, lambda cid: env.deps)
         claimed = env.tasks.claim(datetime.now(UTC), 60)[0]
-        await asyncio.wait_for(worker._execute(claimed), 2)
-        assert entered.is_set() and cancelled.is_set()
+        started = clock()
+        job = asyncio.create_task(worker._execute(claimed))
+        # The timeouts here only stop a broken runner from hanging the suite.
+        await asyncio.wait_for(entered.wait(), 30)
+        entered_at = clock()
+        skipped[0] += started + limit - 100 - entered_at
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not cancelled.is_set() and not job.done()  # Not before the deadline.
+        skipped[0] += entered_at + limit - clock()
+        await asyncio.wait_for(job, 30)
+        assert cancelled.is_set()
     asyncio.run(main())
     run = env.store.get(tid)
     events = env.tasks.events(tid)
