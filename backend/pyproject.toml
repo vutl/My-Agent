@@ -29,7 +29,7 @@ dependencies = [
     # Apple Vision OCR for scanned pages on macOS (Vietnamese diacritics).
     "ocrmac>=1.0.1; sys_platform == 'darwin'",
     # Timers, worker and outbox for scheduled research (agent_harness.core; no dependencies of its own).
-    "agent-harness @ git+https://github.com/vutl/Agent-Harness@v0.4.0",
+    "agent-harness @ git+https://github.com/vutl/Agent-Harness@v0.6.1",
 ]
 
 [project.optional-dependencies]

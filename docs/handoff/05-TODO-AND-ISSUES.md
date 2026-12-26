@@ -40,8 +40,9 @@
   also covered the setup. The test now moves a shared clock itself, after the adapter has started.
 - [x] Browser-extension typecheck and tests (136) run in their own workflow, `Extension tests`. The harness sandbox still does not run them
   (they need Chromium and a local server); that belongs to S3b.
-- [ ] `backend/requirements.txt` and `pyproject.toml` pin `agent-harness` v0.4.0, but `backend/.venv` has an editable install of the
-  0.5.0 checkout. Decide on one version; Aya uses `agent_harness.core` (`file_backup.py`, `research_schedule.py`), so do not remove it.
+- [x] The three dependency files (`requirements.txt`, `requirements-tests.txt`, `pyproject.toml`) pin `agent-harness` v0.6.1; they said
+  v0.4.0 while `backend/.venv` ran an editable 0.5.0 checkout. Change all three together, then reinstall `backend/.venv` and the test
+  bundle. Aya uses only `agent_harness.core` (`file_backup.py`, `research_schedule.py`).
 - [x] Agent-Harness: a new `unittest` failure passed as a known one, and log lines counted as failing tests. Fixed in v0.6.1.
 - [x] Agent-Harness: `ah review --base <ref>` started in a harness worktree reviewed the main checkout, not the worktree. Fixed in v0.6.1.
 - [ ] Agent-Harness: `ah chat` started in a linked worktree also works in the main checkout (`cmd_chat` uses `settings.root`). Not checked further.
