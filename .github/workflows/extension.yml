@@ -1,0 +1,40 @@
+name: Extension tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+# Separate from "Backend tests", so neither suite can hide or stop the other. No write access, no secrets.
+permissions:
+  contents: read
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash # with pipefail
+        working-directory: apps/browser-extension
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Packages from the lock file
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: The Chromium that the locked Playwright expects
+        run: npx --no-install playwright-core install --with-deps --no-shell chromium
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test suite
+        run: npm test 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: No test skipped or missing
+        run: |
+          count() { sed -nE "s/^(#|ℹ) $1 ([0-9]+)$/\2/p" "$RUNNER_TEMP/tests.log" | tail -1; }
+          echo "passed $(count pass), skipped $(count skipped), todo $(count todo)"
+          # 136 is the size of the suite on 2026-12-26. Lower it only when a test is removed on purpose.
+          [ "$(count pass)" -ge 136 ] && [ "$(count skipped)" -eq 0 ] && [ "$(count todo)" -eq 0 ]
