@@ -187,4 +187,4 @@ def test_heartbeats_alone_cannot_hold_a_stalled_turn_open(monkeypatch):
     with pytest.raises(OllamaError, match="Timeout"):
         asyncio.run(asyncio.wait_for(collect(client().chat_with_tools_stream(
             model=MODEL, messages=[], tools=[], timeout_seconds=0.3,
-        )), timeout=5))
+        )), timeout=30))

@@ -58,7 +58,7 @@ def run_until_waiting_then_reply(env, client, reply, text, *, restart=False, pla
             await drain(worker)
         return task_id, resumed
 
-    return asyncio.run(asyncio.wait_for(main(), 5))
+    return asyncio.run(asyncio.wait_for(main(), 30))
 
 
 @pytest.mark.parametrize("restart", [False, True])
@@ -136,11 +136,11 @@ def test_chat_stream_attaches_to_the_resumed_task_and_returns_its_report(env, mo
         reading = asyncio.create_task(consume())
         await asyncio.sleep(0)
         await worker.tick()
-        events = await asyncio.wait_for(reading, 3)
+        events = await asyncio.wait_for(reading, 30)
         await drain(worker)
         return task_id, chunks, result, events
 
-    task_id, chunks, result, events = asyncio.run(asyncio.wait_for(main(), 6))
+    task_id, chunks, result, events = asyncio.run(asyncio.wait_for(main(), 60))
     assert env.store.get(task_id).status == "done"
     # The old question is not replayed into this turn; the report is.
     assert "".join(chunks) == "Final report [W1]." and result["message_id"] == f"task-report:{task_id}"

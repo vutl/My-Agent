@@ -109,9 +109,10 @@ test("TikTok-style form: Fill form adds and fills sections; a ticked replacement
   await panel.waitForFunction(() => document.getElementById("status").textContent.startsWith("Connected"));
   await panel.click("#fill-all");
   await panel.waitForFunction(() => document.getElementById("status").textContent.includes("Questions:"), null, { timeout: 60000 });
+  // Not left busy. The status is only final here: a later pass of the same run rewrites it.
+  await panel.waitForFunction(() => !document.getElementById("apply-sections").disabled, null, { timeout: 60000 });
   // Education has no "Present" and the profile has no expected graduation: the panel says what to do.
   assert.match(await panel.textContent("#status"), /Chung Ang University \(this form has no 'Present': pick the expected graduation date\)/);
-  await panel.waitForFunction(() => !document.getElementById("apply-sections").disabled);            // not left busy
   const work = await page.$$eval('[data-kind="career"] .resumeEditForm-item input', (inputs) => inputs.map((i) => i.value));
   assert.deepEqual(work.slice(0, 2), ["Acme Lab", "Team Leader"]);
   const cau = await page.$$eval('[data-kind="education"] .resumeEditForm-item', (items) => items.map((i) => i.querySelector(".atsx-select-selection-selected-value").textContent));

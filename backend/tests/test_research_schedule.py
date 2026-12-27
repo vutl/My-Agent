@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+import os
 import threading
 import time
 
@@ -11,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from agent_harness.core import EventStore
+from agent_harness.core import EventStore, Worker
 from app.api.research import router as research_router
 from app.core.config import Settings, get_settings
 from app.db.sqlite import init_db
@@ -71,13 +72,16 @@ def test_validation_cancel_by_prefix_and_run_now(settings, monkeypatch):
         with pytest.raises(ValueError):
             schedules.add(bad.pop("question"), **bad)
     first = schedules.add("topic one")
-    schedules.add("topic two")
+    second = schedules.add("topic two")
+    # Random ids can share their first characters: take the shortest prefix that names only the first.
+    ids = [s["id"].removeprefix("research-") for s in (first, second)]
+    prefix = ids[0][:max(4, len(os.path.commonprefix(ids)) + 1)]
     started = []
     monkeypatch.setattr(research_schedule, "start_research", lambda **kw: started.append(kw) or "task-1")
     assert schedules.run_now(first["id"]) and not schedules.run_now("research-missing")
     assert schedules.worker().tick() and started[0]["question"] == "topic one" and started[0]["auto_approve"]
     assert schedules.cancel("") is None
-    assert schedules.cancel(first["id"].removeprefix("research-")[:4])["question"] == "topic one"
+    assert schedules.cancel(prefix)["question"] == "topic one"
     assert [s["question"] for s in schedules.list()] == ["topic two"]
 
 
@@ -132,17 +136,23 @@ def test_chat_tools_schedule_list_and_cancel(settings):
     assert "No scheduled" in asyncio.run(reminder_tools.list_research_schedules({}, context)).content
 
 
-def test_the_server_worker_stops_promptly(settings):
+def test_the_server_worker_stops_promptly(settings, monkeypatch):
+    napping, nap = threading.Event(), Worker.nap
+
+    def observed(self, **kwargs):
+        napping.set()
+        nap(self, **kwargs)
+
+    monkeypatch.setattr(Worker, "nap", observed)
+
     async def main():
         stop = asyncio.Event()
         task = asyncio.create_task(research_schedule.research_schedule_worker(settings, stop))
-        await asyncio.sleep(0.2)
-        started = time.time()
+        assert await asyncio.to_thread(napping.wait, 30)
         stop.set()
-        await asyncio.wait_for(task, 5)
-        return time.time() - started
+        await asyncio.wait_for(task, 15)  # Half of the 30 s nap that the stop must interrupt.
 
-    assert asyncio.run(main()) < 2
+    asyncio.run(main())
     assert threading.active_count() < 50
 
 
@@ -165,7 +175,7 @@ def test_file_backup_runs_on_the_same_worker_only_when_enabled(settings, tmp_pat
         task = asyncio.create_task(research_schedule.research_schedule_worker(settings, stop))
         await asyncio.sleep(0.2)
         stop.set()
-        await asyncio.wait_for(task, 5)
+        await asyncio.wait_for(task, 30)
 
     assert settings.file_backup_enabled is False
     asyncio.run(main())

@@ -708,7 +708,7 @@ def test_attached_report_streams_progressively_without_control_json(env, monkeyp
                         release.set()
                 yield event
 
-        return await asyncio.wait_for(collect_with_worker(env, client, consumer()), 3)
+        return await asyncio.wait_for(collect_with_worker(env, client, consumer()), 30)
 
     events = asyncio.run(main())
     assert "".join(chunks) == "Done: checked the file."
@@ -817,7 +817,7 @@ def test_attached_report_failure_replaces_partial_text(env, monkeypatch, failure
                         release.set()
                 yield frame
 
-        return await asyncio.wait_for(collect_with_worker(env, client, consumer()), 3)
+        return await asyncio.wait_for(collect_with_worker(env, client, consumer()), 30)
 
     events = asyncio.run(main())
     saved = next(e["payload"]["text"] for e in env.store.events(task(env).id) if e["kind"] == "answer")

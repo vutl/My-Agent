@@ -473,7 +473,7 @@ def inprocess_http(monkeypatch):
         def __iter__(self):
             if self.first:
                 yield self.first
-            while (chunk := self.pending.get(timeout=10)) is not None:
+            while (chunk := self.pending.get(timeout=90)) is not None:
                 if isinstance(chunk, Exception):
                     raise chunk
                 yield chunk
@@ -505,7 +505,7 @@ def inprocess_http(monkeypatch):
         thread.start()
         prefix = b""
         while b"\r\n\r\n" not in prefix:
-            chunk = pending.get(timeout=2)
+            chunk = pending.get(timeout=30)
             if isinstance(chunk, Exception):
                 raise chunk
             assert chunk is not None, "handler ended before response headers"
@@ -536,7 +536,7 @@ def inprocess_http(monkeypatch):
     monkeypatch.setattr(httpx, "get", get)
     yield
     for thread in threads:
-        thread.join(timeout=10)
+        thread.join(timeout=30)
         assert not thread.is_alive()
     for target in servers.values():
         target.server_close()
@@ -697,10 +697,9 @@ def test_the_backends_two_step_done_events_count_one_step() -> None:
 @pytest.fixture
 def sse_server(inprocess_http):
     import threading
-    import time
     from http.server import BaseHTTPRequestHandler
 
-    servers = []
+    servers, finished = [], threading.Event()
 
     def serve(events: list[tuple[str, dict]], hold: float = 0.0) -> str:
         class Handler(BaseHTTPRequestHandler):
@@ -712,7 +711,7 @@ def sse_server(inprocess_http):
                 for name, data in events:
                     self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
                     self.wfile.flush()
-                time.sleep(hold)
+                finished.wait(hold)
 
             def log_message(self, *_args):
                 pass
@@ -722,6 +721,7 @@ def sse_server(inprocess_http):
         return f"http://127.0.0.1:{httpd.server_address[1]}"
 
     yield serve
+    finished.set()
     for httpd in servers:
         httpd.shutdown()
         httpd.server_close()
@@ -792,26 +792,31 @@ def test_a_tool_loop_that_keeps_calling_tools_stops_at_the_allowance(tmp_path: P
 
 
 def test_watchdog_fires_at_the_deadline_and_not_after_a_clean_exit() -> None:
+    import threading
     import time
 
-    fired = []
-    with run_agent_eval.Watchdog(time.time() + 0.2, lambda: fired.append(1)) as dog:
-        time.sleep(0.6)
-    assert dog.fired and fired == [1]
-    with run_agent_eval.Watchdog(time.time() + 0.3, lambda: fired.append(2)) as dog:
+    expired = threading.Event()
+    with run_agent_eval.Watchdog(time.time() + 0.2, expired.set) as dog:
+        assert expired.wait(30)
+    assert dog.fired
+    late = []
+    with run_agent_eval.Watchdog(time.time() + 3600, lambda: late.append(1)) as dog:
         pass
-    time.sleep(0.5)
-    assert not dog.fired and fired == [1]
+    assert not dog._thread.is_alive() and not dog.fired and late == []
 
 
-def test_an_event_then_silence_near_the_deadline_times_out_on_time(sse_server) -> None:
+def test_an_event_then_silence_near_the_deadline_times_out_on_time(sse_server, monkeypatch) -> None:
     import time
+    from types import SimpleNamespace
 
-    base = sse_server([("run.started", {"run_id": "r"})], hold=8)
+    base = sse_server([("run.started", {"run_id": "r"})], hold=60)
     trace = run_agent_eval.Trace()
-    started = time.time()
-    assert run_agent_eval.stream_goal(base, {"goal": "g"}, trace, started + 1.0, None) == "timeout"
-    assert time.time() - started < 3 and trace.run_id == "r"
+    start = time.time()
+    # Until the event arrives no time passes. After it 0.1 s is left, which must be recomputed: the stream stays open.
+    monkeypatch.setattr(run_agent_eval, "time", SimpleNamespace(
+        time=lambda: start + 59.9 if trace.run_id else start, sleep=time.sleep))
+    assert run_agent_eval.stream_goal(base, {"goal": "g"}, trace, start + 60, None) == "timeout"
+    assert trace.run_id == "r"
 
 
 def test_polling_that_runs_out_the_cap_is_recorded_as_a_timeout(monkeypatch) -> None:
@@ -845,7 +850,7 @@ def test_backend_startup_respects_the_task_deadline(monkeypatch, tmp_path: Path)
     started = time.time()
     with pytest.raises(TimeoutError):
         backend.start(started + 1.0)
-    assert time.time() - started < 5
+    assert time.time() - started < 30 < run_agent_eval.STARTUP_SECONDS
 
 
 def test_load_tasks_filters_by_id(suite: Path) -> None:

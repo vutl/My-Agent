@@ -1448,7 +1448,7 @@ def test_vision_post_gives_up_at_its_deadline_instead_of_hanging(monkeypatch) ->
             return None
 
         def post(self, *args, **kwargs):
-            release.wait(5)  # a gateway that never answers
+            release.wait(60)  # a gateway that never answers
             raise httpx.ReadTimeout("released")
 
     monkeypatch.setattr(vision.httpx, "Client", _Hanging)
@@ -1459,7 +1459,7 @@ def test_vision_post_gives_up_at_its_deadline_instead_of_hanging(monkeypatch) ->
     except httpx.ReadTimeout:
         pass
     release.set()
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < 30
 
 
 def test_empty_docling_table_on_a_scanned_page_is_read_by_ocr(tmp_path) -> None:

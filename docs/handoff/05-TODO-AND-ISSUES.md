@@ -30,6 +30,17 @@
 - 2026-12-02 PDF report polish (from a rendered demo):
   - a figure repeats in every section that cites it (the renderer shows each image once since; confirm on a real report).
 
+## 2026-12-27 — Found while making the tests independent of machine speed
+
+- [ ] Product: `app/rag/visual_worker_client.py` `close()` can run while `Popen` is still starting the worker; it then sees no process, and
+  the worker stays alive. Rare: only when the client closes within the start of its first request.
+- [ ] `test_rag.py::test_pdf_image_extraction_saves_figure_artifact` downloads models from Hugging Face on CI (50 to 72 s) and takes another
+  path without a word when they are unreachable. Decide which path it should test, then remove the download.
+- [ ] Extension: `questions.test.mjs`, the cancel test and the "no image request" test can pass without proving anything, because they do not
+  first wait for the event that they rule out.
+- [ ] Extension: `chromiumPath()` takes the newest Chromium on the machine, not the one the lock file expects. CI installs the right one.
+- [ ] `actions/checkout@v4` and `actions/setup-node@v4` print a warning about Node 20 on GitHub.
+
 ## 2026-12-26 — Backend tests in the harness sandbox
 
 - [ ] 16 backend tests fail only in the sandbox: `test_browser_answers` (1, multiprocessing semaphore), `test_docx_parser` (2),

@@ -33,13 +33,14 @@ def test_background_concurrency_and_interactive_never_waits():
         release.set()
         await asyncio.gather(*jobs)
         assert peak == 2
-    asyncio.run(asyncio.wait_for(main(), 2))
+    asyncio.run(asyncio.wait_for(main(), 30))
 
 
 @pytest.mark.parametrize("release_chat", [True, False])
 def test_background_waits_for_chat_or_timeout(release_chat):
     async def main():
-        scheduler = LLMScheduler(1, interactive_wait=0.025)
+        # Only the event under test can start the background job: the end of the chat, or the timeout.
+        scheduler = LLMScheduler(1, interactive_wait=3600 if release_chat else 0.025)
         started = asyncio.Event()
 
         async def background():
@@ -51,8 +52,8 @@ def test_background_waits_for_chat_or_timeout(release_chat):
             await asyncio.sleep(0)
             assert not started.is_set()
             if not release_chat:
-                await asyncio.wait_for(started.wait(), 0.2)
-        await job
+                await asyncio.wait_for(started.wait(), 30)
+        await asyncio.wait_for(job, 30)
         assert started.is_set() and scheduler._interactive == 0
     asyncio.run(main())
 
@@ -71,7 +72,7 @@ def test_cancelled_interactive_releases_counter_and_background_slot():
         await asyncio.gather(job, return_exceptions=True)
         async with scheduler.background():
             assert scheduler._interactive == 0
-    asyncio.run(asyncio.wait_for(main(), 1))
+    asyncio.run(asyncio.wait_for(main(), 30))
 
 
 def test_quota_backoff_and_deadline():
@@ -109,7 +110,7 @@ def test_non_quota_errors_are_not_retried():
         async def emit(event):
             pytest.fail("unexpected quota event")
         with pytest.raises(ValueError):
-            await call_with_backoff(fail, emit=emit, deadline=time.monotonic() + 1)
+            await call_with_backoff(fail, emit=emit, deadline=time.monotonic() + 100)
     asyncio.run(main())
 
 
@@ -173,7 +174,7 @@ def test_quota_wait_is_interruptible_and_cleans_up_sleep():
         await waiting.wait()
         finish.set()
         with pytest.raises(ResearchFinished):
-            await asyncio.wait_for(job, 1)
+            await asyncio.wait_for(job, 30)
         assert calls == [True] and cancelled.is_set()
     asyncio.run(main())
 

@@ -261,7 +261,7 @@ def test_parallel_workers_and_cap(env, monkeypatch, workers):
         tid = start(env, auto_approve=True)
         await collect(env, tid)
         assert env.tasks.get(tid).status == "done"
-    asyncio.run(asyncio.wait_for(main(), 3))
+    asyncio.run(asyncio.wait_for(main(), 60))
     assert peak == workers
 
 
@@ -437,7 +437,7 @@ def test_redirected_sources_share_identity_and_cannot_satisfy_coverage(env, monk
         assert {c["domain"] for c in env.store.cards(tid)} == {"publisher.example"}
         assert all(q["status"] == "exhausted" for q in env.store.subquestions(tid))
         assert env.store.get(tid)["stop_reason"] == "max_rounds"
-    asyncio.run(asyncio.wait_for(main(), 5))
+    asyncio.run(asyncio.wait_for(main(), 60))
 
 
 def test_redirect_aliases_and_labels_survive_mid_round_resume(env, monkeypatch):
@@ -678,14 +678,14 @@ def test_hosted_search_obeys_chat_priority_concurrency_accounting_and_backoff(en
                     for i, q in enumerate(env.store.subquestions(tid))]
             try:
                 # All three search calls reach the scheduler while chat is held.
-                await asyncio.wait_for(scheduled.wait(), 2)
+                await asyncio.wait_for(scheduled.wait(), 15)
                 assert not requests
             except BaseException:
                 release.set()
                 await asyncio.gather(*jobs, return_exceptions=True)
                 raise
         try:
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), 30)
             assert len(requests) == active == peak == 2
             release.set()
             results = await asyncio.gather(*jobs)
@@ -694,7 +694,7 @@ def test_hosted_search_obeys_chat_priority_concurrency_accounting_and_backoff(en
         finally:
             release.set()
             await asyncio.gather(*jobs, return_exceptions=True)
-    asyncio.run(asyncio.wait_for(main(), 5))
+    asyncio.run(asyncio.wait_for(main(), 60))
     assert len(requests) == 3 + quota_failures
     assert delays == ([30, 60] if quota_failures else [])
     assert env.store.get(tid)["usage"]["worker_calls"] == 3
@@ -1163,7 +1163,7 @@ def test_shared_evidence_covers_every_subquestion_after_interruption(env, monkey
 
 
 @pytest.mark.parametrize("role", ["queries", "coverage"])
-def test_finish_during_quota_wait_preserves_evidence_and_prevents_retries(env, role):
+def test_finish_during_quota_wait_preserves_evidence_and_prevents_retries(env, monkeypatch, role):
     tid = start(env, auto_approve=True)
     env.store.replace_subquestions(tid, QUESTIONS[:1])
     subq = env.store.subquestions(tid)[0]
@@ -1176,6 +1176,12 @@ def test_finish_during_quota_wait_preserves_evidence_and_prevents_retries(env, r
         attempts.append(data)
         return RuntimeError("HTTP 429 private-vendor-value")
     env.client.overrides[role] = quota
+    real_backoff = runner.call_with_backoff
+    async def endless(delay):
+        await asyncio.Event().wait()
+    async def backoff(fn, **kwargs):
+        return await real_backoff(fn, **kwargs, sleep=endless)
+    monkeypatch.setattr(runner, "call_with_backoff", backoff)
     async def main():
         async def finish():
             events = []
@@ -1183,10 +1189,10 @@ def test_finish_during_quota_wait_preserves_evidence_and_prevents_retries(env, r
                 events.append((name, data))
                 if name == "research" and data["type"] == "waiting_quota":
                     assert env.store.get(tid)["stage_detail"] == "waiting_quota"
-                    # Exercise the API's durable flag while the real 30s wait runs.
+                    # Exercise the API's durable flag during a wait that never ends by itself.
                     assert env.api.post(f"/research/{tid}/finish").status_code == 200
             return events
-        return await asyncio.wait_for(finish(), 2)
+        return await asyncio.wait_for(finish(), 30)
     events = asyncio.run(main())
     run = env.store.get(tid)
     assert len(attempts) == 1 and run["stop_reason"] == "user_finish"
@@ -1246,12 +1252,12 @@ def test_count_budget_drains_inflight_extraction_before_synthesis(env, monkeypat
         monkeypatch.setattr(runner, "fetch_document", fetch)
         job = asyncio.create_task(collect(env, tid))
         try:
-            await asyncio.wait_for(limit_reached.wait(), 2)
+            await asyncio.wait_for(limit_reached.wait(), 30)
             # Give the second worker time to encounter its next step boundary.
             await asyncio.sleep(0.03)
             assert not job.done() and not cancelled
             release.set()
-            await asyncio.wait_for(job, 2)
+            await asyncio.wait_for(job, 30)
         finally:
             release.set()
             if not job.done():

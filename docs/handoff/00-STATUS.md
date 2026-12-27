@@ -1,9 +1,23 @@
-# 00 — Status snapshot (updated 2026-12-26)
+# 00 — Status snapshot (updated 2026-12-27)
+
+## 2026-12-27 — Extension CI, two flaky tests fixed, one agent-harness version
+
+- New workflow `Extension tests` (PR #2): typecheck and all 136 tests on Linux with the Chromium that the locked Playwright expects, about 1.5
+  minutes. It fails on a skipped test. Independent of `Backend tests`.
+- Two backend tests failed at random on CI because they read the real clock. PR #3: the test moves the deadline clock itself. PR #5: a clock that
+  starts at a whole second, so exact float comparisons hold. No assertion was weakened and no product code changed.
+- PR #4: `agent-harness` v0.6.1 in all three dependency files, installed (not editable) in `backend/.venv` and in the sandbox test bundle.
+  Undo: `~/.config/agent-harness/rollback/2026-12-27-aya/ROLLBACK.md`. A change in the Agent-Harness checkout no longer reaches Aya.
+- Sweep of all tests for the same fault (about 3600 backend cases run with every clock and wait 10 and 30 times faster, which looks like a
+  machine that much slower; also a fresh boot and two time zones). A limit that only stops a hang is now 30 s or more; where time itself is
+  tested, the test moves the clock or an event. Two tests no longer use the internet (OpenAlex, 1.1.1.1). `tests/test_time_limits.py` refuses
+  new short limits. Tests only: no product code changed, no test skipped. Found on the way, not fixed: see 05-TODO.
+- Next, needs a yes: Agent-Harness S3a-1 slice 4.
 
 ## 2026-12-26 (later) — Agent-Harness v0.6.1 released and installed
 
 - Tag `v0.6.1` = `1e3a450` (PR #10, #11), AH `main` = `bc40be4` (PR #12, plugin pin). `~/.local/bin/ah` and the plugin are 0.6.1 (Claude Code
-  restart needed). Rollback kit: `~/.config/agent-harness/rollback/2026-12-26/`. Aya's `.venv` still has the 0.5.0 checkout.
+  restart needed). Rollback kit: `~/.config/agent-harness/rollback/2026-12-26/`.
 - `ah review` without `--pr`, and `harness_review`, review the worktree they are started in (before: always the main checkout). They refuse a
   linked worktree whose agent configuration (`.claude`, `.codex`, `.mcp.json`, `.envrc`) differs from the main checkout: use `--pr`.
 - New module `failed_tests.py`: a failure of the base is excused only under its full name, and only when the names add

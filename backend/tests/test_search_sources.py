@@ -248,7 +248,7 @@ class FakeProvider:
         if self.barrier:
             self.barrier[self.name].set()
             other = next(x for x in self.barrier if x != self.name)
-            await asyncio.wait_for(self.barrier[other].wait(), 1)
+            await asyncio.wait_for(self.barrier[other].wait(), 30)
         if isinstance(self.result, Exception):
             raise self.result
         return self.result

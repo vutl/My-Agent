@@ -151,14 +151,12 @@ class _SensitiveMemoryOpsLLM:
         return _Completion()
 
 
-async def _wait_until(predicate, *, timeout: float = 1.5) -> None:
+async def _wait_until(predicate, *, timeout: float = 30) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    while loop.time() < deadline:
-        if predicate():
-            return
+    while not predicate():
+        assert loop.time() < deadline, "condition was not reached before timeout"
         await asyncio.sleep(0.005)
-    raise AssertionError("condition was not reached before timeout")
 
 
 def _conversation(tmp_path: Path, first_message: str = "hello") -> tuple[ChatHistory, ConversationMemoryStore, str]:
@@ -549,7 +547,10 @@ def test_touching_legacy_thread_marks_a_new_crash_gap_as_pending(tmp_path: Path)
     assert conversation_id in store.list_pending_conversation_ids()
 
 
-def test_foreground_cancellation_preserves_provider_retry_backoff(tmp_path: Path) -> None:
+def test_foreground_cancellation_preserves_provider_retry_backoff(tmp_path: Path, monkeypatch) -> None:
+    # The backoff must not end during the test, however slow the machine is.
+    monkeypatch.setattr(conversation_memory_module, "MEMORY_FOLD_RETRY_BASE_SECONDS", 3600)
+    monkeypatch.setattr(conversation_memory_module, "MEMORY_FOLD_RETRY_MAX_SECONDS", 3600)
     _, store, conversation_id = _conversation(tmp_path)
     store.record_completed_turn(
         conversation_id,
@@ -615,9 +616,9 @@ def test_global_foreground_cancels_other_conversation_fold_then_resumes(tmp_path
             debounce_seconds=0.0,
         )
         coordinator.enqueue(background_conversation)
-        await asyncio.wait_for(client.started.wait(), timeout=1.0)
+        await asyncio.wait_for(client.started.wait(), timeout=30)
         coordinator.foreground_started(foreground_conversation)
-        await asyncio.wait_for(client.cancelled.wait(), timeout=1.0)
+        await asyncio.wait_for(client.cancelled.wait(), timeout=30)
         assert store.get_memory(background_conversation).summary_revision == 0
         assert store.get_job(background_conversation).status == "pending"
         coordinator.foreground_finished(foreground_conversation)
@@ -768,16 +769,9 @@ def test_l3_callback_failure_stays_pending_and_restart_replays_same_cursor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        conversation_memory_module,
-        "MEMORY_L3_RETRY_BASE_SECONDS",
-        0.05,
-    )
-    monkeypatch.setattr(
-        conversation_memory_module,
-        "MEMORY_L3_RETRY_MAX_SECONDS",
-        0.05,
-    )
+    # The first worker never reaches its retry; the delay is ended below, before the restart.
+    monkeypatch.setattr(conversation_memory_module, "MEMORY_L3_RETRY_BASE_SECONDS", 3600)
+    monkeypatch.setattr(conversation_memory_module, "MEMORY_L3_RETRY_MAX_SECONDS", 3600)
     _, store, conversation_id = _conversation(tmp_path)
     store.record_completed_turn(
         conversation_id,
@@ -823,6 +817,9 @@ def test_l3_callback_failure_stays_pending_and_restart_replays_same_cursor(
     asyncio.run(_run_first_worker())
     assert failed_calls == [1]
     assert client.calls == 1
+    with connect(store.db_path) as connection:
+        assert connection.execute("UPDATE conversation_memory_l3_outbox SET next_attempt_at = '2000-01-01T00:00:00+00:00' "
+                                  "WHERE next_attempt_at IS NOT NULL").rowcount == 1
 
     replayed: list[int] = []
 

@@ -325,7 +325,7 @@ def test_cancel_during_preparation_drains_worker_and_removes_staging(env, monkey
         (staging / "report.typ").write_text(typst)
         started.set()
         try:
-            assert cancel.wait(timeout=5), "Cancellation must signal the worker"
+            assert cancel.wait(timeout=60), "Cancellation must signal the worker"
             raise asyncio.CancelledError
         finally:
             stopped.set()
@@ -334,10 +334,10 @@ def test_cancel_during_preparation_drains_worker_and_removes_staging(env, monkey
         settings, tid, store = env
         task = asyncio.create_task(build_report(task_id=tid, store=store, workspace=settings.assistant_workspace,
             model_policy=dict(model="approved-lead"), max_sections=2, call=Model(), check=lambda: None))
-        assert await asyncio.to_thread(started.wait, 3)
+        assert await asyncio.to_thread(started.wait, 30)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, 3)
+            await asyncio.wait_for(task, 30)
         assert stopped.is_set()
     asyncio.run(exercise())
     assert not list(env[0].assistant_workspace.rglob("manifest.json"))
