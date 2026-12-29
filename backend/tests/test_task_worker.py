@@ -82,7 +82,7 @@ def test_chat_disconnect_mid_step_worker_finishes_and_delivers_once(env, monkeyp
         await TaskWorker(TaskStore(env.store.db_path), lambda cid: task_deps(env, client)).tick()
         return task_id
 
-    task_id = asyncio.run(asyncio.wait_for(main(), 2))
+    task_id = asyncio.run(asyncio.wait_for(main(), 30))
     messages = ChatHistory(env.store.db_path).list_messages(env.context.conversation_id)
     assert len(messages) == 1 and messages[0].content == "Saved report [W1]."
     assert messages[0].citations[0]["id"] == "W1"
@@ -141,7 +141,7 @@ def test_worker_shutdown_preserves_running_work_for_restart(env):
         await restarted.tick()
         await drain(restarted)
 
-    asyncio.run(asyncio.wait_for(main(), 2))
+    asyncio.run(asyncio.wait_for(main(), 30))
     assert env.store.get(task_id).status == "done"
 
 
@@ -183,7 +183,7 @@ def test_two_workers_and_renewal_never_duplicate_execution(env):
         release.set()
         await drain(first)
 
-    asyncio.run(asyncio.wait_for(main(), 2))
+    asyncio.run(asyncio.wait_for(main(), 30))
     assert len(env.calls) == 1 and env.store.get(task_id).status == "done"
 
 
@@ -268,7 +268,7 @@ def test_attach_replays_then_follows_live_with_cursor(env):
             await drain(worker)
         return events
 
-    events = asyncio.run(asyncio.wait_for(main(), 2))
+    events = asyncio.run(asyncio.wait_for(main(), 30))
     seqs = [d["seq"] for n, d in events if n == "task.event"]
     assert seqs == sorted(set(seqs)) and min(seqs) > replay_seq
     assert [d["text"] for n, d in events if n == "answer"] == ["Done"]
@@ -344,13 +344,13 @@ def test_task_start_wakes_sleeping_worker_from_sync_thread(env, monkeypatch):
         try:
             await idle.wait()
             task_id = await asyncio.to_thread(start, env, client)
-            await asyncio.wait_for(executed.wait(), 1)
+            await asyncio.wait_for(executed.wait(), 20)
             return task_id
         finally:
             stop.set()
             await scheduler
 
-    task_id = asyncio.run(asyncio.wait_for(main(), 3))
+    task_id = asyncio.run(asyncio.wait_for(main(), 30))
     assert env.store.get(task_id).status == "done"
 
 
@@ -374,7 +374,7 @@ def test_every_resume_wakes_worker(env, resume_kind):
         async with TASK_WORKER_WAKEUP.subscribe() as wakeup:
             assert not wakeup.is_set()
             await asyncio.to_thread(resume)
-            await asyncio.wait_for(wakeup.wait(), 1)
+            await asyncio.wait_for(wakeup.wait(), 30)
 
     asyncio.run(main())
     assert env.store.get(task_id).status == "running"
@@ -488,7 +488,7 @@ def test_lost_lease_stops_before_tool_side_effects(env):
         await drain(worker)
         assert env.store.get(task_id).lease_until == replacement.lease_until
 
-    asyncio.run(asyncio.wait_for(main(), 2))
+    asyncio.run(asyncio.wait_for(main(), 30))
     assert env.calls == [] and env.store.get(task_id).status == "running"
     assert not any(e["kind"] == "answer" for e in env.store.events(task_id))
 
@@ -517,7 +517,7 @@ def test_budget_report_reaches_attached_stream_before_waiting_exit(env):
         await drain(worker)
         return await watcher
 
-    events = asyncio.run(asyncio.wait_for(main(), 2))
+    events = asyncio.run(asyncio.wait_for(main(), 30))
     assert [d["text"] for n, d in events if n == "answer"] == ["Stopped at the step budget"]
     assert env.store.get(task_id).status == "waiting_user"
 
@@ -618,7 +618,7 @@ def test_disconnected_watcher_cancels_chat_run_while_task_idles(env, monkeypatch
                 pass
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(asyncio.wait_for(main(), 2))
+        asyncio.run(asyncio.wait_for(main(), 30))
     assert env.store.list()[0].status == "running"
 
 

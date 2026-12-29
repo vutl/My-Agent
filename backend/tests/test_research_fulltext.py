@@ -492,7 +492,10 @@ from pathlib import Path
 request=json.load(sys.stdin)
 folder=Path(request["folder"])
 (folder/"started").write_text(str(os.getpid()))
-time.sleep(0.6)
+for _ in range(6000):
+    if (folder.parent/"go").exists():
+        break
+    time.sleep(0.01)
 folder.mkdir(parents=True,exist_ok=True)
 (folder/"late-writer").write_text("unsafe")
 '''
@@ -511,7 +514,7 @@ folder.mkdir(parents=True,exist_ok=True)
         folder.mkdir()
         with workspace_lease(tmp_path / "owners", "task") as fd:
             job = asyncio.create_task(run_pdf_operation(dict(operation="parse", folder=str(folder), pdf="unused"), owner_fd=fd, check=check))
-            await asyncio.wait_for(started.wait(), 5)
+            await asyncio.wait_for(started.wait(), 30)
             while not (folder / "started").exists():
                 await asyncio.sleep(0.01)
             if stop == "cancel":
@@ -525,7 +528,8 @@ folder.mkdir(parents=True,exist_ok=True)
             assert children[0].returncode is not None
             import shutil
             shutil.rmtree(folder)
-            await asyncio.sleep(0.7)
+            (tmp_path / "go").touch()  # A writer that is still alive would now write.
+            await asyncio.sleep(0.3)
             assert not folder.exists()
     asyncio.run(exercise())
 
@@ -875,18 +879,18 @@ from pathlib import Path
 from app.services.research_pdf_worker import _watch_parent
 threading.Thread(target=_watch_parent,args=(int(sys.argv[1]),),daemon=True).start()
 Path(sys.argv[2]).write_text("ready")
-time.sleep(10)
+time.sleep(120)
 '''
     async def exercise():
         child = await asyncio.create_subprocess_exec(sys.executable, "-c", script, str(read_fd), str(marker),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             pass_fds=(read_fd,), start_new_session=True)
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 while not marker.exists():
                     await asyncio.sleep(0.01)
             os.close(write_fd)
-            await asyncio.wait_for(child.wait(), 5)
+            await asyncio.wait_for(child.wait(), 30)
             assert child.returncode == -9
         finally:
             if child.returncode is None:
@@ -927,9 +931,9 @@ def test_converging_landing_and_pdf_do_not_replace_active_parser_input(env, monk
     monkeypatch.setattr(runner, "run_pdf_operation", operation)
     async def exercise(instance):
         first = asyncio.create_task(instance.read(dict(url="https://publisher.example/paper.pdf", kind="pdf")))
-        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.wait_for(started.wait(), 30)
         second = asyncio.create_task(instance.read(dict(url="https://journal.example/landing", kind="paper")))
-        await asyncio.wait_for(second_download.wait(), 5)
+        await asyncio.wait_for(second_download.wait(), 30)
         await asyncio.sleep(0)
         assert Path(parses[0]["pdf"]).read_bytes() == b"%PDF-first"
         release.set()
@@ -972,10 +976,10 @@ folder.mkdir(parents=True,exist_ok=True)
         async def consume():
             return [event async for event in runner.execute_research(tid, env.deps)]
         job = asyncio.create_task(consume())
-        await asyncio.wait_for(parsed.wait(), 5)
+        await asyncio.wait_for(parsed.wait(), 30)
         cancel_task(tid, env.tasks)
         assert env.store.scratch(tid).exists()
-        await asyncio.wait_for(job, 5)
+        await asyncio.wait_for(job, 30)
         assert children[0].returncode is not None
         assert not env.store.scratch(tid).exists()
         await asyncio.sleep(0.7)
@@ -1401,9 +1405,9 @@ def test_vision_scheduler_wait_observes_deadline_finish_and_cancellation(env, mo
                 job.cancel()
                 expected = asyncio.CancelledError
             with pytest.raises(expected):
-                await asyncio.wait_for(job, 1)
+                await asyncio.wait_for(job, 30)
         # No abandoned acquisition task can steal a permit after stopping.
-        async with asyncio.timeout(1):
+        async with asyncio.timeout(30):
             async with scheduler.background():
                 pass
     with owned_runner(env, tid) as instance:

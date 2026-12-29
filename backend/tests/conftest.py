@@ -339,6 +339,7 @@ def offline_venue_lookup(monkeypatch):
     """Research tests never call OpenAlex for published venues."""
     from app.agents import research_runner
 
-    async def none(ids, settings=None):
+    async def none(ids, settings=None, **kwargs):
         return {}
     monkeypatch.setattr(research_runner, "published_venues", none)
+    monkeypatch.setattr(research_runner, "venues_by_identity", none)

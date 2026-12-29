@@ -23,7 +23,9 @@ const DESIRED = {
   language: [{ id: "lang-english", language: "English", proficiency_candidates: ["Professional working", "B2"] }, { id: "lang-french", language: "French", proficiency_candidates: ["Limited working", "B1"] }],
 };
 // The same profile once the user has recorded an expected graduation for the ongoing degree.
-const WITH_EXPECTED = { ...DESIRED, education: [{ ...DESIRED.education[0], expected_end: "2028-08" }, DESIRED.education[1]] };
+// Always in the future, whatever year the tests run in: a past date would not count as ongoing.
+const GRADUATION = `${new Date().getFullYear() + 2}-08`;
+const WITH_EXPECTED = { ...DESIRED, education: [{ ...DESIRED.education[0], expected_end: GRADUATION }, DESIRED.education[1]] };
 const openPopups = () => page.evaluate(() => document.querySelectorAll(".atsx-date-picker-dropdown, .atsx-select-dropdown").length);
 
 let browser, srv, page;
@@ -101,7 +103,7 @@ test("an expected graduation date fills the end that has no Present option, and 
   assert.equal(cau.action, "fill");
   const { results } = await call({ type: "apply-sections", desired: WITH_EXPECTED, ids: [cau.id], confirmed: [] });
   assert.equal(results[0].outcome, "done", JSON.stringify(results));
-  assert.deepEqual((await entries("education"))[1].dates, ["2026-09", "2028-08"]);
+  assert.deepEqual((await entries("education"))[1].dates, ["2026-09", GRADUATION]);
   assert.equal(await openPopups(), 0);
   const again = await call({ type: "plan-sections", desired: DESIRED });        // "present" vs a future date: same
   assert.equal(again.items.find((item) => item.id === "education:edu-cau").action, "ok");

@@ -528,6 +528,7 @@ def test_visual_worker_close_does_not_wait_for_cancelled_request(tmp_path: Path)
 for line in sys.stdin:
     request = json.loads(line)
     if request['op'] == 'index':
+        open(sys.argv[sys.argv.index('--index-root') + 1] + '.busy', 'w').close()
         time.sleep(60)
     result = {'ok': True, 'shutdown': request['op'] == 'shutdown'}
     print(json.dumps({'id': request['id'], 'ok': True, 'result': result}), flush=True)
@@ -544,9 +545,16 @@ for line in sys.stdin:
     pages = [VisualPageRecord("p1", "d", "r", 1, str(tmp_path / "p1.png"))]
 
     async def run() -> None:
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(client.index_pages(pages), timeout=0.02)
-        await asyncio.wait_for(client.aclose(), timeout=1.0)
+        request = asyncio.create_task(client.index_pages(pages))
+        async with asyncio.timeout(30):
+            while not (tmp_path / "index.busy").exists():
+                await asyncio.sleep(0.01)
+        worker = client._process
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        await asyncio.wait_for(client.aclose(), timeout=30)
+        assert worker.returncode is not None and worker.returncode != 0  # Stopped, not finished.
 
     asyncio.run(run())
 

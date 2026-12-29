@@ -493,11 +493,11 @@ def test_research_publication_contention_keeps_heartbeat_and_cancellation_respon
         blocker.execute("BEGIN IMMEDIATE")
         job = asyncio.create_task(store.commit_research_report_async(task.id,
             payload=dict(text="Survey"), prepared=prepared, expected_lease=lambda: lease[0],
-            deadline=time.monotonic() + 2))
+            deadline=time.monotonic() + 60))
         try:
             # These ticks model the worker heartbeat and unrelated API reads.
-            # A synchronous lock retry would prevent even the timeout firing.
-            async with asyncio.timeout(0.5):
+            # A synchronous lock retry would hold the loop until the deadline, and the job would be done below.
+            async with asyncio.timeout(30):
                 for _ in range(5):
                     await asyncio.sleep(0.01)
                     assert store.get(task.id).status == "running"

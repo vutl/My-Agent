@@ -11,6 +11,7 @@ from app.services.conversation_memory import (
     ConversationMemoryStore,
     fold_conversation_summary,
     schedule_memory_fold,
+    shutdown_memory_fold_coordinators,
 )
 from app.services.conversation_state import ConversationStateStore, ConversationWorkingState
 
@@ -97,8 +98,12 @@ def test_schedule_memory_fold_writes_beat_immediately(tmp_path: Path) -> None:
         memory = store.get_memory(cid)
         assert len(memory.recent_beats) == 1
         assert "trà đá" in memory.recent_beats[0].user
-        await asyncio.sleep(0.05)
-        memory = store.get_memory(cid)
+        for _ in range(3000):  # At most about 30 s: only a fold that never happens gets there.
+            memory = store.get_memory(cid)
+            if memory.summary:
+                break
+            await asyncio.sleep(0.01)
+        await shutdown_memory_fold_coordinators(timeout_seconds=0.2)
         assert memory.summary and "aspire" in memory.summary.lower()
 
     asyncio.run(_run())

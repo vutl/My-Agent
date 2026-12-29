@@ -1,4 +1,6 @@
-# 04 — Already done (updated 2026-12-26)
+# 04 — Already done (updated 2026-12-27)
+- 2026-12-27 — Extension tests on CI (PR #2); two clock-dependent backend tests fixed (PR #3, #5); Aya on agent-harness v0.6.1 everywhere (PR #4).
+- 2026-12-27 — Time limits in 25 test files no longer depend on the speed of the machine; a new check refuses short ones.
 - 2026-12-26 — Agent-Harness v0.6.1 released and installed (PR #10, #11, #12): a new test failure no longer passes as a known one; `ah review` reads the worktree it is started in.
 - 2026-12-26 — Backend suite runs in the harness sandbox (dependency bundle); PDF report status label localised, stray space after display math removed; swallowed research errors logged.
 - 2026-12-25 — Agent-Harness v0.6.0 released and installed (PR #8, #9): sandboxed tests in `ah do` are now on this machine. Obsidian vault refreshed.

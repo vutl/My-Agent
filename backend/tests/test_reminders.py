@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import threading
 from types import SimpleNamespace
 
 from app.services.reminders import ReminderStore, next_due, parse_local, reminder_worker, utc_now
@@ -52,10 +53,20 @@ def test_worker_fires_due_reminders_once_and_reschedules_recurring(tmp_path) -> 
     async def deliver(reminder):
         delivered.append(reminder.text)
 
+    passes, third_pass, claim_due = [], threading.Event(), store.claim_due
+
+    def counted():
+        passes.append(1)
+        if len(passes) == 3:
+            third_pass.set()
+        return claim_due()
+
+    store.claim_due = counted
+
     async def main():
         stop = asyncio.Event()
         task = asyncio.create_task(reminder_worker(store, stop, interval=0.05, deliverers=[deliver]))
-        await asyncio.sleep(0.3)
+        assert await asyncio.to_thread(third_pass.wait, 30)  # Two full passes are over: nothing fires twice.
         stop.set()
         await task
 

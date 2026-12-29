@@ -357,7 +357,7 @@ async def test_supervisor_resolves_relative_installation_paths_before_child_cwd(
         supervisor = speech.SidecarSupervisor(settings, client=client, spawn=spawn)
         await supervisor.start()
         try:
-            await asyncio.wait_for(spawned.wait(), timeout=1)
+            await asyncio.wait_for(spawned.wait(), timeout=30)
             args, kwargs = spawns[0]
             assert args[0] == str(tmp_path / "python")
             assert kwargs["env"]["AYA_TTS_MODELS"] == str(tmp_path / "models")
@@ -380,7 +380,7 @@ async def test_supervisor_bounded_crash_restarts(tmp_path):
         supervisor = speech.SidecarSupervisor(supervisor_settings(tmp_path), client=client, spawn=spawn,
                                               poll_seconds=0.001, restart_delay=0.001)
         await supervisor.start()
-        await asyncio.wait_for(supervisor.task, timeout=1)
+        await asyncio.wait_for(supervisor.task, timeout=30)
         assert len(spawns) == 4  # Initial start + at most three quick restarts.
         assert supervisor.state == "error"
         assert "exited (1)" in supervisor.detail
@@ -480,7 +480,7 @@ async def test_supervisor_times_out_loading_and_cleans_processes(tmp_path):
         supervisor = speech.SidecarSupervisor(supervisor_settings(tmp_path), client=client, spawn=spawn,
                                               startup_timeout=0, restart_delay=0)
         await supervisor.start()
-        await asyncio.wait_for(supervisor.task, timeout=1)
+        await asyncio.wait_for(supervisor.task, timeout=30)
         assert len(spawns) == 4
         assert all(process.terminated for process in spawns)
         assert supervisor.state == "error"

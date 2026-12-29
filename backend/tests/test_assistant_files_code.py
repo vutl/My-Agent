@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from pathlib import Path
+import socket
 import subprocess
 import sys
 
@@ -19,7 +21,7 @@ def seatbelt_available():
     # facility before testing the application policy, without running user code.
     result = subprocess.run(
         ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-        capture_output=True, text=True, timeout=5,
+        capture_output=True, text=True, timeout=30,
     )
     if "sandbox_apply: Operation not permitted" in result.stderr:
         pytest.skip("Host sandbox denies nested Seatbelt sandbox_apply")
@@ -108,6 +110,8 @@ def test_shell_allow_list() -> None:
 @pytest.mark.usefixtures("seatbelt_available")
 def test_sandbox_blocks_escape_secrets_and_network_but_runs_analysis(home) -> None:
     context = _context(home)
+    # A local listener: the sandbox must refuse it, and the check needs no internet.
+    listener = socket.create_server(("127.0.0.1", 0))
     script = f"""
 import os, socket
 open("inside.txt", "w").write("ok")
@@ -126,14 +130,15 @@ try:
 except OSError:
     results.append("env-blocked")
 try:
-    socket.create_connection(("1.1.1.1", 80), timeout=3); results.append("NETWORK")
-except OSError:
+    socket.create_connection(("127.0.0.1", {listener.getsockname()[1]}), timeout=30); results.append("NETWORK")
+except PermissionError:
     results.append("network-blocked")
 print(open({str(home / 'Documents' / 'notes.md')!r}).read().splitlines()[1])
 print(" ".join(results))
 print("APIKEY" if os.environ.get("OPENAI_API_KEY") else "no-key")
 """
-    result = run(code.run_python({"code": script}, context))
+    with listener:
+        result = run(code.run_python({"code": script}, context))
     assert result.ok, result.content
     out = result.data["stdout"]
     assert "budget 2026" in out
@@ -152,7 +157,9 @@ def test_sandbox_times_out(home) -> None:
 
 
 @pytest.mark.usefixtures("seatbelt_available")
-def test_python_chart_lands_in_the_workspace(home) -> None:
+def test_python_chart_lands_in_the_workspace(home, monkeypatch) -> None:
+    # A new home makes matplotlib rebuild its font cache: 15 s on CI, more on a busy machine.
+    monkeypatch.setattr(code, "run_sandboxed", partial(code.run_sandboxed, timeout=600))
     context = _context(home)
     script = (
         "import matplotlib.pyplot as plt\n"

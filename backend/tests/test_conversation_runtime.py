@@ -10,7 +10,7 @@ from app.services.conversation_runtime import ConversationRuntimeGate
 
 
 async def _wait(event: asyncio.Event) -> None:
-    await asyncio.wait_for(event.wait(), timeout=1.0)
+    await asyncio.wait_for(event.wait(), timeout=30)
 
 
 def test_same_conversation_turns_are_serialized_without_idle_gap() -> None:
@@ -151,7 +151,7 @@ def test_cancellation_cleans_waiters_holders_and_lock_entries() -> None:
 def test_idle_waiter_and_transition_callbacks_follow_foreground_lifetime() -> None:
     async def _run() -> None:
         gate = ConversationRuntimeGate()
-        await asyncio.wait_for(gate.wait_until_idle(), timeout=1.0)
+        await asyncio.wait_for(gate.wait_until_idle(), timeout=30)
 
         entered = asyncio.Event()
         release = asyncio.Event()

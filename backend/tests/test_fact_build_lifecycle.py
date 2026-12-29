@@ -1,5 +1,6 @@
 """Durable fact checkpoints never overwrite a newer source/revision."""
 import asyncio
+from datetime import UTC, datetime, timedelta
 import json
 from types import SimpleNamespace
 
@@ -104,27 +105,43 @@ def test_retry_delay_is_enforced(corpus):
     assert client.calls == 0
 
 
-def test_concurrent_build_is_busy_and_heartbeat_renews(corpus):
+def test_concurrent_build_is_busy_and_heartbeat_renews(corpus, monkeypatch):
+    # The test owns the wall clock and the heartbeat: no lease can expire because the machine is slow.
+    skipped, beat = [0], asyncio.Event()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=skipped[0])
+
+    async def heartbeat_sleep(seconds):
+        assert seconds == 200
+        await beat.wait()
+        beat.clear()
+
+    monkeypatch.setattr(service, "datetime", Clock)
+    monkeypatch.setattr(service, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": heartbeat_sleep}))
+
+    def lease():
+        with connect(corpus[0]) as connection:
+            return connection.execute("SELECT lease_expires_at FROM document_fact_builds").fetchone()[0]
+
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()
         async def pause(_):
             entered.set()
             await release.wait()
         worker = asyncio.create_task(service.build_document_facts(*corpus, client=Client(callback=pause),
-            model="cx/gpt-5.6-sol", lease_seconds=1))
-        await asyncio.wait_for(entered.wait(), timeout=2)
-        with connect(corpus[0]) as connection:
-            initial = connection.execute("SELECT lease_expires_at FROM document_fact_builds").fetchone()[0]
-        # Observe renewal beyond the original expiry rather than assume that
-        # a 120 ms lease survives CPU-heavy full-suite scheduling on this Mac.
-        async def renewed():
-            while True:
-                with connect(corpus[0]) as connection:
-                    row = connection.execute("SELECT heartbeat_at,lease_expires_at FROM document_fact_builds").fetchone()
-                if row["heartbeat_at"] > initial and row["lease_expires_at"] > row["heartbeat_at"]:
-                    return
-                await asyncio.sleep(0.02)
-        await asyncio.wait_for(renewed(), timeout=5)
+            model="cx/gpt-5.6-sol", lease_seconds=600))
+        await asyncio.wait_for(entered.wait(), timeout=30)
+        initial = lease()
+        skipped[0] = 400
+        beat.set()
+        async with asyncio.timeout(30):
+            while lease() == initial:
+                await asyncio.sleep(0.01)
+        skipped[0] = 700  # Past the first lease, inside the renewed one.
+        assert initial < Clock.now(UTC).isoformat() < lease()
         rival = Client()
         result = await service.build_document_facts(*corpus, client=rival, model="cx/gpt-5.6-sol", force=True)
         assert result["status"] == "busy" and rival.calls == 0
