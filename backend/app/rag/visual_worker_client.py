@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import asdict
 import json
 import os
@@ -211,6 +212,19 @@ class ColSmolWorkerClient:
         )
         return self._process
 
+    @staticmethod
+    def _exit_code(process: subprocess.Popen[str]) -> int | None:
+        """Exit code of a worker whose output ended, a moment before the process does.
+
+        ``None`` means that it closed its output but did not exit, and was killed.
+        """
+        try:
+            return process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=2)
+            return None
+
     def _request(self, operation: str, **payload: Any) -> Any:
         with self._lock:
             for attempt in range(2):
@@ -218,11 +232,14 @@ class ColSmolWorkerClient:
                 if process.stdin is None or process.stdout is None:
                     raise VisualRetrievalUnavailable("visual worker pipes are unavailable")
                 request_id = uuid.uuid4().hex
-                process.stdin.write(
-                    json.dumps({"id": request_id, "op": operation, **payload}, ensure_ascii=False)
-                    + "\n"
+                request = json.dumps(
+                    {"id": request_id, "op": operation, **payload}, ensure_ascii=False
                 )
-                process.stdin.flush()
+                # A worker that has just died cannot read the request.  Its
+                # output is then at the end too, and handled below.
+                with contextlib.suppress(BrokenPipeError):
+                    process.stdin.write(request + "\n")
+                    process.stdin.flush()
                 ready, _, _ = select.select(
                     [process.stdout], [], [], self.response_timeout_seconds
                 )
@@ -234,8 +251,10 @@ class ColSmolWorkerClient:
                     )
                 response_line = process.stdout.readline()
                 if not response_line:
-                    code = process.poll()
+                    code = self._exit_code(process)
                     self._process = None
+                    with contextlib.suppress(BrokenPipeError):
+                        process.stdin.close()  # drops a request it never read
                     if (
                         attempt == 0
                         and operation != "shutdown"

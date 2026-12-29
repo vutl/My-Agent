@@ -455,6 +455,70 @@ for line in sys.stdin:
     client.close()
 
 
+def _dying_worker(tmp_path: Path, death: str) -> ColSmolWorkerClient:
+    """Client of a worker that runs ``death`` in its first process and answers in the second."""
+
+    state = tmp_path / "attempts"
+    (tmp_path / "dying_worker.py").write_text(
+        f"""import json, os, sys, time
+state = {str(state)!r}
+if not os.path.exists(state):
+    open(state, 'w').close()
+    {death}
+for line in sys.stdin:
+    request = json.loads(line)
+    result = {{'ok': True, 'effective_device': 'cpu'}}
+    print(json.dumps({{'id': request['id'], 'ok': True, 'result': result}}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    return ColSmolWorkerClient(
+        python_executable=Path(sys.executable),
+        index_root=tmp_path / "index",
+        backend_root=tmp_path,
+        worker_module="dying_worker",
+        device="auto",
+        response_timeout_seconds=30,
+    )
+
+
+def test_visual_worker_exit_code_is_awaited_after_its_output_ends(tmp_path: Path) -> None:
+    client = _dying_worker(tmp_path, "os.close(1); time.sleep(0.5); os._exit(134)")
+    result = asyncio.run(client.health())
+    assert "exit=134" in str(result["device_fallback_reason"])
+    client.close()
+
+
+def test_visual_worker_that_died_before_the_request_is_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _dying_worker(tmp_path, "os._exit(134)")
+    start = client._ensure_process
+    started = []
+
+    def start_and_see_it_die():
+        process = start()
+        if not started:
+            process.wait(timeout=30)
+        started.append(process)
+        return process
+
+    monkeypatch.setattr(client, "_ensure_process", start_and_see_it_die)
+    result = asyncio.run(client.health())
+    assert "exit=134" in str(result["device_fallback_reason"])
+    assert len(started) == 2
+    client.close()
+
+
+def test_visual_worker_that_closed_its_output_but_lives_is_stopped(tmp_path: Path) -> None:
+    client = _dying_worker(tmp_path, "os.close(1); time.sleep(600)")
+    process = client._ensure_process()
+    with pytest.raises(VisualRetrievalUnavailable, match="exit=None"):
+        asyncio.run(client.health())
+    assert process.poll() is not None
+    client.close()
+
+
 def test_visual_worker_client_batches_large_index_requests(tmp_path: Path) -> None:
     module = tmp_path / "batch_visual_worker.py"
     module.write_text(
