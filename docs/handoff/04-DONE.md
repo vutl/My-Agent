@@ -1,4 +1,6 @@
-# 04 — Already done (updated 2026-12-27)
+# 04 — Already done (updated 2026-12-30)
+- 2026-12-30 — Agent-Harness S3a-1 slice 4 merged (AH PR #13): `ah orchestrate`, `ah goal resume` and `ah serve` test in the sandbox; AH's own suite runs in the sandbox on CI.
+- 2026-12-30 — Visual worker: waits for the exit code of a worker that died, so the retry on the CPU always happens (PR #7, three regression tests).
 - 2026-12-27 — Extension tests on CI (PR #2); two clock-dependent backend tests fixed (PR #3, #5); Aya on agent-harness v0.6.1 everywhere (PR #4).
 - 2026-12-27 — Time limits in 25 test files no longer depend on the speed of the machine; a new check refuses short ones.
 - 2026-12-26 — Agent-Harness v0.6.1 released and installed (PR #10, #11, #12): a new test failure no longer passes as a known one; `ah review` reads the worktree it is started in.

@@ -60,9 +60,10 @@
 
 ## 2026-12-23 — Agent-Harness backlog after v0.5.0
 
-- S3a-1 macOS sandbox: slices 1 to 3 merged 2026-12-25. Open: slice 4 (`orchestrate`, `ah serve`; also the list of AH tests that
-  cannot run in the sandbox), then S3a-2 (own approval). Released in v0.6.0 (2026-12-25). Aya needs a dependency bundle
-  and probably another test command. Follow-ups: a cancel request that the job runner itself consumes; an independent look at `f2002b4`.
+- S3a-1 macOS sandbox: complete. Slices 1 to 3 are in v0.6.0; slice 4 (`orchestrate`, `goal resume`, `serve`) merged 2026-12-30, not released
+  yet. Open: a release, then S3a-2 (own approval). Follow-up: a cancel request that the job runner itself consumes.
+- Known limits of slice 4: stopping a goal during its first baseline drops the goal (run the command again); a model call that the last owner
+  still waits for is not counted when another process resumes the goal; Ctrl-C in `ah serve` leaves the event to the next lease.
 - The S3-scoped gaps: a `.git` planted after the last check by a
   lingering worker process or by host tests.
 - Minor: `git diff -O<orderfile>` asks needlessly; a blocked integrate leaves a merge in progress (manual recovery);

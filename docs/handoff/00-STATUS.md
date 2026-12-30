@@ -1,4 +1,13 @@
-# 00 — Status snapshot (updated 2026-12-27)
+# 00 — Status snapshot (updated 2026-12-30)
+
+## 2026-12-30 — Agent-Harness S3a-1 finished, visual worker retry fixed
+
+- Agent-Harness PR #13 merged (AH `main` = `a1e86fa`): the tests of `ah orchestrate`, `ah goal resume` and `ah serve` run in the macOS sandbox,
+  never on the host. macOS CI runs AH's own suite outside and inside the sandbox and requires the same result (2184 tests; 14 marked as
+  impossible inside, with the reason). S3a-1 is complete. **Not released:** the installed `ah` and Aya's dependency are still v0.6.1.
+- PR #7: a visual worker that aborts on the GPU is now always retried on the CPU. The client read the exit code before the system had it, so on
+  a busy machine there was no retry. This made `Backend tests` fail once on `main` (`954f92b`).
+- Next, each needs a yes: release AH v0.7.0; S3a-2 (Claude workers run commands in the sandbox); then the supervisor S1b/S2.
 
 ## 2026-12-27 — Extension CI, two flaky tests fixed, one agent-harness version
 
@@ -12,7 +21,6 @@
   machine that much slower; also a fresh boot and two time zones). A limit that only stops a hang is now 30 s or more; where time itself is
   tested, the test moves the clock or an event. Two tests no longer use the internet (OpenAlex, 1.1.1.1). `tests/test_time_limits.py` refuses
   new short limits. Tests only: no product code changed, no test skipped. Found on the way, not fixed: see 05-TODO.
-- Next, needs a yes: Agent-Harness S3a-1 slice 4.
 
 ## 2026-12-26 (later) — Agent-Harness v0.6.1 released and installed
 
